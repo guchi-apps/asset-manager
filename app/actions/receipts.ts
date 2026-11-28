@@ -349,6 +349,8 @@ export interface ReceiptDetail {
     totalAmount: number | null
     taxAmount: number | null
     discountAmount: number | null
+    /** アプリ外のポイント・クーポンで払った分（円・#1692）。null は使っていない */
+    pointPaymentAmount: number | null
     memo: string | null
     confidence: number | null
     analysisError: string | null
@@ -431,6 +433,7 @@ export async function getReceiptDetailAction(
                 totalAmount: receipt.totalAmount,
                 taxAmount: receipt.taxAmount,
                 discountAmount: receipt.discountAmount,
+                pointPaymentAmount: receipt.pointPaymentAmount,
                 memo: receipt.memo,
                 confidence: receipt.confidence,
                 analysisError: receipt.analysisError,

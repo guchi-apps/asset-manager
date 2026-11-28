@@ -57,6 +57,7 @@ import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type C
 import { movePointEarnings } from "@/lib/ledger-point-service"
 import { moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
+import { POINT_PAYMENT_FULL_ERROR, POINT_PAYMENT_LINE_NAME, pointPaymentCategory, receiptPaidAmount } from "@/lib/ledger-point-payment"
 import {
     isBulkRegisterTarget,
     judgeLedgerState,
@@ -96,6 +97,31 @@ const CLASSIFIED_BY: Record<string, "MANUAL" | "HISTORY" | "AI"> = { MANUAL: "MA
  * `expenseCategoryIds` は利用者の支出のカテゴリ。消した・支出でなくなったカテゴリは付けない（未分類にする）。
  */
 export function receiptLines(
+    receipt: Pick<ReceiptWithItems, "items"> & { pointPaymentAmount?: number | null },
+    resolver: Pick<MappingResolver, "category">,
+    expenseCategoryIds: ReadonlySet<number>
+) {
+    const lines = itemLines(receipt, resolver, expenseCategoryIds)
+    // アプリ外のポイント・クーポンで払った分（#1692）。値引きと同じく、マイナスの品目にして取引の金額を支払額にする
+    const point = receipt.pointPaymentAmount ?? 0
+    if (point <= 0) return lines
+    return [
+        ...lines,
+        {
+            order: lines.length,
+            name: POINT_PAYMENT_LINE_NAME,
+            amount: -point,
+            quantity: 1,
+            categoryId: pointPaymentCategory(lines),
+            sourceCategoryName: null,
+            sourceGenreName: null,
+            classifiedBy: null,
+            pointPayment: true,
+        },
+    ]
+}
+
+function itemLines(
     receipt: Pick<ReceiptWithItems, "items">,
     resolver: Pick<MappingResolver, "category">,
     expenseCategoryIds: ReadonlySet<number>
@@ -217,6 +243,7 @@ export function receiptRegisterBlocker(receipt: {
     totalAmount: number | null
     purchasedAt: Date | null
     items: { amount: number; detailMissing: boolean }[]
+    pointPaymentAmount?: number | null
 }): string | null {
     if (receipt.ledgerEntryId != null) return RECEIPT_ALREADY_REGISTERED
     if (LEGACY_STATUSES.includes(receipt.status)) return "Zaimへ登録した明細（旧運用）は家計簿に登録できません"
@@ -229,6 +256,8 @@ export function receiptRegisterBlocker(receipt: {
     if (sum !== receipt.totalAmount) {
         return `商品の合計（${sum.toLocaleString("ja-JP")}円）が総額（${receipt.totalAmount.toLocaleString("ja-JP")}円）と一致しません`
     }
+    // 全額をポイントで払った（支払0円以下）レシートはまだ登録できない（#1693）
+    if (receiptPaidAmount(receipt.totalAmount, receipt.pointPaymentAmount) <= 0) return POINT_PAYMENT_FULL_ERROR
     return null
 }
 
@@ -295,7 +324,7 @@ async function loadRegisterableReceipt(userId: string, receiptId: number) {
     const blocker = receiptRegisterBlocker(receipt)
     if (blocker) throw new Error(blocker)
     const kind = evidenceKindOf(receipt.source)
-    return { receipt, kind, date: getCalendarDayKey(receipt.purchasedAt as Date), amount: receipt.totalAmount as number, tolerance: dateToleranceOf(kind) }
+    return { receipt, kind, date: getCalendarDayKey(receipt.purchasedAt as Date), amount: receiptPaidAmount(receipt.totalAmount as number, receipt.pointPaymentAmount), tolerance: dateToleranceOf(kind) }
 }
 
 async function buildReceiptLines(userId: string, receipt: ReceiptWithItems) {
@@ -1388,7 +1417,7 @@ async function loadUnregisteredReceipts(userId: string, start: string, end: stri
         .map((r) => ({
             receipt: r,
             id: r.id,
-            amount: r.totalAmount as number,
+            amount: receiptPaidAmount(r.totalAmount as number, r.pointPaymentAmount),
             date: getCalendarDayKey(r.purchasedAt as Date),
             approximate: isApproximateReceipt(r),
         }))
@@ -1683,6 +1712,8 @@ export function absorbPendingIntoStatement(
             sourceGenreName: string | null
             classifiedBy: LedgerClassificationSource | null
             suggestedCategoryId: number | null
+            /** アプリ外のポイント・クーポンの行（#1692）。読み出し側が選んでいなければ普通の品目として移す */
+            pointPayment?: boolean
         }[]
     }
 ) {
@@ -1696,6 +1727,7 @@ export function absorbPendingIntoStatement(
         classifiedBy: l.classifiedBy,
         categoryId: l.categoryId,
         suggestedCategoryId: l.suggestedCategoryId,
+        pointPayment: l.pointPayment === true,
     }))
     const gap = statement.amount - pending.lines.reduce((acc, l) => acc + l.amount, 0)
     const placement = gapPlacement(lines.length, gap)

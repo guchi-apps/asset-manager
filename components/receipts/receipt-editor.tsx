@@ -73,6 +73,8 @@ import {
     type ReceiptDetail,
 } from "@/app/actions/receipts"
 import { followTotalAmount } from "@/lib/receipt-total-follow"
+import { newPointRow, pointRowsSum, ReceiptPointSplit, type PointRowDraft } from "@/components/receipts/receipt-point-split"
+import { POINT_PAYMENT_FULL_ERROR } from "@/lib/ledger-point-payment"
 import { verifyReceipt } from "@/lib/receipt-verify"
 import { splitAmountByQuantity } from "@/lib/receipt-split"
 import { resolveReturnPath } from "@/lib/receipt-return-path"
@@ -239,6 +241,12 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
     // 消費税は画面から編集できない（Issue #432）。AI解析が読み取った値をそのまま検算・保存に使い続ける。
     const taxAmount = detail.taxAmount === null ? "" : String(detail.taxAmount)
     const [memo, setMemo] = React.useState(detail.memo ?? "")
+    // アプリ外のポイント・クーポンで払った分（#1692）。保存は合計の1つの金額で持つ
+    const [pointSplit, setPointSplit] = React.useState(detail.pointPaymentAmount != null && detail.pointPaymentAmount > 0)
+    const [pointRows, setPointRows] = React.useState<PointRowDraft[]>(() =>
+        detail.pointPaymentAmount != null && detail.pointPaymentAmount > 0 ? [newPointRow(String(detail.pointPaymentAmount))] : [newPointRow()]
+    )
+    const pointSum = pointRowsSum(pointSplit, pointRows)
     const [items, setItems] = React.useState<EditableItem[]>(() => toEditable(detail))
     // 品目の編集シートで開いている行（#1191）。
     const [editingIndex, setEditingIndex] = React.useState<number | null>(null)
@@ -442,6 +450,7 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
         purchasedAt: purchasedAt || null,
         totalAmount: toNullableNumber(totalAmount),
         taxAmount: toNullableNumber(taxAmount),
+        pointPaymentAmount: pointSum > 0 ? pointSum : null,
         memo: memo.trim() || null,
         items: items
             .filter((item) => item.rawName.trim() !== "")
@@ -471,7 +480,9 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
             ? "Zaimへ登録した明細（旧運用）は家計簿に登録できません"
             : !verify.matched
               ? "商品の合計が総額と合っていません。直してから登録してください"
-              : null,
+              : pointSum > 0 && (toNullableNumber(totalAmount) ?? 0) - pointSum <= 0
+                ? POINT_PAYMENT_FULL_ERROR
+                : null,
         beforeRegister: async () => {
             if (readOnly) return false
             const saved = await saveReceiptAction(detail.id, buildPayload())
@@ -600,6 +611,11 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                     />
                 )}
                 <AmountApproximateNote accuracy={detail.amountAccuracy} yenMissing={totalAmount === ""} />
+                {pointSum > 0 && totalAmount !== "" && (
+                    <p className="text-xs text-muted-foreground">
+                        うちアプリ外のポイント {formatYen(pointSum)}・家計簿には支払額 {formatYen(toNumber(totalAmount) - pointSum)} で記録
+                    </p>
+                )}
             </div>
 
             <RowGroup>
@@ -613,7 +629,20 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                         onTimeChange={setPurchasedTime}
                     />
                 </FieldRow>
-                <ReceiptLedgerAccount ctrl={ledger} />
+                {!pointSplit && <ReceiptLedgerAccount ctrl={ledger} />}
+                {!readOnly && (
+                    <ReceiptPointSplit
+                        ctrl={ledger}
+                        enabled={pointSplit}
+                        rows={pointRows}
+                        totalAmount={toNullableNumber(totalAmount)}
+                        onToggle={(checked) => {
+                            setPointSplit(checked)
+                            if (!checked) setPointRows([newPointRow()])
+                        }}
+                        onRowsChange={setPointRows}
+                    />
+                )}
                 <FieldRow icon={Store} htmlFor="storeName" label="お店・相手">
                     <Input
                         id="storeName"
