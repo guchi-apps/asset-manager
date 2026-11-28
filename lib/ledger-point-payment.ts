@@ -4,13 +4,16 @@
  * アプリに登録していないポイントは口座が無いので、`LedgerPayment` には置かない。値引きと同じ扱いで、
  * 取引の金額はポイントを引いた支払額にし、ポイント分は目印（`pointPayment`）付きのマイナスの品目として持つ。
  * 入力画面では品目ではなく「支払いを分ける」の行として見せ、編集で開き直すと支払いの行に戻す。
+ *
+ * 全額をポイントで払った買い物（#1693）は、取引の金額0円・出金元なしの確定済みの支出として持つ。
+ * 口座を持たないので残高は動かず、カード明細の照合にも出ない。品目とカテゴリだけが家計簿に残る。
  */
 
 /** ポイント分の品目の名前 */
 export const POINT_PAYMENT_LINE_NAME = "ポイント・クーポン利用"
 
-/** 全額をポイントで払う取引（支払0円）はまだ登録できない（#1693） */
-export const POINT_PAYMENT_FULL_ERROR = "ポイント・クーポンで全額を払う取引はまだ登録できません"
+/** ポイント分が金額を超えた（支払いがマイナスになる）とき */
+export const POINT_PAYMENT_OVER_ERROR = "ポイント・クーポンの金額が支払いの合計を超えています"
 
 interface LineLike {
     amount: number
@@ -31,6 +34,30 @@ export function pointPaymentCategory(lines: readonly LineLike[]): number | null 
 }
 
 /**
+ * ポイント分のマイナスの品目（金額・カテゴリ）を作る。`points` は正の金額（0以下・整数でないものは無視する）。
+ *
+ * ふだんはポイント1行ごとに、金額が最も大きい品目のカテゴリから引く。
+ * 全額をポイントで払った（ポイントの合計＝品目の合計）ときは、カテゴリごとの合計を打ち消す行に分ける（#1693）。
+ * 1つのカテゴリから全額を引くと、カテゴリが複数ある買い物で片方がマイナス、ほかがプラスに計上されるため。
+ * カテゴリの合計がマイナスのもの（値引きが品目を上回る）があれば分けられないので、ふだんの形に戻す
+ */
+export function pointPaymentParts(lines: readonly LineLike[], points: readonly number[]): { amount: number; categoryId: number | null }[] {
+    const valid = points.filter((p) => Number.isInteger(p) && p > 0)
+    if (valid.length === 0) return []
+    const pointSum = valid.reduce((acc, p) => acc + p, 0)
+    const lineSum = lines.reduce((acc, l) => acc + l.amount, 0)
+    if (pointSum === lineSum) {
+        const byCategory = new Map<number | null, number>()
+        for (const line of lines) byCategory.set(line.categoryId, (byCategory.get(line.categoryId) ?? 0) + line.amount)
+        if ([...byCategory.values()].every((net) => net >= 0)) {
+            return [...byCategory.entries()].filter(([, net]) => net > 0).map(([categoryId, net]) => ({ amount: -net, categoryId }))
+        }
+    }
+    const categoryId = pointPaymentCategory(lines)
+    return valid.map((p) => ({ amount: -p, categoryId }))
+}
+
+/**
  * 品目にポイント分のマイナスの行を足す。`points` は正の金額（0以下は無視する）。
  * 足した結果の品目の合計が支払額（取引の金額）になる
  */
@@ -38,11 +65,18 @@ export function withPointPaymentLines<T extends LineLike>(
     lines: readonly T[],
     points: readonly number[]
 ): (T | { name: string; amount: number; categoryId: number | null; pointPayment: true })[] {
-    const categoryId = pointPaymentCategory(lines)
-    const extra = points
-        .filter((p) => Number.isInteger(p) && p > 0)
-        .map((p) => ({ name: POINT_PAYMENT_LINE_NAME, amount: -p, categoryId, pointPayment: true as const }))
+    const extra = pointPaymentParts(lines, points).map((p) => ({ name: POINT_PAYMENT_LINE_NAME, ...p, pointPayment: true as const }))
     return [...lines, ...extra]
+}
+
+/** 全額をポイントで払った支出か（金額0円・出金元なしで、ポイント分の品目を持つ。#1693） */
+export function isFullPointPaymentEntry(entry: {
+    kind: string
+    amount: number
+    fromAccountId: number | null
+    lines?: readonly { pointPayment?: boolean }[]
+}): boolean {
+    return entry.kind === "EXPENSE" && entry.amount === 0 && entry.fromAccountId == null && (entry.lines ?? []).some((l) => l.pointPayment === true)
 }
 
 /**

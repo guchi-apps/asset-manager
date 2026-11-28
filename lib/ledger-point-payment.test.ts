@@ -1,7 +1,9 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import {
+    isFullPointPaymentEntry,
     POINT_PAYMENT_LINE_NAME,
+    pointPaymentParts,
     pointPaymentCategory,
     receiptPaidAmount,
     splitPointPaymentLines,
@@ -50,5 +52,73 @@ describe("アプリ外のポイント・クーポン（#1692）", () => {
         assert.equal(receiptPaidAmount(765, 100), 665)
         assert.equal(receiptPaidAmount(765, null), 765)
         assert.equal(receiptPaidAmount(765, 0), 765)
+    })
+})
+
+describe("全額ポイント払い（#1693）", () => {
+    it("全額をポイントで払ったときは、カテゴリごとの合計を打ち消す行に分ける", () => {
+        const lines = [
+            { amount: 300, categoryId: 1 },
+            { amount: 500, categoryId: 2 },
+            { amount: 200, categoryId: 1 },
+            { amount: -100, categoryId: 2 },
+        ]
+        assert.deepEqual(pointPaymentParts(lines, [600, 300]), [
+            { amount: -500, categoryId: 1 },
+            { amount: -400, categoryId: 2 },
+        ])
+    })
+
+    it("未分類の品目もまとめて打ち消す", () => {
+        assert.deepEqual(
+            pointPaymentParts(
+                [
+                    { amount: 300, categoryId: null },
+                    { amount: 200, categoryId: 4 },
+                ],
+                [500]
+            ),
+            [
+                { amount: -300, categoryId: null },
+                { amount: -200, categoryId: 4 },
+            ]
+        )
+    })
+
+    it("一部だけのポイント払いは、ポイント1行ごとに最も大きい品目のカテゴリから引く", () => {
+        assert.deepEqual(
+            pointPaymentParts(
+                [
+                    { amount: 300, categoryId: 1 },
+                    { amount: 500, categoryId: 2 },
+                ],
+                [100, 50, 0]
+            ),
+            [
+                { amount: -100, categoryId: 2 },
+                { amount: -50, categoryId: 2 },
+            ]
+        )
+    })
+
+    it("合計がマイナスのカテゴリがあると分けられないので、ふだんの形にする", () => {
+        assert.deepEqual(
+            pointPaymentParts(
+                [
+                    { amount: 500, categoryId: 1 },
+                    { amount: -100, categoryId: 2 },
+                ],
+                [400]
+            ),
+            [{ amount: -400, categoryId: 1 }]
+        )
+    })
+
+    it("全額ポイント払いの取引は、0円・出金元なし・ポイント分の品目ありの支出", () => {
+        const lines = [{ pointPayment: false }, { pointPayment: true }]
+        assert.equal(isFullPointPaymentEntry({ kind: "EXPENSE", amount: 0, fromAccountId: null, lines }), true)
+        assert.equal(isFullPointPaymentEntry({ kind: "EXPENSE", amount: 0, fromAccountId: 3, lines }), false)
+        assert.equal(isFullPointPaymentEntry({ kind: "EXPENSE", amount: 100, fromAccountId: null, lines }), false)
+        assert.equal(isFullPointPaymentEntry({ kind: "EXPENSE", amount: 0, fromAccountId: null, lines: [{ pointPayment: false }] }), false)
     })
 })

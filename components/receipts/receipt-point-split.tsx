@@ -69,21 +69,32 @@ export function ReceiptPointSplit({
             </div>
             {enabled && (
                 <div className="flex flex-col">
-                    <div className="grid grid-cols-[minmax(0,1fr)_7rem_2rem] items-center gap-2 px-4 py-2 sm:px-3.5">
-                        <button
-                            type="button"
-                            id={`receipt-ledger-account-${receiptId}`}
-                            aria-label="支払いの1行目の口座"
-                            onClick={ctrl.openPicker}
-                            className="flex h-9 w-full min-w-0 items-center justify-between gap-1 rounded-md border border-input bg-transparent px-3 text-left text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                            <span className={cn("min-w-0 flex-1 truncate", !accountName && "text-muted-foreground")}>{accountName ?? "口座を選ぶ"}</span>
-                            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                        </button>
-                        <span aria-label="支払いの1行目の金額（残り）" className="text-right text-sm tabular-nums text-muted-foreground">
-                            {paid !== null && paid > 0 ? formatYen(paid) : "残り"}
-                        </span>
-                        <span aria-hidden />
-                    </div>
+                    {paid === 0 ? (
+                        // 全額をポイントで払った（支払0円。#1693）ときは、口座から払う分が無いので口座を選ばせない
+                        <div className="grid grid-cols-[minmax(0,1fr)_7rem_2rem] items-center gap-2 px-4 py-2 sm:px-3.5">
+                            <span className="flex h-9 min-w-0 items-center rounded-md border border-dashed border-input px-3 text-sm text-muted-foreground">
+                                <span className="truncate">口座からの支払いなし</span>
+                            </span>
+                            <span className="text-right text-sm tabular-nums text-muted-foreground">{formatYen(0)}</span>
+                            <span aria-hidden />
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-[minmax(0,1fr)_7rem_2rem] items-center gap-2 px-4 py-2 sm:px-3.5">
+                            <button
+                                type="button"
+                                id={`receipt-ledger-account-${receiptId}`}
+                                aria-label="支払いの1行目の口座"
+                                onClick={ctrl.openPicker}
+                                className="flex h-9 w-full min-w-0 items-center justify-between gap-1 rounded-md border border-input bg-transparent px-3 text-left text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                                <span className={cn("min-w-0 flex-1 truncate", !accountName && "text-muted-foreground")}>{accountName ?? "口座を選ぶ"}</span>
+                                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                            </button>
+                            <span aria-label="支払いの1行目の金額（残り）" className="text-right text-sm tabular-nums text-muted-foreground">
+                                {paid !== null && paid > 0 ? formatYen(paid) : "残り"}
+                            </span>
+                            <span aria-hidden />
+                        </div>
+                    )}
                     {rows.map((row, index) => (
                         <div key={row.key} className="grid grid-cols-[minmax(0,1fr)_7rem_2rem] items-center gap-2 px-4 py-2 sm:px-3.5">
                             <span className="flex h-9 min-w-0 items-center rounded-md border border-input px-3 text-sm">
@@ -117,8 +128,12 @@ export function ReceiptPointSplit({
                             <Plus />
                             ポイント・クーポンを足す
                         </Button>
-                        <span className={cn("text-xs tabular-nums", paid !== null && paid <= 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
-                            {paid !== null && paid <= 0 ? "支払いが0円以下になります（全額ポイント払いはまだ登録できません）" : `支払いの合計 ${formatYen(totalAmount ?? 0)}`}
+                        <span className={cn("text-xs tabular-nums", paid !== null && paid < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+                            {paid !== null && paid < 0
+                                ? "ポイント・クーポンの金額が総額を超えています"
+                                : paid === 0
+                                  ? "全額ポイント払い（0円の支出として記録）"
+                                  : `支払いの合計 ${formatYen(totalAmount ?? 0)}`}
                         </span>
                     </div>
                 </div>

@@ -228,6 +228,28 @@ describe("parseYen", () => {
 describe("parseEntryInput", () => {
     const valid = { kind: "EXPENSE", date: "2026-11-03", amount: "1,500", fromAccountId: "1" }
 
+    it("全額をポイント・クーポンで払った支出（0円）は、出金元なしの確定で受け付ける（#1693）", () => {
+        const lines = [
+            { name: "ドーナツ", amount: "765", categoryId: "5" },
+            { name: "ポイント・クーポン利用", amount: "-765", categoryId: "5", pointPayment: true },
+        ]
+        const r = parseEntryInput({ ...valid, amount: "0", fromAccountId: "1", status: "CONFIRMED", lines })
+        assert.ok(r.ok)
+        assert.equal(r.value.amount, 0)
+        assert.equal(r.value.fromAccountId, null)
+        assert.equal(r.value.lines[1].pointPayment, true)
+        const pending = parseEntryInput({ ...valid, amount: "0", status: "PENDING_STATEMENT", lines })
+        assert.ok(!pending.ok)
+        const over = parseEntryInput({ ...valid, amount: "-35", lines: [lines[0], { ...lines[1], amount: "-800" }] })
+        assert.ok(!over.ok)
+        assert.match(over.error, /超えて/)
+    })
+
+    it("ポイント分の品目が無い0円の支出は、いままでどおり口座が要る", () => {
+        const r = parseEntryInput({ ...valid, amount: "0", fromAccountId: "" })
+        assert.ok(!r.ok)
+    })
+
     it("品目が無ければ金額全体を1行にする", () => {
         const r = parseEntryInput({ ...valid, place: "ライフ" })
         assert.ok(r.ok)

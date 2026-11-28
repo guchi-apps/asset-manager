@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { currentJstYear, formatDate, formatDayHeading, formatYen, yearLabel } from "@/components/ledger/format"
 import type { LedgerAccountView, LedgerCategoryView, LedgerEntryView } from "@/lib/ledger-service"
 import { accountDisplayName, accountDotColor, dayExpenseTotal, entryCategoryText, isUnassignedEntry, isWorkEntry, settlementTitle, splitFutureEntries } from "@/lib/ledger-filters"
+import { isFullPointPaymentEntry } from "@/lib/ledger-point-payment"
 import { formatTimeLabel } from "@/lib/date-field"
 import { cn } from "@/lib/utils"
 
@@ -158,6 +159,8 @@ function EntryRow({
         entry.kind === "INCOME" ? entry.toAccountId : isAdjustment || isSettlement ? entry.toAccountId ?? entry.fromAccountId : entry.fromAccountId
     const primary = accountOf(primaryId)
     const payLater = isPayLater(entry)
+    // 全額をポイント・クーポンで払った支出（口座を持たない0円の支出。#1693）
+    const fullPoint = isFullPointPaymentEntry(entry)
     // 支払いを分けた支出（#944）。口座の履歴では、その口座で払った分を金額に出し、全体の金額とほかの支払いを添える
     const payments = entry.payments
     const focusPart = focusAccountId != null ? payments.find((p) => p.accountId === focusAccountId) : undefined
@@ -215,7 +218,7 @@ function EntryRow({
                         <span className="flex shrink-0">
                             <i
                                 className="size-2 shrink-0 rounded-full ring-1 ring-black/15 dark:ring-white/20"
-                                style={{ backgroundColor: payLater ? "#d97706" : accountDotColor(primaryId, isUnassigned(entry) ? null : primary?.color) }}
+                                style={{ backgroundColor: payLater ? "#d97706" : accountDotColor(primaryId, isUnassigned(entry) || fullPoint ? null : primary?.color) }}
                             />
                             {payments.length > 0 && !focusPart && otherPayments[0] && (
                                 <i
@@ -224,8 +227,8 @@ function EntryRow({
                                 />
                             )}
                         </span>
-                        <span className={cn("truncate", (isUnassigned(entry) || payLater) && "text-muted-foreground")}>
-                            {payLater ? "後払い" : isUnassigned(entry) ? "口座未定" : accountDisplayName(primary)}
+                        <span className={cn("truncate", (isUnassigned(entry) || payLater || fullPoint) && "text-muted-foreground")}>
+                            {payLater ? "後払い" : fullPoint ? "ポイント払い" : isUnassigned(entry) ? "口座未定" : accountDisplayName(primary)}
                             {payments.length > 0 && !focusPart && otherPayments.length > 0 && ` ほか${otherPayments.length}`}
                         </span>
                     </span>

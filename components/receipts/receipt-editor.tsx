@@ -74,7 +74,7 @@ import {
 } from "@/app/actions/receipts"
 import { followTotalAmount } from "@/lib/receipt-total-follow"
 import { newPointRow, pointRowsSum, ReceiptPointSplit, type PointRowDraft } from "@/components/receipts/receipt-point-split"
-import { POINT_PAYMENT_FULL_ERROR } from "@/lib/ledger-point-payment"
+import { POINT_PAYMENT_OVER_ERROR } from "@/lib/ledger-point-payment"
 import { verifyReceipt } from "@/lib/receipt-verify"
 import { splitAmountByQuantity } from "@/lib/receipt-split"
 import { resolveReturnPath } from "@/lib/receipt-return-path"
@@ -480,9 +480,11 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
             ? "Zaimへ登録した明細（旧運用）は家計簿に登録できません"
             : !verify.matched
               ? "商品の合計が総額と合っていません。直してから登録してください"
-              : pointSum > 0 && (toNullableNumber(totalAmount) ?? 0) - pointSum <= 0
-                ? POINT_PAYMENT_FULL_ERROR
+              : pointSum > 0 && (toNullableNumber(totalAmount) ?? 0) - pointSum < 0
+                ? POINT_PAYMENT_OVER_ERROR
                 : null,
+        // 全額をポイント・クーポンで払った（支払0円）レシートは、口座なしの0円の支出として確定で登録する（#1693）
+        fullPointPayment: pointSum > 0 && (toNullableNumber(totalAmount) ?? 0) - pointSum === 0,
         beforeRegister: async () => {
             if (readOnly) return false
             const saved = await saveReceiptAction(detail.id, buildPayload())
