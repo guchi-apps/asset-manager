@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { buildSplitRestore, planSplitRestore } from "@/lib/receipt-split-restore"
+import { buildSplitMark, buildSplitRestore, isUntouchedSplit, planSplitRestore } from "@/lib/receipt-split-restore"
 
 const before = { amount: 2000, status: "CONFIRMED", fromAccountId: 1, counterparty: null, editedFields: [] as string[] }
 const payments = [
@@ -55,5 +55,19 @@ describe("planSplitRestore", () => {
 
     it("手直ししていない金額は、紐付けのあとに変わった取り込み元の値に合わせる", () => {
         assert.equal(planSplitRestore(buildSplitRestore(before, after), current, 2050)?.amount, 2050)
+    })
+})
+
+describe("isUntouchedSplit", () => {
+    const mark = buildSplitMark(after)
+
+    it("登録で分けた直後のままなら true。印は戻し先が無いので何も戻さない", () => {
+        assert.equal(isUntouchedSplit(mark, current), true)
+        assert.equal(planSplitRestore(mark, current, 2000), null)
+    })
+
+    it("手で分けた取引（印が無い）と、分けたあとに直した取引は false", () => {
+        assert.equal(isUntouchedSplit(null, current), false)
+        assert.equal(isUntouchedSplit(mark, { ...current, payments: [{ accountId: 1, amount: 1900 }, { accountId: 2, amount: 460 }] }), false)
     })
 })

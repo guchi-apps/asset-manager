@@ -4,6 +4,9 @@
  * 家計簿から外すときに戻してよいのは、紐付けで変えた分だけ。紐付けの前から分けてあった取引（手入力・手直し）は
  * 記録を持たないので、金額と支払いに触らない。紐付けのあとに金額・口座・支払いが変わった取引も戻さない。
  * 持ち主は `LedgerEntry.receiptSplitRestore`（付いているレシート・メールが複数あっても、最後の1件を外すときに使う）。
+ *
+ * レシート・メールの登録で分けて作った取引には、作った直後の内容（`after`）だけの印を残す。戻し先を持たないので
+ * そのままでは何も戻さない。カード明細と照合するとき、内容が印のままなら戻し先を持つ記録にする。
  */
 import type { PaymentPart } from "@/lib/ledger-payments"
 
@@ -40,6 +43,11 @@ export function buildSplitRestore(
     }
 }
 
+/** レシート・メールの登録で分けて作った取引の印（戻し先の無い記録） */
+export function buildSplitMark(after: SplitRestoreState & { payments: readonly PaymentPart[] }) {
+    return { after: { ...pickState(after), payments: pickPayments(after.payments).map((p) => ({ ...p })) } }
+}
+
 const isState = (value: unknown): value is SplitRestoreState => {
     const s = value as Partial<SplitRestoreState> | null
     return (
@@ -51,17 +59,39 @@ const isState = (value: unknown): value is SplitRestoreState => {
     )
 }
 
-/** 保存されている記録（JSON）を読む。形が違えば無いものとする */
+function readAfter(value: unknown): SplitRestore["after"] | null {
+    const after = (value as Partial<SplitRestore> | null)?.after
+    if (!after || !isState(after) || !Array.isArray(after.payments)) return null
+    return after.payments.every((p) => typeof p?.accountId === "number" && typeof p?.amount === "number") ? after : null
+}
+
+/** 保存されている戻し先のある記録（JSON）を読む。形が違えば無いものとする */
 export function readSplitRestore(value: unknown): SplitRestore | null {
     const v = value as Partial<SplitRestore> | null
-    if (!v || !isState(v.before) || !isState(v.after)) return null
-    if (!Array.isArray(v.before.editedFields) || !Array.isArray(v.after.payments)) return null
-    if (!v.after.payments.every((p) => typeof p?.accountId === "number" && typeof p?.amount === "number")) return null
+    if (!v || !isState(v.before) || !Array.isArray(v.before.editedFields) || !readAfter(v)) return null
     return v as SplitRestore
 }
 
 const paymentsKey = (payments: readonly PaymentPart[]) =>
     JSON.stringify(pickPayments(payments).map((p) => [p.accountId, p.amount]).sort((a, b) => a[0] - b[0] || a[1] - b[1]))
+
+type CurrentSplit = SplitRestoreState & { payments: readonly PaymentPart[] }
+
+/**
+ * いまの内容が、紐付け（登録を含む）で分けた直後のままか。分けたあとに人が金額・口座・支払いを直した取引や、
+ * 手で分けた取引は false
+ */
+export function isUntouchedSplit(value: unknown, current: CurrentSplit): boolean {
+    const after = readAfter(value)
+    return (
+        !!after &&
+        current.amount === after.amount &&
+        current.status === after.status &&
+        current.fromAccountId === after.fromAccountId &&
+        current.counterparty === after.counterparty &&
+        paymentsKey(current.payments) === paymentsKey(after.payments)
+    )
+}
 
 export interface SplitRestorePlan extends SplitRestoreState {
     /** 手直し済みの項目から外すもの（分けたことで足した分） */
@@ -74,19 +104,13 @@ export interface SplitRestorePlan extends SplitRestoreState {
  */
 export function planSplitRestore(
     value: unknown,
-    current: SplitRestoreState & { kind: string; payments: readonly PaymentPart[] },
+    current: CurrentSplit & { kind: string },
     sourceAmount: number
 ): SplitRestorePlan | null {
     const restore = readSplitRestore(value)
     if (!restore || current.kind !== "EXPENSE") return null
-    const { before, after } = restore
-    const unchanged =
-        current.amount === after.amount &&
-        current.status === after.status &&
-        current.fromAccountId === after.fromAccountId &&
-        current.counterparty === after.counterparty &&
-        paymentsKey(current.payments) === paymentsKey(after.payments)
-    if (!unchanged) return null
+    if (!isUntouchedSplit(restore, current)) return null
+    const { before } = restore
     return {
         ...pickState(before),
         amount: before.editedFields.includes("amount") ? before.amount : sourceAmount,

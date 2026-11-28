@@ -53,7 +53,7 @@ import {
     type AttachSelection,
 } from "@/lib/ledger-attach-preview"
 import { planSplitAttach, resolveReceiptSplit, splitTargetKind, type ReceiptSplitRequest, type ResolvedReceiptSplit, type SplitTargetEntry } from "@/lib/receipt-payment-split"
-import { buildSplitRestore, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
+import { buildSplitMark, buildSplitRestore, isUntouchedSplit, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
 import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePairVerdict } from "@/lib/card-store-match"
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
 import { movePointEarnings } from "@/lib/ledger-point-service"
@@ -392,6 +392,10 @@ async function createReceiptEntry(
                 place: receipt.storeName?.slice(0, 191) ?? null,
                 origin: "RECEIPT",
                 zaimReviewedAt: options.leaveUnreviewed ? null : new Date(),
+                // 登録で分けた取引の印。カード明細と照合するときに、手で分けた取引と区別する（#1699）
+                ...(payments.length > 0
+                    ? { receiptSplitRestore: buildSplitMark({ amount, status, fromAccountId: accountId, counterparty: null, payments }) }
+                    : {}),
                 lines: { create: lines },
                 payments: { create: payments.map((x, order) => ({ userId, accountId: x.accountId, amount: x.amount, order })) },
             },
@@ -1207,9 +1211,9 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
                 // 金額が取り込み元（カードの分）と違うので、次の取り込みで金額・口座を戻さないよう手直し済みにする
                 ...(split ? { editedFields: [...new Set([...confirmed.editedFields, "amount" as const, "accounts" as const])] } : {}),
                 // レシート・メールの登録で分けた反映待ちなら、外すときにカード明細の金額・口座へ戻せるようにする（#1699）。
-                // 手入力で分けた反映待ちは、付いているレシート・メールを外しても分けたまま残す
+                // 手で分けた・分けたあとに直した反映待ちは、付いているレシート・メールを外しても分けたまま残す
                 receiptSplitRestore:
-                    split && pending.origin === "RECEIPT"
+                    split && pending.origin === "RECEIPT" && isUntouchedSplit(pending.receiptSplitRestore, pending)
                         ? buildSplitRestore(
                               {
                                   amount: statement.amount,
@@ -2047,9 +2051,9 @@ export async function attachToStatement(userId: string, entryId: number, ref: St
                 ...data,
                 ...(split ? { amount: split.amount } : {}),
                 ...(splitEdited ? { editedFields: splitEdited } : {}),
-                // レシート・メールの登録で分けた反映待ちを吸収したなら、外すときに戻せるようにする（#1699）
+                // レシート・メールの登録で分けたままの反映待ちを吸収したなら、外すときに戻せるようにする（#1699）
                 receiptSplitRestore:
-                    split && pending.origin === "RECEIPT"
+                    split && pending.origin === "RECEIPT" && isUntouchedSplit(pending.receiptSplitRestore, pending)
                         ? buildSplitRestore(
                               { ...current, editedFields: readEditedFields(current.editedFields) },
                               { ...current, amount: split.amount, payments: split.payments }
