@@ -1601,6 +1601,9 @@ model LedgerEntry {
   /// 取り込んだ取引のうち、利用者が家計簿で手直しした項目（"date" / "amount" / "accounts" / "place" / "memo" /
   /// "excludeFromTotals" / "kind" / "lines"）。取り込み元が変わったとき、ここに無い項目だけを自動で更新する（Issue #817）。
   editedFields      Json?
+  /// レシート・メールの紐付けで金額と支払いを変えたときの、変える前後（`lib/receipt-split-restore.ts`。Issue #1699）。
+  /// 最後のレシート・メールを外すとき、この記録があって内容がそのままなら変える前に戻す
+  receiptSplitRestore Json?
   /// CSVから移した取引の取り込み単位（LedgerImportBatch.id）。取り消しに使う（Issue #820）
   importBatchId     Int?
   /// CSVの行の内容から作った重複防止のキー。同じ行を二度取り込まない（Issue #820）
