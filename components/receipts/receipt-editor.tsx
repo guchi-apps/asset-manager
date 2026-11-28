@@ -48,6 +48,7 @@ import {
     ReceiptLedgerAccountPicker,
     ReceiptLedgerRegister,
     useReceiptLedger,
+    useReceiptPaySplit,
 } from "@/components/ledger/receipt-ledger-panel"
 import {
     DuplicatePanel,
@@ -73,8 +74,7 @@ import {
     type ReceiptDetail,
 } from "@/app/actions/receipts"
 import { followTotalAmount } from "@/lib/receipt-total-follow"
-import { newPointRow, pointRowsSum, ReceiptPointSplit, type PointRowDraft } from "@/components/receipts/receipt-point-split"
-import { POINT_PAYMENT_OVER_ERROR } from "@/lib/ledger-point-payment"
+import { ReceiptPaymentSplit } from "@/components/receipts/receipt-payment-split"
 import { verifyReceipt } from "@/lib/receipt-verify"
 import { splitAmountByQuantity } from "@/lib/receipt-split"
 import { resolveReturnPath } from "@/lib/receipt-return-path"
@@ -241,12 +241,9 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
     // 消費税は画面から編集できない（Issue #432）。AI解析が読み取った値をそのまま検算・保存に使い続ける。
     const taxAmount = detail.taxAmount === null ? "" : String(detail.taxAmount)
     const [memo, setMemo] = React.useState(detail.memo ?? "")
-    // アプリ外のポイント・クーポンで払った分（#1692）。保存は合計の1つの金額で持つ
-    const [pointSplit, setPointSplit] = React.useState(detail.pointPaymentAmount != null && detail.pointPaymentAmount > 0)
-    const [pointRows, setPointRows] = React.useState<PointRowDraft[]>(() =>
-        detail.pointPaymentAmount != null && detail.pointPaymentAmount > 0 ? [newPointRow(String(detail.pointPaymentAmount))] : [newPointRow()]
-    )
-    const pointSum = pointRowsSum(pointSplit, pointRows)
+    // 支払いを分ける（#1692・#1694）。保存するのはアプリ外のポイントの合計だけで、口座の行は登録のときに送る
+    const paySplit = useReceiptPaySplit(detail.pointPaymentAmount, toNullableNumber(totalAmount))
+    const pointSum = paySplit.pointSum
     const [items, setItems] = React.useState<EditableItem[]>(() => toEditable(detail))
     // 品目の編集シートで開いている行（#1191）。
     const [editingIndex, setEditingIndex] = React.useState<number | null>(null)
@@ -480,11 +477,10 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
             ? "Zaimへ登録した明細（旧運用）は家計簿に登録できません"
             : !verify.matched
               ? "商品の合計が総額と合っていません。直してから登録してください"
-              : pointSum > 0 && (toNullableNumber(totalAmount) ?? 0) - pointSum < 0
-                ? POINT_PAYMENT_OVER_ERROR
-                : null,
+              : paySplit.error,
         // 全額をポイント・クーポンで払った（支払0円）レシートは、口座なしの0円の支出として確定で登録する（#1693）
-        fullPointPayment: pointSum > 0 && (toNullableNumber(totalAmount) ?? 0) - pointSum === 0,
+        fullPointPayment: pointSum > 0 && paySplit.paid === 0,
+        paySplit,
         beforeRegister: async () => {
             if (readOnly) return false
             const saved = await saveReceiptAction(detail.id, buildPayload())
@@ -631,19 +627,9 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                         onTimeChange={setPurchasedTime}
                     />
                 </FieldRow>
-                {!pointSplit && <ReceiptLedgerAccount ctrl={ledger} />}
+                {(!paySplit.enabled || readOnly) && <ReceiptLedgerAccount ctrl={ledger} />}
                 {!readOnly && (
-                    <ReceiptPointSplit
-                        ctrl={ledger}
-                        enabled={pointSplit}
-                        rows={pointRows}
-                        totalAmount={toNullableNumber(totalAmount)}
-                        onToggle={(checked) => {
-                            setPointSplit(checked)
-                            if (!checked) setPointRows([newPointRow()])
-                        }}
-                        onRowsChange={setPointRows}
-                    />
+                    <ReceiptPaymentSplit ctrl={ledger} split={paySplit} totalAmount={toNullableNumber(totalAmount)} />
                 )}
                 <FieldRow icon={Store} htmlFor="storeName" label="お店・相手">
                     <Input
