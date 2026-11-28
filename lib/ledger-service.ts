@@ -1097,6 +1097,10 @@ async function writeEntryUpdateInTx(
             ...rewardOverrideData(input),
             ...pointRateData(input),
             ...editedFieldsUpdate,
+            // 金額・口座・支払いを人が変えたら、レシートの紐付けで変えた記録は捨てる（外しても人の編集を戻さない。#1699）
+            ...(paymentsEdited || existing.amount !== input.amount || existing.fromAccountId !== input.fromAccountId
+                ? { receiptSplitRestore: Prisma.DbNull }
+                : {}),
             lines: { create: lineRowsForUpdate(input.lines, existing.lines) },
             advances: { create: advanceRows(userId, input.advances) },
             payments: { create: paymentRows(userId, input.payments) },

@@ -9,7 +9,7 @@
  */
 import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import { applyStatementToPayments, isLaterSplit, statementMatchAmount, sumPayments } from "@/lib/ledger-payments"
-import { Prisma, type LedgerClassificationSource } from "@prisma/client"
+import { Prisma, type LedgerClassificationSource, type LedgerEntryStatus } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
 import { attachSamePaymentFollowers, otherEvidenceCount } from "@/lib/receipt-same-payment"
@@ -53,6 +53,7 @@ import {
     type AttachSelection,
 } from "@/lib/ledger-attach-preview"
 import { planSplitAttach, resolveReceiptSplit, splitTargetKind, type ReceiptSplitRequest, type ResolvedReceiptSplit, type SplitTargetEntry } from "@/lib/receipt-payment-split"
+import { buildSplitRestore, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
 import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePairVerdict } from "@/lib/card-store-match"
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
 import { movePointEarnings } from "@/lib/ledger-point-service"
@@ -678,6 +679,11 @@ async function attachSplitReceiptToEntry(
                 counterparty: null,
                 ...(entry.place ? {} : { place: receipt.storeName?.slice(0, 191) ?? null }),
                 ...(entry.sourceProvider ? { editedFields: edited } : {}),
+                // 外すときに、ここで変えた金額と支払いだけを戻せるようにする（#1699）
+                receiptSplitRestore: buildSplitRestore(
+                    { ...entry, editedFields: readEditedFields(entry.editedFields) },
+                    { ...plan, counterparty: null }
+                ),
                 lines: { create: lines },
                 payments: { create: plan.payments.map((p, order) => ({ userId, accountId: p.accountId, amount: p.amount, order })) },
             },
@@ -776,20 +782,27 @@ export async function unregisterReceiptFromLedger(userId: string, receiptId: num
     if (!receipt || receipt.ledgerEntryId == null) throw new Error("家計簿に登録していません")
     const entryId = receipt.ledgerEntryId
     const [entry, totalOthers, followers, record] = await Promise.all([
-        prisma.ledgerEntry.findFirst({ where: { id: entryId, userId }, include: { _count: { select: { payments: true } } } }),
+        prisma.ledgerEntry.findFirst({ where: { id: entryId, userId } }),
         prisma.receiptImport.count({ where: { userId, ledgerEntryId: entryId, id: { not: receipt.id } } }),
         // 代表と一緒に付いた明細（#1564）は「ほかの根拠」に数えず、代表と同時に外す
         prisma.receiptImport.count({ where: { userId, ledgerEntryId: entryId, setAsideReason: "SAME_PAYMENT", setAsideForReceiptId: receipt.id } }),
         prisma.ledgerSourceRecord.findFirst({ where: { userId, entryId } }),
     ])
     const others = otherEvidenceCount(totalOthers, followers)
-    const ops: Prisma.PrismaPromise<unknown>[] = [
-        prisma.receiptImport.update({ where: { id: receipt.id }, data: { ledgerEntryId: null, ledgerAccountId: null } }),
-        prisma.receiptImport.updateMany({
+    const detach = (db: Prisma.TransactionClient) => [
+        db.receiptImport.update({ where: { id: receipt.id }, data: { ledgerEntryId: null, ledgerAccountId: null } }),
+        db.receiptImport.updateMany({
             where: { userId, ledgerEntryId: entryId, setAsideReason: "SAME_PAYMENT", setAsideForReceiptId: receipt.id },
             data: { ledgerEntryId: null, ledgerAccountId: null },
         }),
     ]
+    if (entry && record && others === 0) {
+        await restoreSourceEntry(userId, entry, record, detach)
+        // 外したことで候補の無くなった照合待ちは、別の支払いとして戻す
+        await releaseOrphanedMatches(userId)
+        return
+    }
+    const ops: Prisma.PrismaPromise<unknown>[] = detach(prisma) as Prisma.PrismaPromise<unknown>[]
     if (entry && !record && others === 0 && entry.origin === "RECEIPT") {
         ops.push(
             prisma.ledgerLine.deleteMany({ where: { entryId } }),
@@ -798,29 +811,66 @@ export async function unregisterReceiptFromLedger(userId: string, receiptId: num
             prisma.ledgerPayment.deleteMany({ where: { entryId, userId } }),
             prisma.ledgerEntry.delete({ where: { id: entryId } })
         )
-    } else if (entry && record && others === 0) {
-        const resolver = await loadMappingResolver(userId, record.provider)
-        const payload = record.payload as unknown as SourceRecordInput
-        // カードの分の明細を、支払いを分けて総額にしていた取引（#1694・#912）は、金額と支払いも取り込み元に戻す
-        const restoreAmount = entry._count.payments > 0 && payload.amount !== entry.amount
-        const reverted = restoreAmount ? ["lines", "amount", "accounts"] : ["lines"]
-        const edited = readEditedFields(entry.editedFields).filter((f) => !reverted.includes(f))
-        if (restoreAmount) ops.push(prisma.ledgerPayment.deleteMany({ where: { entryId, userId } }))
-        ops.push(
-            prisma.ledgerLine.deleteMany({ where: { entryId } }),
-            prisma.ledgerEntry.update({
-                where: { id: entryId },
-                data: {
-                    ...(restoreAmount ? { amount: payload.amount } : {}),
-                    editedFields: edited.length > 0 ? edited : Prisma.DbNull,
-                    lines: { create: buildLineDrafts(payload, resolver).map((l, i) => ({ order: i, ...l })) },
-                },
-            })
-        )
     }
     await prisma.$transaction(ops)
     // 外したことで候補の無くなった照合待ちは、別の支払いとして戻す
     await releaseOrphanedMatches(userId)
+}
+
+/**
+ * 取り込んだ取引から最後のレシート・メールを外し、品目を取り込み元の内容に戻す。金額と支払いは、紐付けで変えた記録があり、
+ * そのあと変わっていないときだけ戻す（#1699）。紐付けの前からの分割・手直しは残し、品目の合計は残る金額に合わせる。
+ * `detach` はレシート・メールを取引から外す書き込み（同じトランザクションで実行する）
+ */
+async function restoreSourceEntry(
+    userId: string,
+    entry: { id: number; receiptSplitRestore: Prisma.JsonValue },
+    record: { provider: string; payload: Prisma.JsonValue },
+    detach: (db: Prisma.TransactionClient) => PromiseLike<unknown>[]
+): Promise<void> {
+    const resolver = await loadMappingResolver(userId, record.provider)
+    const payload = record.payload as unknown as SourceRecordInput
+    const entryId = entry.id
+    const restoreAccountId = readSplitRestore(entry.receiptSplitRestore)?.before.fromAccountId ?? null
+    // 戻すかどうかは、取引の行をロックして読み直した内容で決める（確かめてから書くまでの間の編集を消さない）
+    await prisma.$transaction(async (tx) => {
+        // 戻し先の口座が削除と競合しないようにする（#917）。取引より先に口座をロックする
+        if (restoreAccountId != null) {
+            await tx.$queryRaw`SELECT id FROM LedgerAccount WHERE userId = ${userId} AND id = ${restoreAccountId} LOCK IN SHARE MODE`
+        }
+        await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id = ${entryId} FOR UPDATE`
+        const current = await tx.ledgerEntry.findFirstOrThrow({ where: { id: entryId, userId }, include: { payments: true } })
+        const restore = planSplitRestore(current.receiptSplitRestore, current, payload.amount)
+        const drafts = buildLineDrafts(payload, resolver).map((l, i) => ({ order: i, ...l }))
+        const gap = (restore?.amount ?? current.amount) - drafts.reduce((acc, l) => acc + l.amount, 0)
+        const placement = current.kind === "EXPENSE" && drafts.length > 0 ? gapPlacement(drafts.length, gap) : "none"
+        if (placement === "absorb") drafts[0] = { ...drafts[0], amount: drafts[0].amount + gap }
+        const lines = placement === "line" ? [...drafts, amountGapLine(drafts.length, gap)] : drafts
+        // 品目の合計を残る金額に合わせたときは、次の取り込みで取り込み元の品目に戻さないよう手直し済みのままにする
+        const reverted: string[] = [...(restore?.revertedFields ?? []), ...(placement === "none" ? ["lines"] : [])]
+        const edited = [...new Set([...readEditedFields(current.editedFields), ...(placement === "none" ? [] : ["lines" as const])])].filter(
+            (f) => !reverted.includes(f)
+        )
+        for (const op of detach(tx)) await op
+        if (restore) await tx.ledgerPayment.deleteMany({ where: { entryId, userId } })
+        await tx.ledgerLine.deleteMany({ where: { entryId } })
+        await tx.ledgerEntry.update({
+            where: { id: entryId },
+            data: {
+                ...(restore
+                    ? {
+                          amount: restore.amount,
+                          status: restore.status as LedgerEntryStatus,
+                          fromAccountId: restore.fromAccountId,
+                          counterparty: restore.counterparty,
+                      }
+                    : {}),
+                receiptSplitRestore: Prisma.DbNull,
+                editedFields: edited.length > 0 ? edited : Prisma.DbNull,
+                lines: { create: lines },
+            },
+        })
+    })
 }
 
 /** 支払った口座として選べる口座（表示中・証券以外） */
@@ -1156,6 +1206,21 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
                 zaimReviewedAt: pending.zaimReviewedAt ?? new Date(),
                 // 金額が取り込み元（カードの分）と違うので、次の取り込みで金額・口座を戻さないよう手直し済みにする
                 ...(split ? { editedFields: [...new Set([...confirmed.editedFields, "amount" as const, "accounts" as const])] } : {}),
+                // レシート・メールの登録で分けた反映待ちなら、外すときにカード明細の金額・口座へ戻せるようにする（#1699）。
+                // 手入力で分けた反映待ちは、付いているレシート・メールを外しても分けたまま残す
+                receiptSplitRestore:
+                    split && pending.origin === "RECEIPT"
+                        ? buildSplitRestore(
+                              {
+                                  amount: statement.amount,
+                                  status: "CONFIRMED",
+                                  fromAccountId: statement.fromAccountId,
+                                  counterparty: pending.counterparty,
+                                  editedFields: readEditedFields(statement.editedFields),
+                              },
+                              { ...confirmed, amount: total, counterparty: pending.counterparty, payments: split.payments }
+                          )
+                        : Prisma.DbNull,
                 // 反映待ちに付けた定期払いの紐付け（#1330）は、この行を残すのでそのまま残る。消えるカード明細は照合待ち（MATCH_PENDING）で、紐付けを持たない
                 place: pending.place ?? statement.place,
                 special: pending.special || statement.special,
@@ -1982,6 +2047,14 @@ export async function attachToStatement(userId: string, entryId: number, ref: St
                 ...data,
                 ...(split ? { amount: split.amount } : {}),
                 ...(splitEdited ? { editedFields: splitEdited } : {}),
+                // レシート・メールの登録で分けた反映待ちを吸収したなら、外すときに戻せるようにする（#1699）
+                receiptSplitRestore:
+                    split && pending.origin === "RECEIPT"
+                        ? buildSplitRestore(
+                              { ...current, editedFields: readEditedFields(current.editedFields) },
+                              { ...current, amount: split.amount, payments: split.payments }
+                          )
+                        : Prisma.DbNull,
                 ...inheritSubscriptionLink(current, pending),
                 // 反映待ち（レシート由来）を吸収したので、確認済みにする（#1494）
                 zaimReviewedAt: current.zaimReviewedAt ?? new Date(),
