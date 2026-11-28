@@ -80,9 +80,12 @@ export function useReceiptLedger({
     receiptId,
     beforeRegister,
     disabledReason,
+    fullPointPayment = false,
     onRegistered,
 }: {
     receiptId: number
+    /** 全額をポイント・クーポンで払った（支払0円）レシート（#1693）。口座を選ばずに、0円の支出として確定で登録する */
+    fullPointPayment?: boolean
     /** 家計簿への登録に成功したあと（候補選択・失敗では呼ばない） */
     onRegistered?: () => void
     beforeRegister: () => Promise<boolean>
@@ -197,6 +200,7 @@ export function useReceiptLedger({
         candidates,
         preview,
         disabledReason,
+        fullPointPayment,
         chooseAccount,
         showPreview,
         register,
@@ -247,7 +251,7 @@ export function ReceiptLedgerAccountPicker({ ctrl }: { ctrl: ReceiptLedgerContro
 
 /** 画面の最後に置く「家計簿に登録」。登録済みのときは登録状況を出す */
 export function ReceiptLedgerRegister({ ctrl }: { ctrl: ReceiptLedgerController }) {
-    const { state, accountId, busy, candidates, preview, disabledReason } = ctrl
+    const { state, accountId, busy, candidates, preview, disabledReason, fullPointPayment } = ctrl
     if (!state) return null
     const account = state.accounts.find((a) => String(a.id) === accountId)
 
@@ -280,11 +284,13 @@ export function ReceiptLedgerRegister({ ctrl }: { ctrl: ReceiptLedgerController 
                 家計簿に登録
             </Button>
             <p className="text-center text-xs text-muted-foreground">
-                {!account
-                    ? "現金・PayPayなど、明細の届かない口座で払ったときだけ支払い方法を選んでください。カードで払ったものは、カード明細が届いたときに確認して口座を決めます。Zaimへは送りません。"
-                    : account.hasStatementFeed
-                      ? "明細が届く口座です。「反映待ち」で登録し、明細が届いたら同じ支払いか確認します。"
-                      : "明細が届かない口座（現金・PayPayなど）です。このまま確定で登録します。"}
+                {fullPointPayment
+                    ? "全額をポイント・クーポンで払ったレシートです。口座の残高は動かさず、0円の支出として品目とカテゴリを記録します。"
+                    : !account
+                      ? "現金・PayPayなど、明細の届かない口座で払ったときだけ支払い方法を選んでください。カードで払ったものは、カード明細が届いたときに確認して口座を決めます。Zaimへは送りません。"
+                      : account.hasStatementFeed
+                        ? "明細が届く口座です。「反映待ち」で登録し、明細が届いたら同じ支払いか確認します。"
+                        : "明細が届かない口座（現金・PayPayなど）です。このまま確定で登録します。"}
             </p>
             {disabledReason && <p className="text-center text-xs text-amber-700 dark:text-amber-400">{disabledReason}</p>}
             {candidates && preview && (

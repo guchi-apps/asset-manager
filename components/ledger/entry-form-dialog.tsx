@@ -42,7 +42,7 @@ import { canUseReceiptsAction } from "@/app/actions/receipts"
 import { useReceiptCapture } from "@/components/receipts/receipt-import-provider"
 import { LEDGER_ENTRY_KIND_LABELS, MANUAL_ENTRY_KINDS, parseYen, type ManualEntryKind } from "@/lib/ledger-input"
 import { isLaterSplit } from "@/lib/ledger-payments"
-import { POINT_PAYMENT_FULL_ERROR, POINT_PAYMENT_LINE_NAME, pointPaymentCategory, splitPointPaymentLines } from "@/lib/ledger-point-payment"
+import { POINT_PAYMENT_LINE_NAME, POINT_PAYMENT_OVER_ERROR, pointPaymentParts, splitPointPaymentLines } from "@/lib/ledger-point-payment"
 import type { LedgerAccountView, LedgerCategoryView, LedgerEntryView } from "@/lib/ledger-service"
 import type { RefundSourceView } from "@/lib/ledger-refund-service"
 import { isRefundAmount, isRefundTarget } from "@/lib/ledger-refund"
@@ -626,14 +626,30 @@ export function EntryFormDialog({
         const points = pointPayments.map((p) => parseYen(p.amount))
         if (points.some((p) => p === null || p <= 0)) return { ok: false as const, error: "ポイント・クーポンの金額を入れてください" }
         const paid = (total ?? 0) - pointPaymentSum
-        if (paid <= 0) return { ok: false as const, error: POINT_PAYMENT_FULL_ERROR }
-        const rest = payments.filter((p) => p.accountId !== EXTERNAL_POINT)
+        if (paid < 0) return { ok: false as const, error: POINT_PAYMENT_OVER_ERROR }
+        const baseNumbers = baseLines.map((l) => ({ amount: parseYen(l.amount) ?? 0, categoryId: l.categoryId === NONE ? null : Number(l.categoryId) }))
+        const pointLines = pointPaymentParts(baseNumbers, points as number[]).map((part) => ({
+            name: POINT_PAYMENT_LINE_NAME,
+            amount: String(part.amount),
+            categoryId: part.categoryId != null ? String(part.categoryId) : NONE,
+            pointPayment: true,
+        }))
+        // 口座も金額も空の行は、足しただけの空行として読み飛ばす
+        const rest = payments.filter((p) => p.accountId !== EXTERNAL_POINT && !(p.accountId === NONE && p.amount.trim() === ""))
+        if (paid === 0) {
+            // 全額をポイント・クーポンで払った（#1693）。口座を動かさない0円の支出として、出金元なし・確定で送る
+            if (rest.length > 0) return { ok: false as const, error: "全額をポイント・クーポンで払うときは、ほかの支払いの行を外してください" }
+            return {
+                ok: true as const,
+                override: { amount: "0", status: "CONFIRMED", fromAccountId: null, payments: [], paymentsLater: false },
+                lines: [...baseLines, ...pointLines],
+            }
+        }
         if (rest.length === 0 || rest.some((p) => p.accountId === NONE)) return { ok: false as const, error: "支払い口座を選んでください" }
         const single = rest.length === 1 ? rest[0] : null
         if (single && single.accountId !== LATER && parseYen(single.amount) !== paid) {
             return { ok: false as const, error: `支払いの合計が金額と一致しません（残り ${formatYen(paid - (parseYen(single.amount) ?? 0))}）` }
         }
-        const categoryId = pointPaymentCategory(baseLines.map((l) => ({ amount: parseYen(l.amount) ?? 0, categoryId: l.categoryId === NONE ? null : Number(l.categoryId) })))
         return {
             ok: true as const,
             override: {
@@ -643,15 +659,7 @@ export function EntryFormDialog({
                 payments: single ? [] : rest.filter((p) => p.accountId !== LATER).map((p) => ({ accountId: p.accountId, amount: p.amount })),
                 paymentsLater: single ? false : splitLater,
             },
-            lines: [
-                ...baseLines,
-                ...pointPayments.map((p) => ({
-                    name: POINT_PAYMENT_LINE_NAME,
-                    amount: String(-(parseYen(p.amount) ?? 0)),
-                    categoryId: categoryId != null ? String(categoryId) : NONE,
-                    pointPayment: true,
-                })),
-            ],
+            lines: [...baseLines, ...pointLines],
         }
     }
 
@@ -727,17 +735,20 @@ export function EntryFormDialog({
             toast.error(pointPart.error)
             return
         }
-        const payload = {
-            kind,
+        const basePaymentPart = {
             status: pending ? "PENDING_STATEMENT" : "CONFIRMED",
-            date,
-            time,
             amount,
             fromAccountId: kind === "INCOME" || later || payLater || splitting ? null : fromAccountId,
             payments: splitting ? payments.filter((p) => p.accountId !== LATER).map((p) => ({ accountId: p.accountId, amount: p.amount })) : [],
             paymentsLater: splitLater,
-            // アプリ外のポイント・クーポンで払った分を、取引の金額・支払い・品目へ置き換える（#1692）
-            ...(pointPart?.ok ? pointPart.override : {}),
+        }
+        // アプリ外のポイント・クーポンで払った分を、取引の金額・支払い・品目へ置き換える（#1692）。全額ならポイントだけの確定（#1693）
+        const paymentPart = pointPart?.ok ? { ...basePaymentPart, ...pointPart.override } : basePaymentPart
+        const payload = {
+            kind,
+            date,
+            time,
+            ...paymentPart,
             counterparty: payLater ? payTo : null,
             advances: advanceOn && showAdvances ? advances.map((a) => ({ counterparty: a.counterparty, amount: a.amount })) : [],
             toAccountId: kind === "EXPENSE" ? null : toAccountId,

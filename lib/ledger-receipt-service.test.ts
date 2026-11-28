@@ -198,7 +198,39 @@ describe("receiptRegisterBlocker のアプリ外ポイント（#1692）", () => 
     it("ポイント分を引いても支払いが残れば登録できる", () => {
         assert.equal(receiptRegisterBlocker({ ...base, pointPaymentAmount: 100 }), null)
     })
-    it("全額をポイントで払ったレシートはまだ登録できない", () => {
-        assert.match(receiptRegisterBlocker({ ...base, pointPaymentAmount: 765 }) ?? "", /全額/)
+    it("全額をポイントで払ったレシート（支払0円）も登録できる（#1693）", () => {
+        assert.equal(receiptRegisterBlocker({ ...base, pointPaymentAmount: 765 }), null)
+    })
+    it("ポイント分が総額を超えるレシートは登録できない", () => {
+        assert.match(receiptRegisterBlocker({ ...base, pointPaymentAmount: 800 }) ?? "", /超えて/)
+    })
+})
+
+describe("receiptLines の全額ポイント払い（#1693）", () => {
+    it("ポイント分をカテゴリごとに分け、どのカテゴリの合計も0円にする", () => {
+        const lines = receiptLines(
+            {
+                items: [item({ amount: 500, ledgerCategoryId: 11 }), item({ order: 1, rawName: "パン", amount: 265, ledgerCategoryId: 12 })],
+                pointPaymentAmount: 765,
+            },
+            resolver,
+            new Set([11, 12])
+        )
+        const points = lines.filter((l) => (l as { pointPayment?: boolean }).pointPayment)
+        assert.deepEqual(
+            points.map((l) => [l.categoryId, l.amount]),
+            [
+                [11, -500],
+                [12, -265],
+            ]
+        )
+        assert.deepEqual(
+            points.map((l) => l.order),
+            [2, 3]
+        )
+        assert.equal(
+            lines.reduce((acc, l) => acc + l.amount, 0),
+            0
+        )
     })
 })

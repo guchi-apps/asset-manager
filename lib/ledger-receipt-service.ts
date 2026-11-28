@@ -57,7 +57,7 @@ import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type C
 import { movePointEarnings } from "@/lib/ledger-point-service"
 import { moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
-import { POINT_PAYMENT_FULL_ERROR, POINT_PAYMENT_LINE_NAME, pointPaymentCategory, receiptPaidAmount } from "@/lib/ledger-point-payment"
+import { POINT_PAYMENT_LINE_NAME, POINT_PAYMENT_OVER_ERROR, pointPaymentParts, receiptPaidAmount } from "@/lib/ledger-point-payment"
 import {
     isBulkRegisterTarget,
     judgeLedgerState,
@@ -102,22 +102,22 @@ export function receiptLines(
     expenseCategoryIds: ReadonlySet<number>
 ) {
     const lines = itemLines(receipt, resolver, expenseCategoryIds)
-    // アプリ外のポイント・クーポンで払った分（#1692）。値引きと同じく、マイナスの品目にして取引の金額を支払額にする
-    const point = receipt.pointPaymentAmount ?? 0
-    if (point <= 0) return lines
+    // アプリ外のポイント・クーポンで払った分（#1692）。値引きと同じく、マイナスの品目にして取引の金額を支払額にする。
+    // 全額をポイントで払ったときは、カテゴリごとの合計を打ち消す行に分ける（#1693）
+    const parts = pointPaymentParts(lines, [receipt.pointPaymentAmount ?? 0])
     return [
         ...lines,
-        {
-            order: lines.length,
+        ...parts.map((part, index) => ({
+            order: lines.length + index,
             name: POINT_PAYMENT_LINE_NAME,
-            amount: -point,
+            amount: part.amount,
             quantity: 1,
-            categoryId: pointPaymentCategory(lines),
+            categoryId: part.categoryId,
             sourceCategoryName: null,
             sourceGenreName: null,
             classifiedBy: null,
             pointPayment: true,
-        },
+        })),
     ]
 }
 
@@ -256,8 +256,8 @@ export function receiptRegisterBlocker(receipt: {
     if (sum !== receipt.totalAmount) {
         return `商品の合計（${sum.toLocaleString("ja-JP")}円）が総額（${receipt.totalAmount.toLocaleString("ja-JP")}円）と一致しません`
     }
-    // 全額をポイントで払った（支払0円以下）レシートはまだ登録できない（#1693）
-    if (receiptPaidAmount(receipt.totalAmount, receipt.pointPaymentAmount) <= 0) return POINT_PAYMENT_FULL_ERROR
+    // ポイント分が総額を超えるレシートは登録できない。全額ちょうど（支払0円）は登録できる（#1693）
+    if (receiptPaidAmount(receipt.totalAmount, receipt.pointPaymentAmount) < 0) return POINT_PAYMENT_OVER_ERROR
     return null
 }
 
@@ -494,6 +494,8 @@ export async function registerReceiptToLedger(
     options: AttachOptions = {}
 ): Promise<RegisterResult> {
     const { receipt, kind, date, amount, tolerance } = await loadRegisterableReceipt(userId, receiptId)
+    // 全額をポイント・クーポンで払ったレシート（支払0円。#1693）は口座を動かさないので、付け先を探さず口座なしの確定で作る
+    if (amount === 0) return createFullPointEntry(userId, receipt, date)
     const account =
         accountId == null
             ? null
@@ -550,6 +552,18 @@ export async function registerReceiptToLedger(
     return { result: "created", entryId, status: decision.status }
 }
 
+/** 全額をポイント・クーポンで払ったレシートの取引（0円・出金元なし・確定。#1693）を作る */
+async function createFullPointEntry(
+    userId: string,
+    receipt: ReceiptWithItems,
+    date: string,
+    options: { leaveUnreviewed?: boolean } = {}
+): Promise<{ result: "created"; entryId: number; status: "CONFIRMED" }> {
+    const entryId = await createReceiptEntry(userId, receipt, date, 0, null, "CONFIRMED", options)
+    await autoLinkSubscription(userId, receipt, entryId)
+    return { result: "created", entryId, status: "CONFIRMED" }
+}
+
 export type ImportedRegisterResult =
     | { result: "attached"; entryId: number }
     | { result: "created"; entryId: number; heldStatements: number }
@@ -567,6 +581,11 @@ export async function registerImportedReceipt(
     options: { leaveUnreviewed?: boolean } = {}
 ): Promise<ImportedRegisterResult> {
     const { receipt, kind, date, amount, tolerance } = await loadRegisterableReceipt(userId, receiptId)
+    // 全額をポイント・クーポンで払ったレシート（支払0円。#1693）は、カード明細を待たずに口座なしの確定で作る
+    if (amount === 0) {
+        const created = await createFullPointEntry(userId, receipt, date, options)
+        return { result: "created", entryId: created.entryId, heldStatements: 0 }
+    }
     const nearby = await prisma.ledgerEntry.findMany({
         where: {
             userId,
@@ -1421,7 +1440,8 @@ async function loadUnregisteredReceipts(userId: string, start: string, end: stri
             date: getCalendarDayKey(r.purchasedAt as Date),
             approximate: isApproximateReceipt(r),
         }))
-        .filter((r) => r.date >= start && r.date <= end)
+        // 全額をポイント・クーポンで払ったレシート（支払0円。#1693）はカード明細に出てこないので、候補にしない
+        .filter((r) => r.date >= start && r.date <= end && r.amount > 0)
 }
 
 /** 日付の範囲にある反映待ちの取引（口座未定を含む） */

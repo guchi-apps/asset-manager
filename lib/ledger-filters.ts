@@ -3,6 +3,7 @@
  * サーバー・クライアントの両方から使うので、Prismaに依存させない。
  */
 import { effectiveAdvanceTotal } from "@/lib/ledger-advances"
+import { isFullPointPaymentEntry } from "@/lib/ledger-point-payment"
 
 interface FilterableEntry {
     kind: string
@@ -30,8 +31,18 @@ export function isWorkEntry(
     })
 }
 
-/** 口座を決めずに登録した支出（カード明細と確かめたときに口座が決まる。#859）。後払い（相手の名前がある支出。#880）は含めない */
-export function isUnassignedEntry(entry: { kind: string; fromAccountId: number | null; counterparty?: string | null }): boolean {
+/**
+ * 口座を決めずに登録した支出（カード明細と確かめたときに口座が決まる。#859）。後払い（相手の名前がある支出。#880）と、
+ * 全額をポイント・クーポンで払った支出（口座を持たない0円の支出。#1693）は含めない
+ */
+export function isUnassignedEntry(entry: {
+    kind: string
+    amount?: number
+    fromAccountId: number | null
+    counterparty?: string | null
+    lines?: readonly { pointPayment?: boolean }[]
+}): boolean {
+    if (entry.amount !== undefined && isFullPointPaymentEntry({ ...entry, amount: entry.amount })) return false
     return entry.kind === "EXPENSE" && entry.fromAccountId == null && !entry.counterparty
 }
 
