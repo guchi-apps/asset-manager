@@ -10,6 +10,9 @@ import { cn } from "@/lib/utils"
 /** 口座の選択ページ・取引フォーム・レシート確認で共有する（手入力の口座選択ページと同じ見た目・動き。#1295） */
 export const LATER = "later"
 export const PAY_LATER = "paylater"
+/** 支払いを分ける行の「アプリ外のポイント・クーポン」（#1692）。口座を持たず、取引の金額から引く */
+export const EXTERNAL_POINT = "external-point"
+export const EXTERNAL_POINT_LABEL = "アプリ外のポイント・クーポン"
 
 /** 選べる口座（手入力は `LedgerAccountView`、レシート確認は登録用の一覧）。ヒントを出すときだけ `hasStatementFeed` を使う */
 export interface PickableAccount {
@@ -101,6 +104,7 @@ export function AccountPickerPane({
     accounts,
     laterOption,
     feedHint,
+    pointOption = false,
     className,
     onBack,
     onPick,
@@ -114,6 +118,8 @@ export function AccountPickerPane({
     laterOption: "none" | "later" | "both"
     /** 明細が届く口座に「反映待ちになります」と添える（選ぶと反映待ちになる欄だけ。#1044） */
     feedHint: boolean
+    /** 「アプリ外のポイント・クーポン」を出す（支払いを分ける行だけ。#1692） */
+    pointOption?: boolean
     onBack: () => void
     onPick: (value: string) => void
 }) {
@@ -124,9 +130,11 @@ export function AccountPickerPane({
     )
     return (
         <PickerFrame active={active} className={className} title={title} backId="ledger-account-back" onBack={onBack}>
-            {laterOption !== "none" && (
+            {(laterOption !== "none" || pointOption) && (
                 <>
-                    {item(LATER, "あとで決める", "口座が分からない。カード明細が届いたら口座も決まります（反映待ち）")}
+                    {pointOption &&
+                        item(EXTERNAL_POINT, EXTERNAL_POINT_LABEL, "アプリに登録していないポイント。残高は動かさず、支払額から引きます")}
+                    {laterOption !== "none" && item(LATER, "あとで決める", "口座が分からない。カード明細が届いたら口座も決まります（反映待ち）")}
                     {laterOption === "both" && item(PAY_LATER, "後払い", "あとで払う")}
                     <div className="h-2 border-y bg-muted/40" aria-hidden />
                 </>

@@ -15,6 +15,7 @@ import {
     POINT_LAG_DAYS_MAX,
 } from "@/lib/point-accrual"
 import { isLaterSplit, parsePayments, type PaymentPart } from "@/lib/ledger-payments"
+import { POINT_PAYMENT_FULL_ERROR } from "@/lib/ledger-point-payment"
 
 export const LEDGER_ACCOUNT_KINDS = ["BANK", "CARD", "CASH", "EMONEY", "SECURITIES", "POINT", "OTHER"] as const
 export type LedgerAccountKindValue = (typeof LEDGER_ACCOUNT_KINDS)[number]
@@ -115,6 +116,8 @@ export interface EntryLineInput {
     name?: unknown
     amount?: unknown
     categoryId?: unknown
+    /** アプリ外のポイント・クーポンで払った分の行（#1692）。金額はマイナス。支出だけ */
+    pointPayment?: unknown
 }
 
 export interface EntryInput {
@@ -166,6 +169,8 @@ export interface ParsedLine {
     name: string
     amount: number
     categoryId: number | null
+    /** アプリ外のポイント・クーポンで払った分の行（#1692） */
+    pointPayment?: boolean
 }
 
 export interface ParsedEntry {
@@ -275,13 +280,20 @@ export function parseEntryInput(input: EntryInput): ParseResult<ParsedEntry> {
             const lineAmount = parseYen(raw?.amount)
             if (lineAmount === null) return { ok: false, error: `${index + 1}行目の品目の金額が正しくありません` }
             const id = parseOptionalId(raw?.id)
+            const pointPayment = raw?.pointPayment === true
+            if (pointPayment && (entryKind !== "EXPENSE" || lineAmount >= 0)) {
+                return { ok: false, error: "ポイント・クーポンの支払いは支出のマイナスの行だけに付けられます" }
+            }
             lines.push({
                 ...(id !== null ? { id } : {}),
                 name: (typeof raw?.name === "string" ? raw.name.trim() : "").slice(0, NAME_MAX),
                 amount: lineAmount,
                 categoryId: parseOptionalId(raw?.categoryId),
+                ...(pointPayment ? { pointPayment } : {}),
             })
         }
+        // 全額をポイントで払う取引（支払0円以下）はまだ扱わない（#1693）
+        if (lines.some((l) => l.pointPayment) && amount <= 0) return { ok: false, error: POINT_PAYMENT_FULL_ERROR }
         if (lines.length === 0) lines = [{ name: place ?? "", amount, categoryId: null }]
         const sum = lines.reduce((acc, line) => acc + line.amount, 0)
         if (sum !== amount) {

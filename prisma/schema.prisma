@@ -349,6 +349,8 @@ model ReceiptImport {
   totalAmount    Int?
   taxAmount      Int?
   discountAmount Int?
+  /// アプリ外のポイント・クーポンで払った分（円・正の数。#1692）。家計簿へは総額からこれを引いた支払額で登録する。null は使っていない
+  pointPaymentAmount Int?
   /// 0.0〜1.0。低いほど確認が必要。
   confidence     Float?
   /// AI解析が失敗した場合の理由。
@@ -1691,6 +1693,8 @@ model LedgerLine {
   name               String                      @default("") @db.VarChar(191)
   /// 円。値引きの行はマイナスになりうる。
   amount             Int
+  /// アプリ外のポイント・クーポンで払った分の行（#1692）。金額はマイナス。入力画面では品目ではなく「支払いを分ける」の行として見せる
+  pointPayment       Boolean                     @default(false)
   quantity           Float                       @default(1)
   categoryId         Int?
   /// 取り込み元が付けていた分類名（原文）。カテゴリ体系を作り直したときの付け直しに使う。

@@ -1,6 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { absorbPendingIntoStatement, inheritSubscriptionLink, receiptLines, rewardOverrideCarryOver } from "@/lib/ledger-receipt-service"
+import { absorbPendingIntoStatement, inheritSubscriptionLink, receiptLines, receiptRegisterBlocker, rewardOverrideCarryOver } from "@/lib/ledger-receipt-service"
 
 type Item = Parameters<typeof receiptLines>[0]["items"][number]
 
@@ -169,5 +169,36 @@ describe("rewardOverrideCarryOver（取引をまとめるときのカード特�
         const pending = { memo: null, special: false, excludeFromTotals: false, rewardOverride: true, lines: [] }
         assert.equal(absorbPendingIntoStatement(statement, pending).data.rewardOverride, true)
         assert.equal(absorbPendingIntoStatement({ ...statement, rewardOverride: false }, pending).data.rewardOverride, undefined)
+    })
+})
+
+describe("receiptLines のアプリ外ポイント（#1692）", () => {
+    it("ポイント分を目印付きのマイナスの品目として末尾に足す", () => {
+        const lines = receiptLines(
+            {
+                items: [item({ amount: 500, ledgerCategoryId: 11 }), item({ order: 1, rawName: "パン", amount: 265, ledgerCategoryId: 12 })],
+                pointPaymentAmount: 100,
+            },
+            resolver,
+            new Set([11, 12])
+        )
+        assert.equal(lines.length, 3)
+        assert.equal(lines[2].amount, -100)
+        assert.equal(lines[2].categoryId, 11)
+        assert.equal((lines[2] as { pointPayment?: boolean }).pointPayment, true)
+        assert.equal(
+            lines.reduce((acc, l) => acc + l.amount, 0),
+            665
+        )
+    })
+})
+
+describe("receiptRegisterBlocker のアプリ外ポイント（#1692）", () => {
+    const base = { status: "CONFIRMED", ledgerEntryId: null, totalAmount: 765, purchasedAt: new Date(), items: [{ amount: 765, detailMissing: false }] }
+    it("ポイント分を引いても支払いが残れば登録できる", () => {
+        assert.equal(receiptRegisterBlocker({ ...base, pointPaymentAmount: 100 }), null)
+    })
+    it("全額をポイントで払ったレシートはまだ登録できない", () => {
+        assert.match(receiptRegisterBlocker({ ...base, pointPaymentAmount: 765 }) ?? "", /全額/)
     })
 })

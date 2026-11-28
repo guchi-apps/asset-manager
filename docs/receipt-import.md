@@ -302,6 +302,8 @@ Web公開ディレクトリには置かない。
   （`inheritDiscountCategory`）。混ざっていれば未分類のままにして確認画面で選ぶ
 - 外税の消費税は金額が正の商品にだけ配る（値引き行は印字のまま）
 - 全額ポイント払い（支払0円）は登録できない（`receiptRegisterBlocker` が総額0を弾く）
+- レシートに印字されないアプリ外のポイントは、確認画面の「支払いを分ける」で入れる（`ReceiptImport.pointPaymentAmount`。
+  総額はレシートの総額のまま、登録のときに目印付きのマイナスの品目を足す。#1692・`docs/ledger-split-payments.md`）
 
 ## 商品分類履歴
 
