@@ -54,6 +54,7 @@ import type { PointAccrual } from "@/lib/point-accrual"
 import { loadMileageProgress } from "@/lib/ledger-mileage-service"
 import type { MileageProgress } from "@/lib/etc-mileage"
 import { planAccountMerge, planEntryMerge } from "@/lib/ledger-account-merge"
+import { remapSplitRestoreAccount } from "@/lib/receipt-split-restore"
 import { mergeSubscriptionPaymentMethods } from "@/lib/subscription-payment-method-merge"
 import { acquireLedgerSyncLock, releaseLedgerSyncLock } from "@/lib/ledger-sources/sync-service"
 import {
@@ -1640,6 +1641,8 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
                 }
             }
             await deleteEntriesInTx(tx, userId, deleteIds)
+            // レシート・メールの紐付けで分けた記録（#1699）の口座も付け替える。しないと内容が合わず、外しても戻らない（#1700）
+            await remapSplitRestoreRecords(tx, userId, sourceId, targetId)
             await tx.ledgerEntry.updateMany({ where: { userId, fromAccountId: sourceId }, data: { fromAccountId: targetId } })
             await tx.ledgerEntry.updateMany({ where: { userId, toAccountId: sourceId }, data: { toAccountId: targetId } })
             // 取り込み元の口座名の対応は結合先へ移す（以後の取り込みは結合先に入る）
@@ -1671,6 +1674,18 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
         },
         { timeout: 60_000 }
     )
+}
+
+/** 口座の結合で、紐付けで分けた記録（`LedgerEntry.receiptSplitRestore`）の中の結合元を結合先へ付け替える */
+async function remapSplitRestoreRecords(tx: Prisma.TransactionClient, userId: string, sourceId: number, targetId: number): Promise<void> {
+    const rows = await tx.ledgerEntry.findMany({
+        where: { userId, receiptSplitRestore: { not: Prisma.AnyNull } },
+        select: { id: true, receiptSplitRestore: true },
+    })
+    for (const row of rows) {
+        const next = remapSplitRestoreAccount(row.receiptSplitRestore, sourceId, targetId)
+        if (next) await tx.ledgerEntry.update({ where: { id: row.id }, data: { receiptSplitRestore: next as Prisma.InputJsonValue } })
+    }
 }
 
 /**
