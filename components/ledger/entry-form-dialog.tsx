@@ -23,7 +23,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { FieldRow, RowGroup } from "@/components/ledger/field-row"
-import { AccountPickerPane, LATER, PAY_LATER, PickerFrame, PickerItem } from "@/components/ledger/account-picker-pane"
+import { AccountPickerPane, EXTERNAL_POINT, EXTERNAL_POINT_LABEL, LATER, PAY_LATER, PickerFrame, PickerItem } from "@/components/ledger/account-picker-pane"
 import { formatDate, formatYen } from "@/components/ledger/format"
 import { buildOffsetTransfer } from "@/lib/ledger-offset"
 import { isSpreadSpanValid, spreadSchedule, SPREAD_SPAN_MAX } from "@/lib/ledger-spread"
@@ -42,6 +42,7 @@ import { canUseReceiptsAction } from "@/app/actions/receipts"
 import { useReceiptCapture } from "@/components/receipts/receipt-import-provider"
 import { LEDGER_ENTRY_KIND_LABELS, MANUAL_ENTRY_KINDS, parseYen, type ManualEntryKind } from "@/lib/ledger-input"
 import { isLaterSplit } from "@/lib/ledger-payments"
+import { POINT_PAYMENT_LINE_NAME, POINT_PAYMENT_OVER_ERROR, pointPaymentParts, splitPointPaymentLines } from "@/lib/ledger-point-payment"
 import type { LedgerAccountView, LedgerCategoryView, LedgerEntryView } from "@/lib/ledger-service"
 import type { RefundSourceView } from "@/lib/ledger-refund-service"
 import { isRefundAmount, isRefundTarget } from "@/lib/ledger-refund"
@@ -294,7 +295,10 @@ export function EntryFormDialog({
             setKind(entry.kind)
             setDate(entry.date)
             setTime(entry.time ?? "")
-            setAmount(String(entry.amount))
+            // アプリ外のポイント・クーポンで払った分（#1692）は品目ではなく支払いの行へ戻し、金額もポイント分を足し戻す
+            const restored = splitPointPaymentLines(entry.amount, entry.lines)
+            const pointPayments = restored.points.map((p) => newPayment({ accountId: EXTERNAL_POINT, amount: String(p) }))
+            setAmount(String(restored.total))
             setFromAccountId(
                 entry.fromAccountId != null
                     ? String(entry.fromAccountId)
@@ -311,15 +315,24 @@ export function EntryFormDialog({
                     ? entry.advances.map((a) => newAdvance({ counterparty: a.counterparty, amount: String(a.amount) }))
                     : [newAdvance()]
             )
-            setSplitPay(entry.kind === "EXPENSE" && entry.payments.length > 0)
+            setSplitPay(entry.kind === "EXPENSE" && (entry.payments.length > 0 || pointPayments.length > 0))
             setPayments(
                 entry.payments.length > 0
                     ? [
                           ...entry.payments.map((p) => newPayment({ accountId: String(p.accountId), amount: String(p.amount) })),
                           // 支払いの1行を「あとで決める」にした取引（#1239）。決まっていない残りを1行で見せる
                           ...(entry.fromAccountId === null && isLaterSplit(entry) ? [newPayment({ accountId: LATER })] : []),
+                          ...pointPayments,
                       ]
-                    : [newPayment(), newPayment()]
+                    : pointPayments.length > 0
+                      ? [
+                            // 分けていない支払い（出金元だけ・あとで決める）に、ポイント分の行を添える
+                            entry.fromAccountId != null
+                                ? newPayment({ accountId: String(entry.fromAccountId), amount: String(entry.amount) })
+                                : newPayment({ accountId: entry.status === "PENDING_STATEMENT" ? LATER : NONE }),
+                            ...pointPayments,
+                        ]
+                      : [newPayment(), newPayment()]
             )
             setToAccountId(entry.toAccountId != null ? String(entry.toAccountId) : NONE)
             setPlace(entry.place ?? "")
@@ -341,7 +354,7 @@ export function EntryFormDialog({
             setSpreadMonths(entry.spreadMonths != null ? String(entry.spreadMonths) : "")
             setSpreadInterval(entry.spreadInterval != null ? String(entry.spreadInterval) : "")
             setRefundSource(entry.refundOf)
-            const drafts = entry.lines.map((l) =>
+            const drafts = restored.lines.map((l) =>
                 newLine({
                     id: l.id,
                     name: l.name,
@@ -505,6 +518,7 @@ export function EntryFormDialog({
         if (value === NONE) return null
         if (value === LATER) return LATER_LABEL
         if (value === PAY_LATER) return PAY_LATER_LABEL
+        if (value === EXTERNAL_POINT) return EXTERNAL_POINT_LABEL
         return accounts.find((a) => String(a.id) === value)?.name ?? null
     }
 
@@ -599,6 +613,56 @@ export function EntryFormDialog({
         }
     }
 
+    /** 支払いの行のうち、アプリ外のポイント・クーポン（#1692） */
+    const pointPayments = splitting ? payments.filter((p) => p.accountId === EXTERNAL_POINT) : []
+    const pointPaymentSum = pointPayments.reduce((acc, p) => acc + (parseYen(p.amount) ?? 0), 0)
+
+    /**
+     * アプリ外のポイント・クーポンを、値引きと同じ形（取引の金額＝支払額、ポイント分はマイナスの品目）へ直す（#1692）。
+     * ポイントの行が無ければ null（今までどおり送る）
+     */
+    const buildPointPart = (baseLines: { id?: number; name: string; amount: string; categoryId: string }[]) => {
+        if (pointPayments.length === 0) return null
+        const points = pointPayments.map((p) => parseYen(p.amount))
+        if (points.some((p) => p === null || p <= 0)) return { ok: false as const, error: "ポイント・クーポンの金額を入れてください" }
+        const paid = (total ?? 0) - pointPaymentSum
+        if (paid < 0) return { ok: false as const, error: POINT_PAYMENT_OVER_ERROR }
+        const baseNumbers = baseLines.map((l) => ({ amount: parseYen(l.amount) ?? 0, categoryId: l.categoryId === NONE ? null : Number(l.categoryId) }))
+        const pointLines = pointPaymentParts(baseNumbers, points as number[]).map((part) => ({
+            name: POINT_PAYMENT_LINE_NAME,
+            amount: String(part.amount),
+            categoryId: part.categoryId != null ? String(part.categoryId) : NONE,
+            pointPayment: true,
+        }))
+        // 口座も金額も空の行は、足しただけの空行として読み飛ばす
+        const rest = payments.filter((p) => p.accountId !== EXTERNAL_POINT && !(p.accountId === NONE && p.amount.trim() === ""))
+        if (paid === 0) {
+            // 全額をポイント・クーポンで払った（#1693）。口座を動かさない0円の支出として、出金元なし・確定で送る
+            if (rest.length > 0) return { ok: false as const, error: "全額をポイント・クーポンで払うときは、ほかの支払いの行を外してください" }
+            return {
+                ok: true as const,
+                override: { amount: "0", status: "CONFIRMED", fromAccountId: null, payments: [], paymentsLater: false },
+                lines: [...baseLines, ...pointLines],
+            }
+        }
+        if (rest.length === 0 || rest.some((p) => p.accountId === NONE)) return { ok: false as const, error: "支払い口座を選んでください" }
+        const single = rest.length === 1 ? rest[0] : null
+        if (single && single.accountId !== LATER && parseYen(single.amount) !== paid) {
+            return { ok: false as const, error: `支払いの合計が金額と一致しません（残り ${formatYen(paid - (parseYen(single.amount) ?? 0))}）` }
+        }
+        return {
+            ok: true as const,
+            override: {
+                amount: String(paid),
+                // 残りの支払いが1つなら分けない取引（出金元だけ・あとで決める）として送る
+                fromAccountId: single ? (single.accountId === LATER ? null : single.accountId) : null,
+                payments: single ? [] : rest.filter((p) => p.accountId !== LATER).map((p) => ({ accountId: p.accountId, amount: p.amount })),
+                paymentsLater: single ? false : splitLater,
+            },
+            lines: [...baseLines, ...pointLines],
+        }
+    }
+
     const updatePayment = (key: number, patch: Partial<PaymentDraft>) => {
         const next = payments.map((p) => (p.key === key ? { ...p, ...patch } : p))
         setPayments(next)
@@ -660,15 +724,31 @@ export function EntryFormDialog({
 
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault()
-        const payload = {
-            kind,
+        const baseLines =
+            kind === "TRANSFER"
+                ? []
+                : split
+                  ? lines.map((l) => ({ id: l.id, name: l.name, amount: l.amount, categoryId: l.categoryId }))
+                  : [{ id: lines[0]?.id, name: lines[0]?.name || place, amount, categoryId: lines[0]?.categoryId ?? NONE }]
+        const pointPart = buildPointPart(baseLines)
+        if (pointPart && !pointPart.ok) {
+            toast.error(pointPart.error)
+            return
+        }
+        const basePaymentPart = {
             status: pending ? "PENDING_STATEMENT" : "CONFIRMED",
-            date,
-            time,
             amount,
             fromAccountId: kind === "INCOME" || later || payLater || splitting ? null : fromAccountId,
             payments: splitting ? payments.filter((p) => p.accountId !== LATER).map((p) => ({ accountId: p.accountId, amount: p.amount })) : [],
             paymentsLater: splitLater,
+        }
+        // アプリ外のポイント・クーポンで払った分を、取引の金額・支払い・品目へ置き換える（#1692）。全額ならポイントだけの確定（#1693）
+        const paymentPart = pointPart?.ok ? { ...basePaymentPart, ...pointPart.override } : basePaymentPart
+        const payload = {
+            kind,
+            date,
+            time,
+            ...paymentPart,
             counterparty: payLater ? payTo : null,
             advances: advanceOn && showAdvances ? advances.map((a) => ({ counterparty: a.counterparty, amount: a.amount })) : [],
             toAccountId: kind === "EXPENSE" ? null : toAccountId,
@@ -691,12 +771,7 @@ export function EntryFormDialog({
                           ...pointRows.filter((r) => r.accountId !== "" && r.points.trim() !== "").map((r) => ({ accountId: Number(r.accountId), points: r.points.trim() })),
                       ]
                     : [],
-            lines:
-                kind === "TRANSFER"
-                    ? []
-                    : split
-                      ? lines.map((l) => ({ id: l.id, name: l.name, amount: l.amount, categoryId: l.categoryId }))
-                      : [{ id: lines[0]?.id, name: lines[0]?.name || place, amount, categoryId: lines[0]?.categoryId ?? NONE }],
+            lines: pointPart?.ok ? pointPart.lines : baseLines,
         }
         setSaving(true)
         try {
@@ -991,6 +1066,7 @@ export function EntryFormDialog({
                                         >
                                             {splitLater ? "決まっている支払い" : "支払いの合計"} {formatYen(paymentSum)}
                                             {!splitLater && paymentRemainder !== null && paymentRemainder !== 0 && `（残り ${formatYen(paymentRemainder)}）`}
+                                            {pointPaymentSum > 0 && total !== null && `（家計簿には ${formatYen(total - pointPaymentSum)} で記録）`}
                                         </span>
                                     </div>
                                 </div>
@@ -1605,6 +1681,7 @@ export function EntryFormDialog({
                               : "none"
                     }
                     feedHint={pickingPayment ? false : (pane === "from" && kind === "EXPENSE") || (pane === "to" && kind === "INCOME")}
+                    pointOption={!!pickingPayment}
                     onBack={closePicker}
                     onPick={(value) => {
                         if (pickingPayment) {

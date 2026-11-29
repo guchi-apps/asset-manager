@@ -15,6 +15,7 @@ import {
     POINT_LAG_DAYS_MAX,
 } from "@/lib/point-accrual"
 import { isLaterSplit, parsePayments, type PaymentPart } from "@/lib/ledger-payments"
+import { POINT_PAYMENT_OVER_ERROR } from "@/lib/ledger-point-payment"
 
 export const LEDGER_ACCOUNT_KINDS = ["BANK", "CARD", "CASH", "EMONEY", "SECURITIES", "POINT", "OTHER"] as const
 export type LedgerAccountKindValue = (typeof LEDGER_ACCOUNT_KINDS)[number]
@@ -115,6 +116,8 @@ export interface EntryLineInput {
     name?: unknown
     amount?: unknown
     categoryId?: unknown
+    /** アプリ外のポイント・クーポンで払った分の行（#1692）。金額はマイナス。支出だけ */
+    pointPayment?: unknown
 }
 
 export interface EntryInput {
@@ -166,6 +169,8 @@ export interface ParsedLine {
     name: string
     amount: number
     categoryId: number | null
+    /** アプリ外のポイント・クーポンで払った分の行（#1692） */
+    pointPayment?: boolean
 }
 
 export interface ParsedEntry {
@@ -241,7 +246,13 @@ export function parseEntryInput(input: EntryInput): ParseResult<ParsedEntry> {
     let toAccountId: number | null = null
     // 後払い（人に払ってもらった・あとで払う。#880）は口座を動かさない支出
     const counterparty = entryKind === "EXPENSE" && payments.length === 0 ? normalizeCounterparty(input.counterparty) : null
-    if (entryKind === "EXPENSE") {
+    // 全額をポイント・クーポンで払った支出（#1693）。0円で、ポイント分の品目を持つ。口座を動かさないので出金元を持たない
+    const fullPoint =
+        entryKind === "EXPENSE" && amount === 0 && Array.isArray(input.lines) && (input.lines as EntryLineInput[]).some((l) => l?.pointPayment === true)
+    if (fullPoint) {
+        if (input.status === "PENDING_STATEMENT") return { ok: false, error: "全額をポイント・クーポンで払った取引は反映待ちにできません" }
+        if (payments.length > 0 || counterparty !== null) return { ok: false, error: "全額をポイント・クーポンで払った取引には、ほかの支払いを付けられません" }
+    } else if (entryKind === "EXPENSE") {
         // 反映待ちの支出は口座未定のままにできる（カード明細と確かめたときに口座が決まる。#859）
         if (from === null && counterparty === null && input.status !== "PENDING_STATEMENT") {
             return { ok: false, error: "支払った口座を選んでください" }
@@ -275,13 +286,20 @@ export function parseEntryInput(input: EntryInput): ParseResult<ParsedEntry> {
             const lineAmount = parseYen(raw?.amount)
             if (lineAmount === null) return { ok: false, error: `${index + 1}行目の品目の金額が正しくありません` }
             const id = parseOptionalId(raw?.id)
+            const pointPayment = raw?.pointPayment === true
+            if (pointPayment && (entryKind !== "EXPENSE" || lineAmount >= 0)) {
+                return { ok: false, error: "ポイント・クーポンの支払いは支出のマイナスの行だけに付けられます" }
+            }
             lines.push({
                 ...(id !== null ? { id } : {}),
                 name: (typeof raw?.name === "string" ? raw.name.trim() : "").slice(0, NAME_MAX),
                 amount: lineAmount,
                 categoryId: parseOptionalId(raw?.categoryId),
+                ...(pointPayment ? { pointPayment } : {}),
             })
         }
+        // ポイント分が金額を超える（支払いがマイナスになる）取引は扱わない。全額ちょうど（0円）は登録できる（#1693）
+        if (lines.some((l) => l.pointPayment) && amount < 0) return { ok: false, error: POINT_PAYMENT_OVER_ERROR }
         if (lines.length === 0) lines = [{ name: place ?? "", amount, categoryId: null }]
         const sum = lines.reduce((acc, line) => acc + line.amount, 0)
         if (sum !== amount) {

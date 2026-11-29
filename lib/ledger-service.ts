@@ -140,6 +140,8 @@ export interface LedgerLineView {
     /** AI（Jev）の候補（確信度が低く確定しなかったもの。#841） */
     suggestedCategoryId: number | null
     suggestedLabel: string | null
+    /** アプリ外のポイント・クーポンで払った分の行（#1692）。入力画面では支払いの行として見せる */
+    pointPayment: boolean
 }
 
 export interface LedgerAdvanceView {
@@ -449,6 +451,7 @@ function toEntryView(
                 categoryLabel: categoryLabel(categoriesById, l.categoryId),
                 suggestedCategoryId: l.categoryId == null ? l.suggestedCategoryId : null,
                 suggestedLabel: l.categoryId == null && l.suggestedCategoryId != null ? categoryLabel(categoriesById, l.suggestedCategoryId) : null,
+                pointPayment: l.pointPayment,
             })),
         counterparty: e.counterparty,
         advances: e.advances
@@ -910,6 +913,7 @@ function lineRows(lines: ParsedEntry["lines"]) {
         amount: line.amount,
         categoryId: line.categoryId,
         classifiedBy: line.categoryId != null ? ("MANUAL" as const) : null,
+        pointPayment: line.pointPayment === true,
     }))
 }
 
@@ -984,6 +988,7 @@ function lineRowsForUpdate(
             aiCheckedAt: before?.aiCheckedAt ?? null,
             suggestedCategoryId: before?.suggestedCategoryId ?? null,
             aiConfidence: before?.aiConfidence ?? null,
+            pointPayment: line.pointPayment === true,
         }
     })
 }
@@ -1092,6 +1097,10 @@ async function writeEntryUpdateInTx(
             ...rewardOverrideData(input),
             ...pointRateData(input),
             ...editedFieldsUpdate,
+            // 金額・口座・支払いを人が変えたら、レシートの紐付けで変えた記録は捨てる（外しても人の編集を戻さない。#1699）
+            ...(paymentsEdited || existing.amount !== input.amount || existing.fromAccountId !== input.fromAccountId
+                ? { receiptSplitRestore: Prisma.DbNull }
+                : {}),
             lines: { create: lineRowsForUpdate(input.lines, existing.lines) },
             advances: { create: advanceRows(userId, input.advances) },
             payments: { create: paymentRows(userId, input.payments) },

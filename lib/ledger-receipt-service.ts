@@ -9,7 +9,7 @@
  */
 import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import { applyStatementToPayments, isLaterSplit, statementMatchAmount, sumPayments } from "@/lib/ledger-payments"
-import { Prisma, type LedgerClassificationSource } from "@prisma/client"
+import { Prisma, type LedgerClassificationSource, type LedgerEntryStatus } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
 import { attachSamePaymentFollowers, otherEvidenceCount } from "@/lib/receipt-same-payment"
@@ -21,8 +21,11 @@ import { loadMappingResolver, type MappingResolver } from "@/lib/ledger-sources/
 import { buildLineDrafts, readEditedFields } from "@/lib/ledger-sources/sync-plan"
 import type { SourceRecordInput } from "@/lib/ledger-sources/types"
 import {
+    BILLING_LAG_DAYS,
+    billingLagKindOf,
     bulkConfirmablePairs,
     dateToleranceOf,
+    isBillingLagMatch,
     decideRegistration,
     decideStatement,
     EMAIL_DATE_TOLERANCE_DAYS,
@@ -49,11 +52,14 @@ import {
     type AttachPlan,
     type AttachSelection,
 } from "@/lib/ledger-attach-preview"
+import { planSplitAttach, resolveReceiptSplit, splitTargetKind, type ReceiptSplitRequest, type ResolvedReceiptSplit, type SplitTargetEntry } from "@/lib/receipt-payment-split"
+import { buildSplitMark, buildSplitRestore, isUntouchedSplit, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
 import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePairVerdict } from "@/lib/card-store-match"
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
 import { movePointEarnings } from "@/lib/ledger-point-service"
 import { moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
+import { POINT_PAYMENT_LINE_NAME, POINT_PAYMENT_OVER_ERROR, pointPaymentParts, receiptPaidAmount } from "@/lib/ledger-point-payment"
 import {
     isBulkRegisterTarget,
     judgeLedgerState,
@@ -75,6 +81,8 @@ export interface LedgerCandidateView {
     status: string
     /** 支払った口座の名前。口座未定なら null */
     accountName: string | null
+    /** 支払いを分けてある取引か */
+    split?: boolean
 }
 
 export type RegisterResult =
@@ -93,6 +101,31 @@ const CLASSIFIED_BY: Record<string, "MANUAL" | "HISTORY" | "AI"> = { MANUAL: "MA
  * `expenseCategoryIds` は利用者の支出のカテゴリ。消した・支出でなくなったカテゴリは付けない（未分類にする）。
  */
 export function receiptLines(
+    receipt: Pick<ReceiptWithItems, "items"> & { pointPaymentAmount?: number | null },
+    resolver: Pick<MappingResolver, "category">,
+    expenseCategoryIds: ReadonlySet<number>
+) {
+    const lines = itemLines(receipt, resolver, expenseCategoryIds)
+    // アプリ外のポイント・クーポンで払った分（#1692）。値引きと同じく、マイナスの品目にして取引の金額を支払額にする。
+    // 全額をポイントで払ったときは、カテゴリごとの合計を打ち消す行に分ける（#1693）
+    const parts = pointPaymentParts(lines, [receipt.pointPaymentAmount ?? 0])
+    return [
+        ...lines,
+        ...parts.map((part, index) => ({
+            order: lines.length + index,
+            name: POINT_PAYMENT_LINE_NAME,
+            amount: part.amount,
+            quantity: 1,
+            categoryId: part.categoryId,
+            sourceCategoryName: null,
+            sourceGenreName: null,
+            classifiedBy: null,
+            pointPayment: true,
+        })),
+    ]
+}
+
+function itemLines(
     receipt: Pick<ReceiptWithItems, "items">,
     resolver: Pick<MappingResolver, "category">,
     expenseCategoryIds: ReadonlySet<number>
@@ -131,6 +164,26 @@ async function linkedKinds(userId: string, entryIds: number[]): Promise<Map<numb
         map.set(row.ledgerEntryId as number, set)
     }
     return map
+}
+
+/** 取引に付いたレシート・メールの店名（取引の `place` が無いときの店名の手がかり）。取引の id ごとに最初の1件 */
+async function linkedStoreNames(userId: string, entryIds: number[]): Promise<Map<number, string>> {
+    const rows = entryIds.length
+        ? await prisma.receiptImport.findMany({
+              where: { userId, ledgerEntryId: { in: entryIds }, storeName: { not: null } },
+              select: { ledgerEntryId: true, storeName: true },
+              orderBy: { id: "asc" },
+          })
+        : []
+    const map = new Map<number, string>()
+    for (const row of rows) if (!map.has(row.ledgerEntryId as number) && row.storeName) map.set(row.ledgerEntryId as number, row.storeName)
+    return map
+}
+
+/** カード明細の店名の手がかり（`judgeStoreMatch` に渡す形）。お店と先頭の品目名 */
+export interface StatementStoreLabel {
+    place: string | null
+    name: string | null
 }
 
 /** レシート・メールの金額が概算か（外貨を円へ換算した・請求額の見込み。Issue #483・#1510） */
@@ -194,6 +247,7 @@ export function receiptRegisterBlocker(receipt: {
     totalAmount: number | null
     purchasedAt: Date | null
     items: { amount: number; detailMissing: boolean }[]
+    pointPaymentAmount?: number | null
 }): string | null {
     if (receipt.ledgerEntryId != null) return RECEIPT_ALREADY_REGISTERED
     if (LEGACY_STATUSES.includes(receipt.status)) return "Zaimへ登録した明細（旧運用）は家計簿に登録できません"
@@ -206,6 +260,8 @@ export function receiptRegisterBlocker(receipt: {
     if (sum !== receipt.totalAmount) {
         return `商品の合計（${sum.toLocaleString("ja-JP")}円）が総額（${receipt.totalAmount.toLocaleString("ja-JP")}円）と一致しません`
     }
+    // ポイント分が総額を超えるレシートは登録できない。全額ちょうど（支払0円）は登録できる（#1693）
+    if (receiptPaidAmount(receipt.totalAmount, receipt.pointPaymentAmount) < 0) return POINT_PAYMENT_OVER_ERROR
     return null
 }
 
@@ -230,11 +286,40 @@ function withMatchAmount<T extends { amount: number; fromAccountId: number | nul
 type CandidateRow = Prisma.LedgerEntryGetPayload<{ select: typeof CANDIDATE_SELECT }>
 
 function toCandidateView(c: CandidateRow): LedgerCandidateView {
-    return { id: c.id, date: c.date, amount: c.amount, place: c.place, origin: c.origin, status: c.status, accountName: c.fromAccount?.name ?? null }
+    return { id: c.id, date: c.date, amount: c.amount, place: c.place, origin: c.origin, status: c.status, accountName: c.fromAccount?.name ?? null, split: c.payments.length > 0 }
 }
 
 function uniqueById<T extends { id: number }>(rows: readonly T[]): T[] {
     return rows.filter((row, i, all) => all.findIndex((x) => x.id === row.id) === i)
+}
+
+/**
+ * 請求メール・外部アプリの日付より後に届いていた、金額が同じ・店名が近いカード明細（#1690）。前後 `EMAIL_DATE_TOLERANCE_DAYS` 日の
+ * 通常の幅の外で、`BILLING_LAG_DAYS` 日後まで。レシート（写真・スマートレシート）なら探さない
+ */
+async function findLaggedStatements(
+    userId: string,
+    evidence: { kind: EvidenceKind; storeName: string | null; amount: number; date: string },
+    where: Prisma.LedgerEntryWhereInput
+): Promise<CandidateRow[]> {
+    if (evidence.kind !== "email" && evidence.kind !== "app") return []
+    const rows = await prisma.ledgerEntry.findMany({
+        where: {
+            userId,
+            kind: "EXPENSE",
+            status: "CONFIRMED",
+            amount: evidence.amount,
+            date: { gt: addDays(evidence.date, EMAIL_DATE_TOLERANCE_DAYS), lte: addDays(evidence.date, BILLING_LAG_DAYS) },
+            ...where,
+        },
+        select: { ...CANDIDATE_SELECT, lines: { select: { name: true }, orderBy: [{ order: "asc" }, { id: "asc" }], take: 1 } },
+    })
+    if (rows.length === 0) return []
+    const verdicts = await loadStoreVerdicts(userId)
+    return rows.filter((row) => {
+        const sameStore = judgeStoreMatch({ place: row.place, name: row.lines[0]?.name ?? null }, evidence.storeName, verdicts).status === "same"
+        return isBillingLagMatch(row, evidence, sameStore)
+    })
 }
 
 async function loadRegisterableReceipt(userId: string, receiptId: number) {
@@ -243,7 +328,7 @@ async function loadRegisterableReceipt(userId: string, receiptId: number) {
     const blocker = receiptRegisterBlocker(receipt)
     if (blocker) throw new Error(blocker)
     const kind = evidenceKindOf(receipt.source)
-    return { receipt, kind, date: getCalendarDayKey(receipt.purchasedAt as Date), amount: receipt.totalAmount as number, tolerance: dateToleranceOf(kind) }
+    return { receipt, kind, date: getCalendarDayKey(receipt.purchasedAt as Date), amount: receiptPaidAmount(receipt.totalAmount as number, receipt.pointPaymentAmount), tolerance: dateToleranceOf(kind) }
 }
 
 async function buildReceiptLines(userId: string, receipt: ReceiptWithItems) {
@@ -286,13 +371,14 @@ async function createReceiptEntry(
     amount: number,
     accountId: number | null,
     status: "CONFIRMED" | "PENDING_STATEMENT",
-    options: { leaveUnreviewed?: boolean } = {}
+    options: { leaveUnreviewed?: boolean; payments?: ResolvedReceiptSplit["payments"] } = {}
 ): Promise<number> {
+    const payments = options.payments ?? []
     const lines = await buildReceiptLines(userId, receipt)
     // 取引の作成とレシートへの紐付けは1つのトランザクションにし、紐付けは「まだ未登録のときだけ」の条件付き更新で取る。
     // 二つのリクエストが同じレシートを同時に読んでも、先に紐付けた側だけが残り、後の側は取引ごと巻き戻る（#894）
     return prisma.$transaction(async (tx) => {
-        await lockAccountsForWrite(tx, userId, [accountId])
+        await lockAccountsForWrite(tx, userId, [accountId, ...payments.map((x) => x.accountId)])
         const entry = await tx.ledgerEntry.create({
             data: {
                 userId,
@@ -306,7 +392,12 @@ async function createReceiptEntry(
                 place: receipt.storeName?.slice(0, 191) ?? null,
                 origin: "RECEIPT",
                 zaimReviewedAt: options.leaveUnreviewed ? null : new Date(),
+                // 登録で分けた取引の印。カード明細と照合するときに、手で分けた取引と区別する（#1699）
+                ...(payments.length > 0
+                    ? { receiptSplitRestore: buildSplitMark({ amount, status, fromAccountId: accountId, counterparty: null, payments }) }
+                    : {}),
                 lines: { create: lines },
+                payments: { create: payments.map((x, order) => ({ userId, accountId: x.accountId, amount: x.amount, order })) },
             },
         })
         await claimReceipt(tx, userId, receipt, entry.id, accountId)
@@ -404,15 +495,20 @@ const ENTRY_CHANGED = "この取引は、プレビューを開いたあとに別
  *   あれば、1件でも候補を返して人に選ばせる（#859。カード明細との結び付けは必ず確認を経る）
  * - 無ければ新しく作る（明細が届く口座・口座未定なら「反映待ち」、届かない口座なら「確定」）
  * - `targetEntryId` で選んだ取引に付ける。0 は「別の支払いとして登録」
+ * - `split` を渡すと、支払いを複数の口座に分けて登録する（#1694。`accountId` は使わない）
  */
 export async function registerReceiptToLedger(
     userId: string,
     receiptId: number,
     accountId: number | null,
     targetEntryId?: number,
-    options: AttachOptions = {}
+    options: AttachOptions = {},
+    split: ReceiptSplitRequest | null = null
 ): Promise<RegisterResult> {
     const { receipt, kind, date, amount, tolerance } = await loadRegisterableReceipt(userId, receiptId)
+    // 全額をポイント・クーポンで払ったレシート（支払0円。#1693）は口座を動かさないので、付け先を探さず口座なしの確定で作る
+    if (amount === 0) return createFullPointEntry(userId, receipt, date)
+    if (split) return registerSplitReceipt(userId, { receipt, kind, date, amount, tolerance }, split, targetEntryId)
     const account =
         accountId == null
             ? null
@@ -440,24 +536,178 @@ export async function registerReceiptToLedger(
     const target = { accountId, amount, date, tolerance, allowUnassigned: true }
     const candidates = exactCandidates(target, eligible)
     // 日付だけ違う（レシートは同じ日でないと候補にしない）・金額だけ近い取引も、確認には出す（#814）
-    const loose = uniqueById([...exactCandidates({ ...target, tolerance: window }, eligible), ...nearCandidates(target, eligible)]).filter(
-        (c) => !candidates.some((x) => x.id === c.id)
+    // 請求メールより後に届いていたカード明細（#1690）も確認に出す
+    const lagged = await findLaggedStatements(
+        userId,
+        { kind, storeName: receipt.storeName, amount, date },
+        accountId != null ? { fromAccountId: accountId } : { fromAccount: { is: { hasStatementFeed: true } } }
     )
+    const laggedKinds = await linkedKinds(userId, lagged.map((e) => e.id))
+    const loose = uniqueById([
+        ...exactCandidates({ ...target, tolerance: window }, eligible),
+        ...nearCandidates(target, eligible),
+        ...lagged.filter((e) => !(laggedKinds.get(e.id)?.has(kind) ?? false)),
+    ]).filter((c) => !candidates.some((x) => x.id === c.id))
     const all = [...candidates, ...loose]
 
     if (targetEntryId != null && targetEntryId !== 0) {
         if (!all.some((c) => c.id === targetEntryId)) throw new Error("選んだ取引は付け先にできません")
         await attachReceiptToEntry(userId, receipt, kind, targetEntryId, account, options)
-        // 人が付け先を選んで紐付けたので、確認済みにする（「Zaimの確認」に残さない。#1494 と同じ扱い）
-        await prisma.ledgerEntry.updateMany({ where: { id: targetEntryId, userId, zaimReviewedAt: null }, data: { zaimReviewedAt: new Date() } })
-        await autoLinkSubscription(userId, receipt, targetEntryId)
-        return { result: "attached", entryId: targetEntryId }
+        return finishChosenAttach(userId, receipt, targetEntryId)
     }
     const decision = decideRegistration(account ? account.hasStatementFeed : null, targetEntryId === 0 ? [] : all.map((c) => c.id))
     if (decision.action === "choose") return { result: "choose", candidates: all.map(toCandidateView) }
     const entryId = await createReceiptEntry(userId, receipt, date, amount, accountId, decision.status)
     await autoLinkSubscription(userId, receipt, entryId)
     return { result: "created", entryId, status: decision.status }
+}
+
+/** 付け先にしたあとの後始末。人が付け先を選んで紐付けたので、確認済みにする（「Zaimの確認」に残さない。#1494 と同じ扱い） */
+async function finishChosenAttach(userId: string, receipt: ReceiptWithItems, entryId: number): Promise<RegisterResult> {
+    await prisma.ledgerEntry.updateMany({ where: { id: entryId, userId, zaimReviewedAt: null }, data: { zaimReviewedAt: new Date() } })
+    await autoLinkSubscription(userId, receipt, entryId)
+    return { result: "attached", entryId }
+}
+
+/**
+ * 支払いを複数の口座に分けて登録する（#1694）。持ち方は手入力の「支払いを分ける」と同じ。
+ * 同じ支払いかもしれない取引（カードの分の明細・すでに記録した取引）があれば、単独の口座のときと同じく人に選ばせる
+ */
+async function registerSplitReceipt(
+    userId: string,
+    { receipt, kind, date, amount, tolerance }: Awaited<ReturnType<typeof loadRegisterableReceipt>>,
+    request: ReceiptSplitRequest,
+    targetEntryId: number | undefined
+): Promise<RegisterResult> {
+    const accounts = await loadReceiptLedgerAccounts(userId)
+    const feedById = new Map(accounts.map((a) => [a.id, a.hasStatementFeed]))
+    const resolved = resolveReceiptSplit(request, amount, (id) => feedById.get(id) ?? false)
+    if (!resolved.ok) throw new Error(resolved.error)
+    const split = resolved.value
+    if (split.payments.some((p) => !feedById.has(p.accountId))) throw new Error("口座が見つかりません")
+
+    const window = Math.max(tolerance, EMAIL_DATE_TOLERANCE_DAYS)
+    const ids = split.payments.map((p) => p.accountId)
+    const accountWhere: Prisma.LedgerEntryWhereInput[] = [
+        { fromAccountId: { in: ids } },
+        { payments: { some: { accountId: { in: ids } } } },
+        { fromAccountId: null, status: "PENDING_STATEMENT" },
+        ...(split.later ? [{ fromAccount: { is: { hasStatementFeed: true } } }] : []),
+    ]
+    const select = { ...CANDIDATE_SELECT, fromAccount: { select: { name: true, hasStatementFeed: true } } } satisfies Prisma.LedgerEntrySelect
+    const nearby = await prisma.ledgerEntry.findMany({
+        where: {
+            userId,
+            kind: "EXPENSE",
+            date: { gte: addDays(date, -window), lte: addDays(date, window) },
+            status: { in: ["CONFIRMED", "PENDING_STATEMENT"] },
+            OR: accountWhere,
+        },
+        select,
+    })
+    // 請求メールより後に届いていたカード明細（#1690）も確認に出す
+    const lagged =
+        split.awaitedAmount != null
+            ? await findLaggedStatements(
+                  userId,
+                  { kind, storeName: receipt.storeName, amount: split.awaitedAmount, date },
+                  split.awaitedAccountId != null ? { fromAccountId: split.awaitedAccountId } : { fromAccount: { is: { hasStatementFeed: true } } }
+              )
+            : []
+    const laggedRows = lagged.length ? await prisma.ledgerEntry.findMany({ where: { userId, id: { in: lagged.map((e) => e.id) } }, select }) : []
+    const rows = uniqueById([...nearby, ...laggedRows]).sort(
+        (a, b) => Math.abs(Date.parse(a.date) - Date.parse(date)) - Math.abs(Date.parse(b.date) - Date.parse(date)) || a.id - b.id
+    )
+    const kinds = await linkedKinds(userId, rows.map((e) => e.id))
+    const toTarget = (e: (typeof rows)[number]): SplitTargetEntry => ({
+        amount: e.amount,
+        status: e.status,
+        fromAccountId: e.fromAccountId,
+        fromHasStatementFeed: e.fromAccount?.hasStatementFeed ?? false,
+        payments: e.payments,
+    })
+    // 同じ種類の根拠（レシート同士・メール同士）がもう付いている取引は、別の支払いとみなす
+    const candidates = rows.filter((e) => !(kinds.get(e.id)?.has(kind) ?? false) && splitTargetKind(toTarget(e), split, amount) !== null)
+
+    if (targetEntryId != null && targetEntryId !== 0) {
+        const target = candidates.find((c) => c.id === targetEntryId)
+        if (!target) throw new Error("選んだ取引は付け先にできません")
+        if (splitTargetKind(toTarget(target), split, amount) === "keep") {
+            await attachReceiptToEntry(userId, receipt, kind, target.id, null)
+        } else {
+            await attachSplitReceiptToEntry(userId, receipt, target.id, planSplitAttach(toTarget(target), split, amount), target)
+        }
+        return finishChosenAttach(userId, receipt, target.id)
+    }
+    if (targetEntryId == null && candidates.length > 0) return { result: "choose", candidates: candidates.map(toCandidateView) }
+    const entryId = await createReceiptEntry(userId, receipt, date, amount, split.fromAccountId, split.status, { payments: split.payments })
+    await autoLinkSubscription(userId, receipt, entryId)
+    return { result: "created", entryId, status: split.status }
+}
+
+/**
+ * 分けていない取引にレシートを付けて、金額と支払いをレシートのとおりにする（#1694）。品目はレシートの内容に置き換える。
+ * `before` は付けられるかを判定した時点の内容で、そこから変わっていたら止める
+ */
+async function attachSplitReceiptToEntry(
+    userId: string,
+    receipt: ReceiptWithItems,
+    entryId: number,
+    plan: ReturnType<typeof planSplitAttach>,
+    before: { amount: number; status: string; fromAccountId: number | null }
+): Promise<void> {
+    const lines = await buildReceiptLines(userId, receipt)
+    await prisma.$transaction(async (tx) => {
+        await lockAccountsForWrite(tx, userId, [plan.fromAccountId, ...plan.payments.map((p) => p.accountId)])
+        await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id = ${entryId} FOR UPDATE`
+        const entry = await tx.ledgerEntry.findFirst({ where: { id: entryId, userId }, include: { payments: { select: { id: true } } } })
+        if (
+            !entry ||
+            entry.payments.length > 0 ||
+            entry.amount !== before.amount ||
+            entry.status !== before.status ||
+            entry.fromAccountId !== before.fromAccountId
+        ) {
+            throw new Error(ENTRY_CHANGED)
+        }
+        await claimReceipt(tx, userId, receipt, entryId, plan.fromAccountId)
+        // 取り込んだ取引は、次の取り込みで金額・口座・品目を戻さないよう手直し済みにする
+        const edited = [...new Set([...readEditedFields(entry.editedFields), "amount" as const, "accounts" as const, "lines" as const])]
+        await tx.ledgerLine.deleteMany({ where: { entryId } })
+        await tx.ledgerEntry.update({
+            where: { id: entryId },
+            data: {
+                amount: plan.amount,
+                status: plan.status,
+                fromAccountId: plan.fromAccountId,
+                counterparty: null,
+                ...(entry.place ? {} : { place: receipt.storeName?.slice(0, 191) ?? null }),
+                ...(entry.sourceProvider ? { editedFields: edited } : {}),
+                // 外すときに、ここで変えた金額と支払いだけを戻せるようにする（#1699）
+                receiptSplitRestore: buildSplitRestore(
+                    { ...entry, editedFields: readEditedFields(entry.editedFields) },
+                    { ...plan, counterparty: null }
+                ),
+                lines: { create: lines },
+                payments: { create: plan.payments.map((p, order) => ({ userId, accountId: p.accountId, amount: p.amount, order })) },
+            },
+        })
+        await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: entryId }, data: { ledgerAccountId: plan.fromAccountId } })
+    })
+    // 金額が変わって候補でなくなった照合待ちは、別の支払いとして戻す
+    await releaseOrphanedMatches(userId)
+}
+
+/** 全額をポイント・クーポンで払ったレシートの取引（0円・出金元なし・確定。#1693）を作る */
+async function createFullPointEntry(
+    userId: string,
+    receipt: ReceiptWithItems,
+    date: string,
+    options: { leaveUnreviewed?: boolean } = {}
+): Promise<{ result: "created"; entryId: number; status: "CONFIRMED" }> {
+    const entryId = await createReceiptEntry(userId, receipt, date, 0, null, "CONFIRMED", options)
+    await autoLinkSubscription(userId, receipt, entryId)
+    return { result: "created", entryId, status: "CONFIRMED" }
 }
 
 export type ImportedRegisterResult =
@@ -477,6 +727,11 @@ export async function registerImportedReceipt(
     options: { leaveUnreviewed?: boolean } = {}
 ): Promise<ImportedRegisterResult> {
     const { receipt, kind, date, amount, tolerance } = await loadRegisterableReceipt(userId, receiptId)
+    // 全額をポイント・クーポンで払ったレシート（支払0円。#1693）は、カード明細を待たずに口座なしの確定で作る
+    if (amount === 0) {
+        const created = await createFullPointEntry(userId, receipt, date, options)
+        return { result: "created", entryId: created.entryId, heldStatements: 0 }
+    }
     const nearby = await prisma.ledgerEntry.findMany({
         where: {
             userId,
@@ -500,7 +755,17 @@ export async function registerImportedReceipt(
     }
     if (withEvidence.length > 1) return { result: "choose" }
     // 根拠の無い口座未定の反映待ち（手入力など）は付けず、根拠の無いカード明細だけを確かめてもらう
-    const statements = matches.filter((e) => e.status === "CONFIRMED" && !kinds.has(e.id))
+    // 請求メールより後に届いていたカード明細（#1690）も、根拠が無ければ確かめてもらう
+    const lagged = await findLaggedStatements(
+        userId,
+        { kind, storeName: receipt.storeName, amount, date },
+        { origin: "SOURCE", fromAccount: { is: { hasStatementFeed: true } } }
+    )
+    const laggedKinds = await linkedKinds(userId, lagged.map((e) => e.id))
+    const statements = uniqueById([
+        ...matches.filter((e) => e.status === "CONFIRMED" && !kinds.has(e.id)),
+        ...lagged.filter((e) => !laggedKinds.has(e.id)),
+    ])
     const entryId = await createReceiptEntry(userId, receipt, date, amount, null, "PENDING_STATEMENT", {
         leaveUnreviewed: options.leaveUnreviewed,
     })
@@ -528,13 +793,20 @@ export async function unregisterReceiptFromLedger(userId: string, receiptId: num
         prisma.ledgerSourceRecord.findFirst({ where: { userId, entryId } }),
     ])
     const others = otherEvidenceCount(totalOthers, followers)
-    const ops: Prisma.PrismaPromise<unknown>[] = [
-        prisma.receiptImport.update({ where: { id: receipt.id }, data: { ledgerEntryId: null, ledgerAccountId: null } }),
-        prisma.receiptImport.updateMany({
+    const detach = (db: Prisma.TransactionClient) => [
+        db.receiptImport.update({ where: { id: receipt.id }, data: { ledgerEntryId: null, ledgerAccountId: null } }),
+        db.receiptImport.updateMany({
             where: { userId, ledgerEntryId: entryId, setAsideReason: "SAME_PAYMENT", setAsideForReceiptId: receipt.id },
             data: { ledgerEntryId: null, ledgerAccountId: null },
         }),
     ]
+    if (entry && record && others === 0) {
+        await restoreSourceEntry(userId, entry, record, detach)
+        // 外したことで候補の無くなった照合待ちは、別の支払いとして戻す
+        await releaseOrphanedMatches(userId)
+        return
+    }
+    const ops: Prisma.PrismaPromise<unknown>[] = detach(prisma) as Prisma.PrismaPromise<unknown>[]
     if (entry && !record && others === 0 && entry.origin === "RECEIPT") {
         ops.push(
             prisma.ledgerLine.deleteMany({ where: { entryId } }),
@@ -543,24 +815,66 @@ export async function unregisterReceiptFromLedger(userId: string, receiptId: num
             prisma.ledgerPayment.deleteMany({ where: { entryId, userId } }),
             prisma.ledgerEntry.delete({ where: { id: entryId } })
         )
-    } else if (entry && record && others === 0) {
-        const resolver = await loadMappingResolver(userId, record.provider)
-        const payload = record.payload as unknown as SourceRecordInput
-        const edited = readEditedFields(entry.editedFields).filter((f) => f !== "lines")
-        ops.push(
-            prisma.ledgerLine.deleteMany({ where: { entryId } }),
-            prisma.ledgerEntry.update({
-                where: { id: entryId },
-                data: {
-                    editedFields: edited.length > 0 ? edited : Prisma.DbNull,
-                    lines: { create: buildLineDrafts(payload, resolver).map((l, i) => ({ order: i, ...l })) },
-                },
-            })
-        )
     }
     await prisma.$transaction(ops)
     // 外したことで候補の無くなった照合待ちは、別の支払いとして戻す
     await releaseOrphanedMatches(userId)
+}
+
+/**
+ * 取り込んだ取引から最後のレシート・メールを外し、品目を取り込み元の内容に戻す。金額と支払いは、紐付けで変えた記録があり、
+ * そのあと変わっていないときだけ戻す（#1699）。紐付けの前からの分割・手直しは残し、品目の合計は残る金額に合わせる。
+ * `detach` はレシート・メールを取引から外す書き込み（同じトランザクションで実行する）
+ */
+async function restoreSourceEntry(
+    userId: string,
+    entry: { id: number; receiptSplitRestore: Prisma.JsonValue },
+    record: { provider: string; payload: Prisma.JsonValue },
+    detach: (db: Prisma.TransactionClient) => PromiseLike<unknown>[]
+): Promise<void> {
+    const resolver = await loadMappingResolver(userId, record.provider)
+    const payload = record.payload as unknown as SourceRecordInput
+    const entryId = entry.id
+    const restoreAccountId = readSplitRestore(entry.receiptSplitRestore)?.before.fromAccountId ?? null
+    // 戻すかどうかは、取引の行をロックして読み直した内容で決める（確かめてから書くまでの間の編集を消さない）
+    await prisma.$transaction(async (tx) => {
+        // 戻し先の口座が削除と競合しないようにする（#917）。取引より先に口座をロックする
+        if (restoreAccountId != null) {
+            await tx.$queryRaw`SELECT id FROM LedgerAccount WHERE userId = ${userId} AND id = ${restoreAccountId} LOCK IN SHARE MODE`
+        }
+        await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id = ${entryId} FOR UPDATE`
+        const current = await tx.ledgerEntry.findFirstOrThrow({ where: { id: entryId, userId }, include: { payments: true } })
+        const restore = planSplitRestore(current.receiptSplitRestore, current, payload.amount)
+        const drafts = buildLineDrafts(payload, resolver).map((l, i) => ({ order: i, ...l }))
+        const gap = (restore?.amount ?? current.amount) - drafts.reduce((acc, l) => acc + l.amount, 0)
+        const placement = current.kind === "EXPENSE" && drafts.length > 0 ? gapPlacement(drafts.length, gap) : "none"
+        if (placement === "absorb") drafts[0] = { ...drafts[0], amount: drafts[0].amount + gap }
+        const lines = placement === "line" ? [...drafts, amountGapLine(drafts.length, gap)] : drafts
+        // 品目の合計を残る金額に合わせたときは、次の取り込みで取り込み元の品目に戻さないよう手直し済みのままにする
+        const reverted: string[] = [...(restore?.revertedFields ?? []), ...(placement === "none" ? ["lines"] : [])]
+        const edited = [...new Set([...readEditedFields(current.editedFields), ...(placement === "none" ? [] : ["lines" as const])])].filter(
+            (f) => !reverted.includes(f)
+        )
+        for (const op of detach(tx)) await op
+        if (restore) await tx.ledgerPayment.deleteMany({ where: { entryId, userId } })
+        await tx.ledgerLine.deleteMany({ where: { entryId } })
+        await tx.ledgerEntry.update({
+            where: { id: entryId },
+            data: {
+                ...(restore
+                    ? {
+                          amount: restore.amount,
+                          status: restore.status as LedgerEntryStatus,
+                          fromAccountId: restore.fromAccountId,
+                          counterparty: restore.counterparty,
+                      }
+                    : {}),
+                receiptSplitRestore: Prisma.DbNull,
+                editedFields: edited.length > 0 ? edited : Prisma.DbNull,
+                lines: { create: lines },
+            },
+        })
+    })
 }
 
 /** 支払った口座として選べる口座（表示中・証券以外） */
@@ -597,33 +911,48 @@ export async function loadReceiptLedgerState(userId: string, receiptId: number) 
  * レシートの付いた取引は同じ日だけ、メール・手入力だけの取引はメールと同じ誤差を許す。
  * 金額が近いだけの候補（`nearIds`）は同じ口座のものと、金額が概算（外貨建て。#1510）の口座未定のもの。
  * `rejectedIds` は人が「違う」を押した取引。
+ * `card` を渡すと、請求のあとに届いたカード明細（メール・外部アプリの日付の `BILLING_LAG_DAYS` 日後まで、金額が同じ・店名が近い。
+ * #1690）も `exactIds` に入れる。取り込み時（`placeNewStatement`）と照合待ちの再評価（`loadMatchReviews`・`releaseOrphanedMatches`）で
+ * 同じ `card` を渡すこと（渡し忘れると、取り込み時に止めた照合待ちが再評価で候補なしとみなされ確定へ戻る）
  */
 export async function findPendingForStatement(
     userId: string,
     accountId: number,
     amount: number,
     date: string,
-    rejectedIds: readonly number[] = []
+    rejectedIds: readonly number[] = [],
+    card: StatementStoreLabel | null = null
 ): Promise<{ exactIds: number[]; nearIds: number[] }> {
+    const lookBack = card ? BILLING_LAG_DAYS : EMAIL_DATE_TOLERANCE_DAYS
     const pendings = await prisma.ledgerEntry.findMany({
         where: {
             userId,
             kind: "EXPENSE",
             status: "PENDING_STATEMENT",
             OR: [{ fromAccountId: accountId }, { fromAccountId: null }],
-            date: { gte: addDays(date, -EMAIL_DATE_TOLERANCE_DAYS), lte: addDays(date, EMAIL_DATE_TOLERANCE_DAYS) },
+            date: { gte: addDays(date, -lookBack), lte: addDays(date, EMAIL_DATE_TOLERANCE_DAYS) },
             ...(rejectedIds.length ? { id: { notIn: [...rejectedIds] } } : {}),
         },
-        select: { id: true, fromAccountId: true, amount: true, date: true, subscriptionId: true, payments: { select: { accountId: true, amount: true } } },
+        select: { id: true, fromAccountId: true, amount: true, date: true, place: true, subscriptionId: true, payments: { select: { accountId: true, amount: true } } },
     }).then((rows) => withApproximate(userId, rows.map(withMatchAmount)))
     const kinds = await linkedKinds(userId, pendings.map((p) => p.id))
     const exactIds: number[] = []
     const nearIds: number[] = []
+    const lagged: typeof pendings = []
     for (const pending of pendings) {
         const tolerance = kinds.get(pending.id)?.has("receipt") ? 0 : EMAIL_DATE_TOLERANCE_DAYS
         const target = { accountId, amount, date, tolerance, allowUnassigned: true }
         if (exactCandidates(target, [pending]).length > 0) exactIds.push(pending.id)
         else if (nearCandidates(target, [pending]).length > 0) nearIds.push(pending.id)
+        else if (pending.amount === amount && billingLagKindOf(kinds.get(pending.id)) != null) lagged.push(pending)
+    }
+    if (card && lagged.length > 0) {
+        const [stores, verdicts] = await Promise.all([linkedStoreNames(userId, lagged.map((p) => p.id)), loadStoreVerdicts(userId)])
+        for (const pending of lagged) {
+            const label = pending.place ?? stores.get(pending.id) ?? null
+            const sameStore = judgeStoreMatch(card, label, verdicts).status === "same"
+            if (isBillingLagMatch({ amount, date }, { ...pending, kind: billingLagKindOf(kinds.get(pending.id)) }, sameStore)) exactIds.push(pending.id)
+        }
     }
     return { exactIds, nearIds }
 }
@@ -709,7 +1038,10 @@ export async function loadMatchReviews(userId: string): Promise<MatchReviewView[
     for (const entry of held) {
         const ids =
             entry.fromAccountId != null
-                ? await findPendingForStatement(userId, entry.fromAccountId, entry.amount, entry.date, readRejectedIds(entry.matchRejectedIds))
+                ? await findPendingForStatement(userId, entry.fromAccountId, entry.amount, entry.date, readRejectedIds(entry.matchRejectedIds), {
+                      place: entry.place,
+                      name: entry.lines[0]?.name ?? null,
+                  })
                 : { exactIds: [], nearIds: [] }
         idsByEntry.set(entry.id, [...ids.exactIds, ...ids.nearIds])
     }
@@ -781,12 +1113,21 @@ export async function loadMatchReviews(userId: string): Promise<MatchReviewView[
 export async function releaseOrphanedMatches(userId: string): Promise<number> {
     const held = await prisma.ledgerEntry.findMany({
         where: { userId, status: "MATCH_PENDING" },
-        select: { id: true, fromAccountId: true, amount: true, date: true, matchRejectedIds: true },
+        select: {
+            id: true,
+            fromAccountId: true,
+            amount: true,
+            date: true,
+            place: true,
+            matchRejectedIds: true,
+            lines: { select: { name: true }, orderBy: [{ order: "asc" }, { id: "asc" }], take: 1 },
+        },
     })
     const orphaned: number[] = []
     for (const entry of held) {
         if (entry.fromAccountId != null) {
-            const ids = await findPendingForStatement(userId, entry.fromAccountId, entry.amount, entry.date, readRejectedIds(entry.matchRejectedIds))
+            const card = { place: entry.place, name: entry.lines[0]?.name ?? null }
+            const ids = await findPendingForStatement(userId, entry.fromAccountId, entry.amount, entry.date, readRejectedIds(entry.matchRejectedIds), card)
             if (ids.exactIds.length + ids.nearIds.length > 0) continue
         }
         orphaned.push(entry.id)
@@ -869,6 +1210,21 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
                 zaimReviewedAt: pending.zaimReviewedAt ?? new Date(),
                 // 金額が取り込み元（カードの分）と違うので、次の取り込みで金額・口座を戻さないよう手直し済みにする
                 ...(split ? { editedFields: [...new Set([...confirmed.editedFields, "amount" as const, "accounts" as const])] } : {}),
+                // レシート・メールの登録で分けた反映待ちなら、外すときにカード明細の金額・口座へ戻せるようにする（#1699）。
+                // 手で分けた・分けたあとに直した反映待ちは、付いているレシート・メールを外しても分けたまま残す
+                receiptSplitRestore:
+                    split && pending.origin === "RECEIPT" && isUntouchedSplit(pending.receiptSplitRestore, pending)
+                        ? buildSplitRestore(
+                              {
+                                  amount: statement.amount,
+                                  status: "CONFIRMED",
+                                  fromAccountId: statement.fromAccountId,
+                                  counterparty: pending.counterparty,
+                                  editedFields: readEditedFields(statement.editedFields),
+                              },
+                              { ...confirmed, amount: total, counterparty: pending.counterparty, payments: split.payments }
+                          )
+                        : Prisma.DbNull,
                 // 反映待ちに付けた定期払いの紐付け（#1330）は、この行を残すのでそのまま残る。消えるカード明細は照合待ち（MATCH_PENDING）で、紐付けを持たない
                 place: pending.place ?? statement.place,
                 special: pending.special || statement.special,
@@ -1290,11 +1646,12 @@ async function loadUnregisteredReceipts(userId: string, start: string, end: stri
         .map((r) => ({
             receipt: r,
             id: r.id,
-            amount: r.totalAmount as number,
+            amount: receiptPaidAmount(r.totalAmount as number, r.pointPaymentAmount),
             date: getCalendarDayKey(r.purchasedAt as Date),
             approximate: isApproximateReceipt(r),
         }))
-        .filter((r) => r.date >= start && r.date <= end)
+        // 全額をポイント・クーポンで払ったレシート（支払0円。#1693）はカード明細に出てこないので、候補にしない
+        .filter((r) => r.date >= start && r.date <= end && r.amount > 0)
 }
 
 /** 日付の範囲にある反映待ちの取引（口座未定を含む） */
@@ -1322,16 +1679,23 @@ function pickCandidates(
     wide: boolean,
     sameStore: (place: string | null) => boolean,
     // レシート・メールがすでに付いたカード明細は、丸ごと付ける候補を出さず、一部だけ探す（#1530）
-    partsOnly = false
+    partsOnly = false,
+    // 反映待ちに付いた根拠の種類。請求のあとに届いたカード明細（#1690）の判定に使う
+    pendingKinds: ReadonlyMap<number, Set<EvidenceKind>> = new Map()
 ): { receipts: UnregisteredReceipt[]; pendings: PendingEntry[]; parts: PendingEntry[] } {
     const accountId = statement.fromAccountId as number
     const rejectedPendings = new Set(readRejectedIds(statement.matchRejectedIds))
     const fitting = pendings.filter((p) => pendingFitsStatement(accountId, p))
+    // 請求メールより後に届いたカード明細（#1690）。日付の手がかりが弱いので、金額が同じ・店名が近いものだけ
+    const pendingLag = (p: PendingEntry) =>
+        isBillingLagMatch(statement, { ...p, kind: billingLagKindOf(pendingKinds.get(p.id)) }, sameStore(p.place))
+    const receiptLag = (r: UnregisteredReceipt) =>
+        isBillingLagMatch(statement, { ...r, kind: evidenceKindOf(r.receipt.source) }, sameStore(r.receipt.storeName))
     // 一部を切り出したカード明細（金額を手直し済み）は、残りの支払いのメールが前後3日より離れていることが多い（まとめて請求されるまでの日数）。
     // 同じ金額のものは既定でも前後7日まで探す（#1522）
     const amountEdited = readEditedFields(statement.editedFields).includes("amount")
     const whole = partsOnly ? [] : uniqueById([
-        ...statementReceiptCandidates(statement, fitting, { wide, rejected: rejectedPendings }),
+        ...statementReceiptCandidates(statement, fitting, { wide, rejected: rejectedPendings, billingLag: pendingLag }),
         ...(amountEdited && !wide
             ? statementReceiptCandidates(statement, fitting, { wide: true, rejected: rejectedPendings }).filter((p) => p.amount === statement.amount)
             : []),
@@ -1347,7 +1711,13 @@ function pickCandidates(
                   { wide, rejected: rejectedPendings, sameStore: (p) => sameStore(p.place) }
               )
     return {
-        receipts: partsOnly ? [] : statementReceiptCandidates(statement, receipts, { wide, rejected: new Set(readRejectedIds(statement.rejectedReceiptIds)) }),
+        receipts: partsOnly
+            ? []
+            : statementReceiptCandidates(statement, receipts, {
+                  wide,
+                  rejected: new Set(readRejectedIds(statement.rejectedReceiptIds)),
+                  billingLag: receiptLag,
+              }),
         pendings: whole,
         parts,
     }
@@ -1379,19 +1749,29 @@ async function findCandidatesFor(userId: string, statements: readonly StatementW
     if (statements.length === 0) return new Map<number, ReturnType<typeof pickCandidates>>()
     const days = wide ? WIDE_DATE_TOLERANCE_DAYS : EMAIL_DATE_TOLERANCE_DAYS
     const dates = statements.map((s) => s.date).sort()
-    const start = addDays(dates[0], -days)
+    // 請求のあとに届いたカード明細（#1690）を探すため、前は `BILLING_LAG_DAYS` 日まで読む（日付は候補ごとに絞り直す）
+    const start = addDays(dates[0], -Math.max(days, BILLING_LAG_DAYS))
     const end = addDays(dates[dates.length - 1], days)
     // まとめて引き落としの一部（#1522）は既定でも前後7日を探すので、反映待ちは広い範囲で読む（日付は候補ごとに絞り直す）
     const [withReceipts, receipts, pendings, verdicts] = await Promise.all([
         entriesWithReceipts(userId, statements.map((s) => s.id)),
         loadUnregisteredReceipts(userId, start, end),
-        loadPendingEntries(userId, addDays(dates[0], -WIDE_DATE_TOLERANCE_DAYS), addDays(dates[dates.length - 1], WIDE_DATE_TOLERANCE_DAYS)),
+        loadPendingEntries(userId, start, addDays(dates[dates.length - 1], WIDE_DATE_TOLERANCE_DAYS)),
         loadStoreVerdicts(userId),
     ])
+    const pendingKinds = await linkedKinds(userId, pendings.map((p) => p.id))
     const result = new Map<number, ReturnType<typeof pickCandidates>>()
     for (const statement of statements) {
         const card = { place: statement.place, name: statement.lines[0]?.name ?? null }
-        const picked = pickCandidates(statement, receipts, pendings, wide, (place) => judgeStoreMatch(card, place, verdicts).status === "same", withReceipts.has(statement.id))
+        const picked = pickCandidates(
+            statement,
+            receipts,
+            pendings,
+            wide,
+            (place) => judgeStoreMatch(card, place, verdicts).status === "same",
+            withReceipts.has(statement.id),
+            pendingKinds
+        )
         if (picked.receipts.length + picked.pendings.length + picked.parts.length > 0) result.set(statement.id, picked)
     }
     return result
@@ -1562,6 +1942,8 @@ export function absorbPendingIntoStatement(
             sourceGenreName: string | null
             classifiedBy: LedgerClassificationSource | null
             suggestedCategoryId: number | null
+            /** アプリ外のポイント・クーポンの行（#1692）。読み出し側が選んでいなければ普通の品目として移す */
+            pointPayment?: boolean
         }[]
     }
 ) {
@@ -1575,6 +1957,7 @@ export function absorbPendingIntoStatement(
         classifiedBy: l.classifiedBy,
         categoryId: l.categoryId,
         suggestedCategoryId: l.suggestedCategoryId,
+        pointPayment: l.pointPayment === true,
     }))
     const gap = statement.amount - pending.lines.reduce((acc, l) => acc + l.amount, 0)
     const placement = gapPlacement(lines.length, gap)
@@ -1668,6 +2051,14 @@ export async function attachToStatement(userId: string, entryId: number, ref: St
                 ...data,
                 ...(split ? { amount: split.amount } : {}),
                 ...(splitEdited ? { editedFields: splitEdited } : {}),
+                // レシート・メールの登録で分けたままの反映待ちを吸収したなら、外すときに戻せるようにする（#1699）
+                receiptSplitRestore:
+                    split && pending.origin === "RECEIPT" && isUntouchedSplit(pending.receiptSplitRestore, pending)
+                        ? buildSplitRestore(
+                              { ...current, editedFields: readEditedFields(current.editedFields) },
+                              { ...current, amount: split.amount, payments: split.payments }
+                          )
+                        : Prisma.DbNull,
                 ...inheritSubscriptionLink(current, pending),
                 // 反映待ち（レシート由来）を吸収したので、確認済みにする（#1494）
                 zaimReviewedAt: current.zaimReviewedAt ?? new Date(),

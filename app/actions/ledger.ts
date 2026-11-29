@@ -1123,17 +1123,25 @@ export async function getReceiptLedgerStateAction(receiptId: number): Promise<Re
     return loadReceiptLedgerState(userId, receiptId)
 }
 
-/** `accountId` が null なら「あとで決める（カード明細と照合）」（#859） */
+/** `accountId` が null なら「あとで決める（カード明細と照合）」（#859）。`split` は支払いを複数の口座に分ける指定（#1694） */
 export async function registerReceiptToLedgerAction(
     receiptId: number,
     accountId: number | null,
     targetEntryId?: number,
-    attach?: AttachRequest
+    attach?: AttachRequest,
+    split?: { payments: { accountId: number; amount: number }[]; later: boolean } | null
 ): Promise<{ success: true; data: RegisterResult } | { success: false; error: string }> {
     try {
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
-        const data = await registerReceiptToLedger(userId, receiptId, accountId, targetEntryId, parseAttachRequest(attach))
+        const data = await registerReceiptToLedger(
+            userId,
+            receiptId,
+            accountId,
+            targetEntryId,
+            parseAttachRequest(attach),
+            split && Array.isArray(split.payments) ? { payments: split.payments, later: split.later === true } : null
+        )
         revalidatePath(LEDGER_PATH, "layout")
         revalidatePath("/receipts")
         return { success: true, data }

@@ -349,6 +349,8 @@ model ReceiptImport {
   totalAmount    Int?
   taxAmount      Int?
   discountAmount Int?
+  /// アプリ外のポイント・クーポンで払った分（円・正の数。#1692）。家計簿へは総額からこれを引いた支払額で登録する。null は使っていない
+  pointPaymentAmount Int?
   /// 0.0〜1.0。低いほど確認が必要。
   confidence     Float?
   /// AI解析が失敗した場合の理由。
@@ -1599,6 +1601,9 @@ model LedgerEntry {
   /// 取り込んだ取引のうち、利用者が家計簿で手直しした項目（"date" / "amount" / "accounts" / "place" / "memo" /
   /// "excludeFromTotals" / "kind" / "lines"）。取り込み元が変わったとき、ここに無い項目だけを自動で更新する（Issue #817）。
   editedFields      Json?
+  /// レシート・メールの紐付けで金額と支払いを変えたときの、変える前後（`lib/receipt-split-restore.ts`。Issue #1699）。
+  /// 最後のレシート・メールを外すとき、この記録があって内容がそのままなら変える前に戻す
+  receiptSplitRestore Json?
   /// CSVから移した取引の取り込み単位（LedgerImportBatch.id）。取り消しに使う（Issue #820）
   importBatchId     Int?
   /// CSVの行の内容から作った重複防止のキー。同じ行を二度取り込まない（Issue #820）
@@ -1691,6 +1696,8 @@ model LedgerLine {
   name               String                      @default("") @db.VarChar(191)
   /// 円。値引きの行はマイナスになりうる。
   amount             Int
+  /// アプリ外のポイント・クーポンで払った分の行（#1692）。金額はマイナス。入力画面では品目ではなく「支払いを分ける」の行として見せる
+  pointPayment       Boolean                     @default(false)
   quantity           Float                       @default(1)
   categoryId         Int?
   /// 取り込み元が付けていた分類名（原文）。カテゴリ体系を作り直したときの付け直しに使う。

@@ -586,6 +586,8 @@ export interface ReceiptUpdateInput {
     purchasedAt: string | null
     totalAmount: number | null
     taxAmount: number | null
+    /** アプリ外のポイント・クーポンで払った分（円・#1692）。0・null は使っていない。送らなければ保存済みの値を残す */
+    pointPaymentAmount?: number | null
     memo: string | null
     items: ReceiptItemInput[]
 }
@@ -720,6 +722,7 @@ export async function updateReceipt(
                 purchasedAt: parsePurchasedAt(input.purchasedAt),
                 totalAmount: input.totalAmount,
                 taxAmount: input.taxAmount,
+                ...(input.pointPaymentAmount !== undefined ? { pointPaymentAmount: normalizePointPayment(input.pointPaymentAmount) } : {}),
                 memo: input.memo,
                 // 人が総額を書き換えたら、その金額を確かめたものとして概算の印を外す（Issue #483）
                 ...(input.totalAmount !== existing.totalAmount ? { amountApproximate: false } : {}),
@@ -735,6 +738,11 @@ export async function updateReceipt(
             },
         }),
     ])
+}
+
+/** アプリ外のポイント・クーポンの金額（#1692）。正の整数だけ残し、それ以外は使っていない（null）にする */
+function normalizePointPayment(value: number | null): number | null {
+    return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null
 }
 
 /** 確定する。検算が通らない場合は確定させない。 */
