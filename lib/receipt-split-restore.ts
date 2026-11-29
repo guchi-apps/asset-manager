@@ -117,3 +117,41 @@ export function planSplitRestore(
         revertedFields: ["amount", "accounts"].filter((f) => !before.editedFields.includes(f)),
     }
 }
+
+/**
+ * 口座の結合（`mergeAccount`）で、記録の中の口座を結合先へ付け替える（Issue #1700）。取引の支払いと同じく、結合先と同じ口座の
+ * 支払いは合算し、1行になったら分けるのをやめて出金元だけで持つ（`planEntryMerge`）。付け替えが無ければ null
+ */
+export function remapSplitRestoreAccount(value: unknown, sourceId: number, targetId: number): unknown | null {
+    const after = readAfter(value)
+    if (!after) return null
+    const restore = readSplitRestore(value)
+    const swap = (id: number | null) => (id === sourceId ? targetId : id)
+    const touches = after.fromAccountId === sourceId || after.payments.some((p) => p.accountId === sourceId) || restore?.before.fromAccountId === sourceId
+    if (!touches) return null
+    const payments: PaymentPart[] = []
+    for (const p of after.payments) {
+        const accountId = swap(p.accountId) as number
+        const same = payments.find((q) => q.accountId === accountId)
+        if (same) same.amount += p.amount
+        else payments.push({ accountId, amount: p.amount })
+    }
+    const collapsed = payments.length === 1
+    const nextAfter = {
+        ...pickState(after),
+        fromAccountId: collapsed ? payments[0].accountId : swap(after.fromAccountId),
+        payments: collapsed ? [] : payments,
+    }
+    if (!restore) return { after: nextAfter }
+    return { before: { ...pickState(restore.before), fromAccountId: swap(restore.before.fromAccountId), editedFields: [...restore.before.editedFields] }, after: nextAfter }
+}
+
+/**
+ * 取引に付いた取り込みの記録から、外すときに品目を戻す元を1件選ぶ（Issue #1700）。記録は通常1件だが、取り込んだ取引を分けて
+ * 反映待ちにし、カード明細と照合すると2件になる。金額が取引の金額に最も近いもの、同じなら古いものにする
+ */
+export function pickRestoreRecord<T extends { id: number; amount: number }>(records: readonly T[], entryAmount: number): T | null {
+    return (
+        [...records].sort((a, b) => Math.abs(a.amount - entryAmount) - Math.abs(b.amount - entryAmount) || a.id - b.id)[0] ?? null
+    )
+}
