@@ -41,6 +41,9 @@ final class WebViewModel: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        // WebViewは画面の下端まで広げている（ContentView）。標準のままだとiOSがホームバーぶんの余白を
+        // スクロールの末尾へ足し、最下部でWebの固定表示（下部メニュー）がそのぶん持ち上がる（#1707）
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         // 読み込み前の一瞬に白い面が出ないよう、ヘッダーと同じ色を下地にする
         webView.isOpaque = false
         webView.backgroundColor = UIColor(named: "HeaderBand")

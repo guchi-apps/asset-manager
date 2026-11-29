@@ -5,7 +5,7 @@ import { ChevronRight, CreditCard } from "lucide-react"
 import { revertCardWithdrawalConfirmationAction } from "@/app/actions/ledger"
 import { formatYen } from "@/components/ledger/format"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { isGroupPaid, lowestRemainingGroup, withdrawalTimeline, type WithdrawalGroup, type WithdrawalItem, type WithdrawalStatus } from "@/lib/ledger-card-withdrawal"
+import { balanceStatus, isGroupPaid, lowestRemainingGroup, withdrawalTimeline, type WithdrawalGroup, type WithdrawalItem, type WithdrawalStatus } from "@/lib/ledger-card-withdrawal"
 import type { CardWithdrawalView } from "@/lib/ledger-card-withdrawal-service"
 
 const CHIP: Record<WithdrawalStatus, string> = {
@@ -42,7 +42,7 @@ function summaryOf(groups: readonly WithdrawalGroup[]): { label: string; classNa
     if (!lowest) return { label: "引き落とし済み", className: "bg-muted text-muted-foreground" }
     const date = shortDate(lowest.paymentDate)
     const label = lowest.remaining < 0 ? `${formatYen(-lowest.remaining)} 不足（${date}）` : `最低 ${formatYen(lowest.remaining)}（${date}）`
-    return { label, className: CHIP[lowest.status] }
+    return { label, className: CHIP[balanceStatus(lowest)] }
 }
 
 /** 引き落としの振替が家計簿に入り、残りが無い行（#1653） */
@@ -156,7 +156,7 @@ export function CardWithdrawalBanner({ data }: { data: CardWithdrawalView }) {
                                                 <CardRow key={item.cardId} item={item} />
                                             ))}
                                         </ul>
-                                        <BalanceAfter amount={row.group.remaining} className={BALANCE_COLOR[row.group.status]} />
+                                        <BalanceAfter amount={row.group.remaining} className={BALANCE_COLOR[balanceStatus(row.group)]} />
                                     </div>
                                 )
                             )}

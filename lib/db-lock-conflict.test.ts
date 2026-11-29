@@ -12,6 +12,17 @@ test("生のSQLのデッドロック・ロック待ちのタイムアウト（P2
     assert.equal(isLockConflictError({ code: "P2010", meta: { code: "1205" } }), true)
 })
 
+test("対話型トランザクションの時間切れ（P2028）を見分ける", () => {
+    // 結合（60秒）のロックを、既定の5秒のトランザクションで待ったとき（#1711）
+    assert.equal(
+        isLockConflictError({
+            code: "P2028",
+            meta: { error: "Transaction already closed: A query cannot be executed on an expired transaction. The timeout for this transaction was 5000 ms" },
+        }),
+        true
+    )
+})
+
 test("ほかのエラーはロックの競合として扱わない", () => {
     assert.equal(isLockConflictError({ code: "P2010", meta: { code: "1064" } }), false)
     assert.equal(isLockConflictError({ code: "P2002" }), false)

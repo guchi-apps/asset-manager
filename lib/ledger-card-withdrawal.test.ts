@@ -3,6 +3,7 @@ import { test } from "node:test"
 
 import type { BalanceEntry } from "@/lib/ledger-balance"
 import {
+    balanceStatus,
     cardWithdrawals,
     cycleOfClosingMonth,
     estimateSalary,
@@ -278,7 +279,35 @@ test("引き落とし済みの日は、見出しの最低残高に数えない�
         spend("2026-10-10", 50_000),
         { date: "2026-11-27", amount: 50_000, fromAccountId: 10, toAccountId: 1, kind: "TRANSFER", status: "CONFIRMED" },
     ]
-    const groups = planWithdrawals([card()], [bank({ openingBalance: 40_000 })], entries, "2026-11-27")
+    const groups = planWithdrawals([card()], [bank({ openingBalance: 60_000 })], entries, "2026-11-27")
     assert.equal(groups.length, 1)
+    assert.equal(groups[0].remaining, 10_000)
     assert.equal(lowestRemainingGroup(groups), null)
+    assert.equal(balanceStatus(groups[0]), "ok")
+})
+
+test("引き落とし済みの日でも残高予定がマイナスなら、色と見出しは不足にする。不足の件数には数えない（#1712）", () => {
+    const entries: WithdrawalEntry[] = [
+        spend("2026-10-10", 50_000),
+        { date: "2026-11-27", amount: 50_000, fromAccountId: 10, toAccountId: 1, kind: "TRANSFER", status: "CONFIRMED" },
+    ]
+    const groups = planWithdrawals([card()], [bank({ openingBalance: 40_000 })], entries, "2026-11-27")
+    assert.equal(groups[0].remaining, -10_000)
+    assert.equal(groups[0].status, "ok")
+    assert.equal(overallStatus(groups), "ok")
+    assert.equal(balanceStatus(groups[0]), "shortage")
+    assert.equal(lowestRemainingGroup(groups)?.paymentDate, "2026-11-27")
+})
+
+test("引き落とし済みの日の「ぎりぎり」は色を付けない。残る日は status のまま（#1712）", () => {
+    const entries: WithdrawalEntry[] = [
+        spend("2026-10-10", 50_000),
+        { date: "2026-11-27", amount: 50_000, fromAccountId: 10, toAccountId: 1, kind: "TRANSFER", status: "CONFIRMED" },
+    ]
+    const paid = planWithdrawals([card()], [bank({ openingBalance: 55_000 })], entries, "2026-11-27")
+    assert.equal(paid[0].remaining, 5_000)
+    assert.equal(balanceStatus(paid[0]), "ok")
+    const unpaid = planWithdrawals([card()], [bank({ openingBalance: 55_000 })], [spend("2026-10-10", 50_000)], "2026-11-20")
+    assert.equal(unpaid[0].status, "tight")
+    assert.equal(balanceStatus(unpaid[0]), "tight")
 })

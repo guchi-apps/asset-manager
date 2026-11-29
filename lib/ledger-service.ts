@@ -297,6 +297,25 @@ const BALANCE_SELECT = {
 
 type BalanceRow = Prisma.LedgerEntryGetPayload<{ select: typeof BALANCE_SELECT }>
 
+/**
+ * 全口座の現在残高と日末残高の系列（内訳の推移 #1708）。残高と中身の資産カテゴリの数え方は
+ * 口座一覧（`toAccountView`）と同じで、ホームの内訳と一致させる。
+ */
+export async function loadAccountBalanceSeries(userId: string, today: string) {
+    const [accounts, balanceRows, categories] = await Promise.all([
+        prisma.ledgerAccount.findMany({ where: { userId } }),
+        prisma.ledgerEntry.findMany({ where: { userId }, select: BALANCE_SELECT }),
+        prisma.category.findMany({ where: { userId, ledgerAccountId: { not: null } }, select: { id: true, ledgerAccountId: true } }),
+    ])
+    return accounts.map((a) => ({
+        purpose: a.purpose,
+        hidden: a.hidden,
+        balance: computeBalance(a, balanceRows),
+        assetCategoryIds: categories.filter((c) => c.ledgerAccountId === a.id).map((c) => c.id),
+        series: computeBalanceSeries(a, balanceRows, today),
+    }))
+}
+
 /** その口座を出金元・入金先・分けた支払いの口座のどれかに持つ取引（#944） */
 function touchesAccount(e: BalanceRow, accountId: number): boolean {
     return e.fromAccountId === accountId || e.toAccountId === accountId || e.payments.some((p) => p.accountId === accountId)
@@ -1610,11 +1629,15 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             for (const id of [sourceId, targetId].sort((a, b) => a - b)) {
                 if (!(await lockAccountForDelete(tx, userId, id))) throw new Error("口座が見つかりません")
             }
-            const { source, target } = await loadMergeAccounts(tx, userId, sourceId, targetId)
-            // コミット済みの書き込みも拾えるよう、対象の取引を最新で読んでロックする（FOR UPDATE）
+            // 書き換える取引と、紐付けで分けた記録（#1699）を持つ取引を、先にロックしておく（FOR UPDATE）。
+            // REPEATABLE READ の読み取りの基準（スナップショット）は、ロックを取らない最初の読み取りで決まる。ロックを待つ前に
+            // 読むと、待つ間にコミットされたレシート解除の復元などが見えず、古い内容で支払い・記録を書き戻してしまう（#1711）。
+            // そのため、ロックを取らない読み取り（`loadMergeAccounts` 以降）は、ロックをすべて取り終えてから行う
             await tx.$queryRaw`
                 SELECT id FROM LedgerEntry WHERE userId = ${userId} AND (fromAccountId IN (${sourceId}, ${targetId}) OR toAccountId IN (${sourceId}, ${targetId})
                     OR EXISTS (SELECT 1 FROM LedgerPayment p WHERE p.entryId = LedgerEntry.id AND p.accountId IN (${sourceId}, ${targetId}))) FOR UPDATE`
+            await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND receiptSplitRestore IS NOT NULL FOR UPDATE`
+            const { source, target } = await loadMergeAccounts(tx, userId, sourceId, targetId)
             const entries = await tx.ledgerEntry.findMany({ where: mergeEntriesWhere(userId, sourceId, targetId), select: MERGE_ENTRY_SELECT })
             const plan = planAccountMerge(source, target, entries)
 
