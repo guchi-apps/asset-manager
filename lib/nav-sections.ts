@@ -76,7 +76,8 @@ function matches(pathname: string, url: string): boolean {
 
 /** パスが属するメインメニュー。どれにも属さなければ null */
 export function resolveMainMenu(pathname: string): MainMenuKey | null {
-    if (pathname === "/") return "home"
+    // 資産の内訳の推移はホームの資産の欄から開く（#1708）
+    if (pathname === "/" || pathname === "/asset-trend") return "home"
     // 外部連携の3画面は、`/ledger` の前方一致より先に判定する（後ろだと家計簿に含まれてしまう。Issue #1462）。
     // レシート・メールの詳細（`/receipts/<id>`）も外部連携の配下
     if (matches(pathname, "/receipts") || matches(pathname, "/ledger/review") || matches(pathname, "/ledger/zaim-review")) return "integrations"

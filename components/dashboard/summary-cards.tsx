@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, TrendingUp, Wallet } from "lucide-react"
 import { formatDataFetchTimestamp } from "@/lib/data-fetch-view"
 import { formatElapsed, isStale } from "@/lib/relative-time"
 import { BREAKDOWN_KEYS, breakdownRatios, type AssetBreakdown, type BreakdownAccount, type BreakdownKey } from "@/lib/asset-breakdown"
+import { KIND_COLOR, KIND_LABEL } from "@/components/dashboard/breakdown-style"
 
 /** 損益額の推移（`computePortfolioPerformanceFromHistory`）。直近の記録と比べた差 */
 interface ProfitChangeProps {
@@ -41,26 +42,6 @@ const AmountYen = ({ value, positiveAsGain = false, withPlus = true }: { value: 
             <span className="text-[10px] md:text-xs opacity-75">円</span>
         </div>
     )
-}
-
-/** 帯と凡例で共有する種別の色。負債だけ意味のある赤にする。 */
-const KIND_COLOR = {
-    investment: "bg-sky-700 dark:bg-sky-500",
-    savings: "bg-teal-600 dark:bg-teal-400",
-    living: "bg-amber-500 dark:bg-amber-400",
-    emergency: "bg-violet-600 dark:bg-violet-400",
-    liability: "bg-red-600 dark:bg-red-500",
-    creditCard: "bg-orange-600 dark:bg-orange-500",
-} as const
-
-/** 内訳の並び（#1049）。帯・タイル・口座別の展開で共有する */
-const KIND_LABEL: Record<BreakdownKey, string> = {
-    investment: "投資",
-    savings: "貯蓄",
-    emergency: "生活防衛費",
-    living: "生活資金",
-    liability: "負債",
-    creditCard: "クレジットカード",
 }
 
 function LegendItem({
@@ -381,7 +362,7 @@ function FetchedAtStamp({ fetchedAt }: { fetchedAt: string }) {
     )
 }
 
-/** ホームの資産の欄の見出し。詳細は投資資産の画面へ送る（#914） */
+/** ホームの資産の欄の見出し。内訳の月次推移の画面へ送る（#1708） */
 export function HomeAssetHeading({ fetchedAt = null }: { fetchedAt?: string | null }) {
     return (
         <div className="flex items-center justify-between gap-2">
@@ -389,8 +370,8 @@ export function HomeAssetHeading({ fetchedAt = null }: { fetchedAt?: string | nu
                 <h2 className="text-sm font-semibold">資産</h2>
                 {fetchedAt && <FetchedAtStamp fetchedAt={fetchedAt} />}
             </div>
-            <Link href="/assets" className="flex items-center text-sm font-medium text-primary">
-                投資資産を見る
+            <Link href="/asset-trend" className="flex items-center text-sm font-medium text-primary">
+                推移を見る
                 <ChevronRight className="h-4 w-4" />
             </Link>
         </div>

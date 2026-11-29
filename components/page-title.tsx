@@ -15,6 +15,8 @@ export function PageTitle() {
         const fetchTitle = async () => {
             if (pathname === "/") {
                 setTitle("ホーム")
+            } else if (pathname === "/asset-trend") {
+                setTitle("資産の推移")
             } else if (pathname === "/assets" || pathname === "/assets/settings" || pathname === "/assets/groups" || pathname === "/assets/analysis") {
                 setTitle("投資資産")
             } else if (pathname?.startsWith("/assets/")) {
