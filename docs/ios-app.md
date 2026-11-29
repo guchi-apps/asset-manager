@@ -40,6 +40,16 @@ iOS 14.3 以降 `getUserMedia` に対応しており、アプリ側で次の3点
 ネイティブのカメラ画面（VisionKit の書類スキャナー等）は、撮った画像をWeb側のアップロードへ渡す橋（JSブリッジか
 専用のアップロードAPI）を新しく作る必要があり、初版としては大きい。実機でWebのカメラが撮りにくいと分かったら後続Issueにする。
 
+## 画面下端の余白をiOSに足させない（#1707）
+
+WebViewは画面の下端まで広げる（`ContentView` の `ignoresSafeArea(edges: .bottom)`）。標準の `WKWebView` では、
+iOSがホームバーぶん（iPhoneで34pt）の余白をスクロールの末尾へ足すため、最下部まで送るとWebの固定表示
+（下部メニュー）がそのぶん持ち上がる。`scrollView.contentInsetAdjustmentBehavior = .never` で無効にしている。
+
+シミュレータ（iPhone 17）の実測では、メニュー下端のCSS座標は標準で途中800→最下部766、`.never` で800のまま。
+`viewport-fit=cover` を指定していないので、`env(safe-area-inset-bottom)` はどちらでも0だった。
+Web側へ `viewport-fit=cover` を足すとこの前提が変わり、下部メニューの位置が上がる。
+
 ## 起動時のローディング画面（#1659）
 
 起動直後が真っ白にならないよう、2段で出す。Web版の起動画面はサーバーの最初の応答が届くまで描けないため、
