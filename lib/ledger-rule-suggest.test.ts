@@ -12,7 +12,7 @@ import {
     type SuggestCategory,
     type UnclassifiedLine,
 } from "./ledger-rule-suggest"
-import { setAiUsageRecorder } from "./anthropic-messages"
+import { setAiUsageRecorder } from "./llm/client"
 import type { ClassificationRule } from "./ledger-rules"
 
 /** スキーマの中を辿って確かめるための緩い型 */
@@ -212,7 +212,7 @@ describe("requestRuleSuggestions", () => {
             })
             return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 })
         }) as typeof fetch
-        const result = await requestRuleSuggestions("key", context)
+        const result = await requestRuleSuggestions(context)
         assert.equal(body.output_config.format.type, "json_schema")
         assert.equal(result.length, 1)
         assert.equal(result[0].pattern, "業務スーパー")
@@ -221,7 +221,7 @@ describe("requestRuleSuggestions", () => {
     it("HTTPエラーは RuleSuggestError にする", async () => {
         setAiUsageRecorder(async () => {})
         globalThis.fetch = (async () => new Response("bad", { status: 429 })) as typeof fetch
-        await assert.rejects(requestRuleSuggestions("key", context), (error: unknown) => {
+        await assert.rejects(requestRuleSuggestions(context), (error: unknown) => {
             assert.ok(error instanceof RuleSuggestError)
             assert.match((error as Error).message, /利用制限/)
             return true

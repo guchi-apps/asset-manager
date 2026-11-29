@@ -4,7 +4,7 @@
  * 対象の未分類の品目は、ルールを当て直す対象（`applyClassificationRules`）と揃える。
  * 取り込み済み（継続取り込み・CSV）の支出・収入のうち、品目を手直しした取引・レシートを付けた取引を除いたもの。
  */
-import { getAnthropicApiKey } from "@/lib/anthropic-messages"
+import { isLlmConfigured, llmCredentialName } from "@/lib/llm/client"
 import { buildCategoryChoices } from "@/lib/ledger-ai-classify"
 import { prisma } from "@/lib/prisma"
 import { loadClassificationRules } from "@/lib/ledger-sources/mapping-service"
@@ -66,8 +66,9 @@ export interface RuleSuggestResult {
 
 /** AIにルールを提案させ、それぞれが今の未分類の品目に何件当たるかを付けて返す。保存はしない */
 export async function suggestClassificationRules(userId: string): Promise<RuleSuggestResult> {
-    const apiKey = getAnthropicApiKey()
-    if (!apiKey) throw new RuleSuggestError("AIのAPIキー（ANTHROPIC_API_KEY）が設定されていません")
+    if (!isLlmConfigured("rule-suggest")) {
+        throw new RuleSuggestError(`AIのAPIキー（${llmCredentialName("rule-suggest")}）が設定されていません`)
+    }
 
     const [lines, rules, categories, accounts] = await Promise.all([
         loadUnclassifiedLines(userId),
@@ -100,7 +101,7 @@ export async function suggestClassificationRules(userId: string): Promise<RuleSu
                   : labelOf(r.categoryId),
     }))
 
-    const drafts = await requestRuleSuggestions(apiKey, { groups, rules: existing, categories: choices, accounts })
+    const drafts = await requestRuleSuggestions({ groups, rules: existing, categories: choices, accounts })
     const kindById = new Map(categories.map((c) => [c.id, c.kind === "INCOME" ? ("INCOME" as const) : ("EXPENSE" as const)]))
     return {
         unclassified: lines.length,

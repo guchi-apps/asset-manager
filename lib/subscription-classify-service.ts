@@ -11,14 +11,13 @@ import {
     type SubscriptionClassification,
     type SubscriptionSubject,
 } from "@/lib/subscription-classify"
-import { askChoice, typeSafeApiKey } from "@/lib/typesafe-system-one"
+import { chooseOne, isLlmConfigured } from "@/lib/llm/client"
 
 export async function classifySubscription(
     userId: string,
     subject: SubscriptionSubject
 ): Promise<SubscriptionClassification & { configured: boolean }> {
-    const apiKey = await typeSafeApiKey()
-    if (!apiKey) return { configured: false, ledgerCategory: null }
+    if (!isLlmConfigured("classify")) return { configured: false, ledgerCategory: null }
 
     const categories = await prisma.ledgerCategory.findMany({
         where: { userId },
@@ -30,7 +29,7 @@ export async function classifySubscription(
     const ledgerAnswer =
         choices.length === 0
             ? null
-            : await askChoice({ feature: "subscription-classify", apiKey, state, question: buildLedgerCategoryQuestion(choices) })
+            : await chooseOne({ feature: "subscription-classify", state, question: buildLedgerCategoryQuestion(choices) })
     return {
         configured: true,
         ledgerCategory: pickLedgerCategory(ledgerAnswer, choices),

@@ -11,7 +11,7 @@ import {
     pickSuggestedCategory,
     summarizeAiConfidence,
 } from "./ledger-ai-classify"
-import { readChoiceAnswer } from "./typesafe-system-one"
+import { readChoiceAnswer } from "./llm/providers/typesafe"
 
 const categories = [
     { id: 1, name: "食費", kind: "EXPENSE" as const, parentId: null, hidden: false },

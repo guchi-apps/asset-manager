@@ -23,7 +23,7 @@
 - **提案は保存しない。** 画面を閉じると消え、見送った提案も押し直すと再び出ることがある。見送りを覚えるにはスキーマ変更が要るため、
   必要になったら別Issueで
 - ボタンを押したときだけAPIを1回呼ぶ（自動では呼ばない）。使用量は `ledger-rule-suggest` として `AiUsageLog` に残る
-- モデルは `ANTHROPIC_RULE_SUGGEST_MODEL`（未設定なら `claude-opus-5`）。APIキーは `ANTHROPIC_API_KEY`
-- Jev（選択式のAI。`lib/typesafe-system-one.ts`）は含む文字を自分で書けないため、提案には使わない
+- モデルは `ANTHROPIC_RULE_SUGGEST_MODEL`（未設定なら `claude-opus-5`）。APIキーは `ANTHROPIC_API_KEY`（用途 `rule-suggest`。`docs/llm-providers.md`）
+- Jev（選択式のAI。`lib/llm/providers/typesafe.ts`）は含む文字を自分で書けないため、提案には使わない
 - スキーマの制約（CLAUDE.md #397・#1041）に従い、null を許す id の enum は `anyOf` で書き、配列に `maxItems` を付けない。
   口座が1つも無いときは accountId を `null` だけにする（空の enum を作らない）。2026-11-07 に実APIへ投げて通ることを確かめた

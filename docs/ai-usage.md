@@ -7,7 +7,7 @@ ops-dashboard の「アプリ別のAI利用」（[ops-dashboard#325](https://git
 
 ## 何を記録するか
 
-Anthropic API を呼ぶ箇所は `lib/anthropic-messages.ts` の `requestAnthropicMessage` 1つに集約されている。
+LLMを呼ぶ箇所は `lib/llm/client.ts`（`generateStructured`・`chooseOne`。`docs/llm-providers.md`）に集約されている。
 **成功した応答1件につき1行**を `AiUsageLog` へ書く（`lib/ai-usage-log.ts` の `saveAiUsage`）。
 
 | 列 | 内容 |
@@ -36,7 +36,7 @@ Anthropic API を呼ぶ箇所は `lib/anthropic-messages.ts` の `requestAnthrop
 - **記録に失敗しても、AIの結果は返す。** すでに課金された解析結果を、記録できなかっただけで捨てない。
   失敗はサーバーログに `AI usage log failed:` で出る（このとき使用量が実際より少なく出る）
 - 呼び出し箇所を足すときは `lib/ai-usage.ts` の `AI_FEATURES` と `AI_FEATURE_LABELS` に足し、
-  `requestAnthropicMessage` の `options.feature` を必ず指定する（型で漏れない）
+  `generateStructured` / `chooseOne` の `feature` を必ず指定する（型で漏れない）
 - 行は消していない。1回の呼び出しが1行で、量は多くない（レシート・アドバイスを人が操作したぶんだけ）
 
 ## `GET /api/ai-usage`
@@ -81,7 +81,7 @@ curl -s -H "Authorization: Bearer $OPS_API_TOKEN" http://localhost:3000/api/ai-u
 
 ## 確かめ方
 
-- 単体テスト: `lib/ai-usage.test.ts`（集計・応答の形）、`lib/anthropic-messages.test.ts`（記録・失敗時の扱い）、
+- 単体テスト: `lib/ai-usage.test.ts`（集計・応答の形）、`lib/llm/client.test.ts`（記録・失敗時の扱い）、
   `lib/ops-api-auth.test.ts`（認証）。**テストは記録先を `setAiUsageRecorder` で差し替える**。差し替え忘れると
   `fetch` をスタブしたテストが開発DBへ行を書く
 - ローカルDBに対して実物の `GET` を呼ぶ方法は CLAUDE.md の「サーバーアクションはローカルDBに対して

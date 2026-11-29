@@ -5,7 +5,7 @@
  * 取引編集のカテゴリ提案（#932）と同じ作りで、自動では書き換えず、画面で「適用」を押した項目だけ反映する。
  */
 import { CONFIDENT_THRESHOLD, LOW_CONFIDENCE_BELOW, NO_MATCH_LABEL, type CategoryChoice } from "@/lib/ledger-ai-classify"
-import type { ChoiceQuestion } from "@/lib/typesafe-system-one"
+import type { ChoiceQuestion } from "@/lib/llm/types"
 
 export type ConfidenceLevel = "high" | "middle" | "low"
 
