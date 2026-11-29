@@ -5,6 +5,8 @@ import { ANALYSIS_TABS, ASSETS_TABS, INTEGRATION_TABS, PAYROLL_TABS, TAX_TABS, r
 test("既存URLが対応する親メニューへ解決される", () => {
     const cases: [string, string | null][] = [
         ["/", "home"],
+        // 資産の内訳の推移はホームの配下（Issue #1708）
+        ["/asset-trend", "home"],
         ["/ledger", "ledger"],
         ["/assets", "assets"],
         ["/assets/12", "assets"],

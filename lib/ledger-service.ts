@@ -297,6 +297,25 @@ const BALANCE_SELECT = {
 
 type BalanceRow = Prisma.LedgerEntryGetPayload<{ select: typeof BALANCE_SELECT }>
 
+/**
+ * 全口座の現在残高と日末残高の系列（内訳の推移 #1708）。残高と中身の資産カテゴリの数え方は
+ * 口座一覧（`toAccountView`）と同じで、ホームの内訳と一致させる。
+ */
+export async function loadAccountBalanceSeries(userId: string, today: string) {
+    const [accounts, balanceRows, categories] = await Promise.all([
+        prisma.ledgerAccount.findMany({ where: { userId } }),
+        prisma.ledgerEntry.findMany({ where: { userId }, select: BALANCE_SELECT }),
+        prisma.category.findMany({ where: { userId, ledgerAccountId: { not: null } }, select: { id: true, ledgerAccountId: true } }),
+    ])
+    return accounts.map((a) => ({
+        purpose: a.purpose,
+        hidden: a.hidden,
+        balance: computeBalance(a, balanceRows),
+        assetCategoryIds: categories.filter((c) => c.ledgerAccountId === a.id).map((c) => c.id),
+        series: computeBalanceSeries(a, balanceRows, today),
+    }))
+}
+
 /** その口座を出金元・入金先・分けた支払いの口座のどれかに持つ取引（#944） */
 function touchesAccount(e: BalanceRow, accountId: number): boolean {
     return e.fromAccountId === accountId || e.toAccountId === accountId || e.payments.some((p) => p.accountId === accountId)
