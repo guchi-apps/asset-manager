@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { buildSplitMark, buildSplitRestore, isUntouchedSplit, planSplitRestore } from "@/lib/receipt-split-restore"
+import { buildSplitMark, buildSplitRestore, isUntouchedSplit, pickRestoreRecord, planSplitRestore, remapSplitRestoreAccount } from "@/lib/receipt-split-restore"
 
 const before = { amount: 2000, status: "CONFIRMED", fromAccountId: 1, counterparty: null, editedFields: [] as string[] }
 const payments = [
@@ -69,5 +69,41 @@ describe("isUntouchedSplit", () => {
     it("手で分けた取引（印が無い）と、分けたあとに直した取引は false", () => {
         assert.equal(isUntouchedSplit(null, current), false)
         assert.equal(isUntouchedSplit(mark, { ...current, payments: [{ accountId: 1, amount: 1900 }, { accountId: 2, amount: 460 }] }), false)
+    })
+})
+
+describe("remapSplitRestoreAccount", () => {
+    it("分ける前と分けた直後の口座を結合先へ付け替える", () => {
+        const restore = buildSplitRestore({ ...before, fromAccountId: 3 }, after)
+        assert.deepEqual(remapSplitRestoreAccount(restore, 3, 9), buildSplitRestore({ ...before, fromAccountId: 9 }, after))
+        assert.deepEqual(
+            remapSplitRestoreAccount(restore, 2, 9),
+            buildSplitRestore({ ...before, fromAccountId: 3 }, { ...after, payments: [{ accountId: 1, amount: 2000 }, { accountId: 9, amount: 360 }] })
+        )
+    })
+
+    it("支払いが結合先と同じ口座になったら合算し、1行なら分けるのをやめる（取引の付け替えと同じ）", () => {
+        const next = remapSplitRestoreAccount(buildSplitRestore(before, after), 2, 1)
+        assert.deepEqual(next, buildSplitRestore(before, { ...after, fromAccountId: 1, payments: [] }))
+        // 付け替えたあとの取引（支払いは1口座・出金元だけ）とは一致し、外せば戻る
+        assert.ok(planSplitRestore(next, { ...after, payments: [], kind: "EXPENSE" }, 2000))
+    })
+
+    it("印（分けた直後だけ）も付け替える。結合元に触れなければ null", () => {
+        assert.deepEqual(remapSplitRestoreAccount(buildSplitMark(after), 2, 9), buildSplitMark({ ...after, payments: [{ accountId: 1, amount: 2000 }, { accountId: 9, amount: 360 }] }))
+        assert.equal(remapSplitRestoreAccount(buildSplitRestore(before, after), 5, 9), null)
+        assert.equal(remapSplitRestoreAccount({ foo: 1 }, 2, 9), null)
+    })
+})
+
+describe("pickRestoreRecord", () => {
+    it("金額が取引の金額に最も近い記録、同じなら古い記録を選ぶ", () => {
+        const records = [
+            { id: 7, amount: 360 },
+            { id: 4, amount: 2360 },
+        ]
+        assert.equal(pickRestoreRecord(records, 2360)?.id, 4)
+        assert.equal(pickRestoreRecord([{ id: 8, amount: 100 }, { id: 5, amount: 100 }], 100)?.id, 5)
+        assert.equal(pickRestoreRecord([], 100), null)
     })
 })
