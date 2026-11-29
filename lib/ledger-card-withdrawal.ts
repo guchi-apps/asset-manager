@@ -373,11 +373,24 @@ export function isGroupPaid(group: WithdrawalGroup): boolean {
     return group.items.every((i) => i.amount === 0 && i.paidAmount > 0)
 }
 
-/** 引き落とし後の残高が最も少ない予定（見出し用。#1704）。済んだ日は除き、同額なら先の日。無ければ null */
+/**
+ * 残高予定の色に使う判定（#1712）。引き落としが残る日は `status` のまま。すべて済んだ日は `status` が `ok` 固定
+ * （判定する引き落としが無いため、不足の件数・ホームの表示には数えない）だが、残高予定がマイナスなら口座は
+ * 実際に足りていないので `shortage` にする。済んだ日の「ぎりぎり」は引き落としの心配が無いので出さない
+ */
+export function balanceStatus(group: WithdrawalGroup): WithdrawalStatus {
+    if (!isGroupPaid(group)) return group.status
+    return group.remaining < 0 ? "shortage" : "ok"
+}
+
+/**
+ * 引き落とし後の残高が最も少ない予定（見出し用。#1704）。同額なら先の日。無ければ null。
+ * 済んだ日は除くが、残高予定がマイナスの日だけは含める（口座が足りていないことを見出しでも分かるように。#1712）
+ */
 export function lowestRemainingGroup(groups: readonly WithdrawalGroup[]): WithdrawalGroup | null {
     let lowest: WithdrawalGroup | null = null
     for (const group of groups) {
-        if (isGroupPaid(group)) continue
+        if (isGroupPaid(group) && group.remaining >= 0) continue
         if (!lowest || group.remaining < lowest.remaining) lowest = group
     }
     return lowest
