@@ -7,6 +7,7 @@
  * 口座の分からないレシート・メールは「口座未定の反映待ち」（`fromAccountId = null`）で登録する（#859）。
  * カード明細との結び付けは、候補が1件でも人が確かめてから行う（照合待ち `MATCH_PENDING` → `resolveMatchPending`）。
  */
+import { LOCK_CONFLICT_MESSAGE } from "@/lib/db-lock-conflict"
 import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import { applyStatementToPayments, isLaterSplit, statementMatchAmount, sumPayments } from "@/lib/ledger-payments"
 import { Prisma, type LedgerClassificationSource, type LedgerEntryStatus } from "@prisma/client"
@@ -823,10 +824,16 @@ export async function unregisterReceiptFromLedger(userId: string, receiptId: num
     await releaseOrphanedMatches(userId)
 }
 
+/** 外すときに戻し先の口座が付け替わっていた場合に、やり直す回数の上限 */
+const RESTORE_ATTEMPTS = 3
+
 /**
  * 取り込んだ取引から最後のレシート・メールを外し、品目を取り込み元の内容に戻す。金額と支払いは、紐付けで変えた記録があり、
  * そのあと変わっていないときだけ戻す（#1699）。紐付けの前からの分割・手直しは残し、品目の合計は残る金額に合わせる。
  * `detach` はレシート・メールを取引から外す書き込み（同じトランザクションで実行する）
+ *
+ * 戻し先の口座は取引より先にロックするため、取引をロックする前に読んだ記録から決める。その間に口座の結合が記録の口座を
+ * 付け替えていたら（#1709）、何も書かずにやり直し、付け替え後の口座をロックしてから戻せるかを決める
  */
 async function restoreSourceEntry(
     userId: string,
@@ -837,9 +844,10 @@ async function restoreSourceEntry(
     const resolver = await loadMappingResolver(userId, record.provider)
     const payload = record.payload as unknown as SourceRecordInput
     const entryId = entry.id
-    const restoreAccountId = readSplitRestore(entry.receiptSplitRestore)?.before.fromAccountId ?? null
+    const restoreAccountOf = (value: Prisma.JsonValue) => readSplitRestore(value)?.before.fromAccountId ?? null
+    let restoreAccountId = restoreAccountOf(entry.receiptSplitRestore)
     // 戻すかどうかは、取引の行をロックして読み直した内容で決める（確かめてから書くまでの間の編集を消さない）
-    await prisma.$transaction(async (tx) => {
+    const attempt = () => prisma.$transaction(async (tx) => {
         // 戻し先の口座が削除と競合しないようにする（#917）。取引より先に口座をロックする
         // 戻し先の口座が消えていたら（記録だけが古い口座を指している）、金額と支払いは戻さない（#1700）
         const accountGone =
@@ -848,6 +856,8 @@ async function restoreSourceEntry(
                 .length === 0
         await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id = ${entryId} FOR UPDATE`
         const current = await tx.ledgerEntry.findFirstOrThrow({ where: { id: entryId, userId }, include: { payments: true } })
+        const latestAccountId = restoreAccountOf(current.receiptSplitRestore)
+        if (latestAccountId !== restoreAccountId) return { latestAccountId }
         const restore = accountGone ? null : planSplitRestore(current.receiptSplitRestore, current, payload.amount)
         const drafts = buildLineDrafts(payload, resolver).map((l, i) => ({ order: i, ...l }))
         const gap = (restore?.amount ?? current.amount) - drafts.reduce((acc, l) => acc + l.amount, 0)
@@ -878,7 +888,14 @@ async function restoreSourceEntry(
                 lines: { create: lines },
             },
         })
+        return null
     })
+    for (let i = 0; i < RESTORE_ATTEMPTS; i++) {
+        const stale = await attempt()
+        if (!stale) return
+        restoreAccountId = stale.latestAccountId
+    }
+    throw new Error(LOCK_CONFLICT_MESSAGE)
 }
 
 /** 支払った口座として選べる口座（表示中・証券以外） */
