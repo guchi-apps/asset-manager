@@ -1610,11 +1610,15 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             for (const id of [sourceId, targetId].sort((a, b) => a - b)) {
                 if (!(await lockAccountForDelete(tx, userId, id))) throw new Error("口座が見つかりません")
             }
-            const { source, target } = await loadMergeAccounts(tx, userId, sourceId, targetId)
-            // コミット済みの書き込みも拾えるよう、対象の取引を最新で読んでロックする（FOR UPDATE）
+            // 書き換える取引と、紐付けで分けた記録（#1699）を持つ取引を、先にロックしておく（FOR UPDATE）。
+            // REPEATABLE READ の読み取りの基準（スナップショット）は、ロックを取らない最初の読み取りで決まる。ロックを待つ前に
+            // 読むと、待つ間にコミットされたレシート解除の復元などが見えず、古い内容で支払い・記録を書き戻してしまう（#1711）。
+            // そのため、ロックを取らない読み取り（`loadMergeAccounts` 以降）は、ロックをすべて取り終えてから行う
             await tx.$queryRaw`
                 SELECT id FROM LedgerEntry WHERE userId = ${userId} AND (fromAccountId IN (${sourceId}, ${targetId}) OR toAccountId IN (${sourceId}, ${targetId})
                     OR EXISTS (SELECT 1 FROM LedgerPayment p WHERE p.entryId = LedgerEntry.id AND p.accountId IN (${sourceId}, ${targetId}))) FOR UPDATE`
+            await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND receiptSplitRestore IS NOT NULL FOR UPDATE`
+            const { source, target } = await loadMergeAccounts(tx, userId, sourceId, targetId)
             const entries = await tx.ledgerEntry.findMany({ where: mergeEntriesWhere(userId, sourceId, targetId), select: MERGE_ENTRY_SELECT })
             const plan = planAccountMerge(source, target, entries)
 
