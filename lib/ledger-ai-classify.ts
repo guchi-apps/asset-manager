@@ -5,7 +5,7 @@
  * 分類の順番: 手で分類した値 → 分類ルール → 同じお店の手での分類 → **Jev** → 未分類（#834・#841）。
  * Zaimで付いた分類は渡さない（#834 の方針）。
  */
-import type { ChoiceQuestion } from "@/lib/typesafe-system-one"
+import type { ChoiceQuestion } from "@/lib/llm/types"
 
 /** Jev は必ずどれかを選ぶため、どれにも当てはまらないときの逃げ道を選択肢へ加える */
 export const NO_MATCH_LABEL = "（どれにも当てはまらない）"

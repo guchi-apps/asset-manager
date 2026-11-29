@@ -13,7 +13,7 @@ import {
     type AiUsageResponse,
 } from "@/lib/ai-usage"
 
-/** Anthropic API の1回の呼び出しぶんを記録する。 */
+/** AIの1回の呼び出しぶんを記録する。 */
 export async function saveAiUsage(record: AiUsageRecord): Promise<void> {
     await prisma.aiUsageLog.create({
         data: {

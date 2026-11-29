@@ -10,7 +10,7 @@
  */
 
 /**
- * Anthropic API を呼ぶ機能の識別子。`AiUsageLog.feature` に保存する。
+ * AIを呼ぶ機能の識別子。`AiUsageLog.feature` に保存する。
  * 新しい呼び出し箇所を足したら、ここと `AI_FEATURE_LABELS` の両方へ足す。
  */
 export const AI_FEATURES = [

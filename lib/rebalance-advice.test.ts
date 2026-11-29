@@ -12,10 +12,11 @@ import {
     parseAdviceResponse,
     requestRebalanceAdvice,
     RebalanceAdviceError,
-    DEFAULT_ADVICE_MODEL,
     type RebalanceAdviceContext,
 } from "./rebalance-advice"
-import { ANTHROPIC_API_URL, setAiUsageRecorder } from "./anthropic-messages"
+import { setAiUsageRecorder } from "./llm/client"
+import { LLM_PURPOSES } from "./llm/models"
+import { ANTHROPIC_API_URL } from "./llm/providers/anthropic"
 import type { AiUsageRecord } from "./ai-usage"
 
 const rows = [
@@ -240,10 +241,10 @@ describe("normalizeAdvice / parseAdviceResponse", () => {
     })
 
     it("拒否・空応答・壊れたJSONは RebalanceAdviceError", () => {
-        assert.throws(() => parseAdviceResponse({ stop_reason: "refusal" }, rows), RebalanceAdviceError)
-        assert.throws(() => parseAdviceResponse({ content: [] }, rows), RebalanceAdviceError)
+        assert.throws(() => parseAdviceResponse({ text: "", refused: true }, rows), RebalanceAdviceError)
+        assert.throws(() => parseAdviceResponse({ text: "", refused: false }, rows), RebalanceAdviceError)
         assert.throws(
-            () => parseAdviceResponse({ content: [{ type: "text", text: "{oops" }] }, rows),
+            () => parseAdviceResponse({ text: "{oops", refused: false }, rows),
             RebalanceAdviceError
         )
     })
@@ -290,6 +291,8 @@ describe("requestRebalanceAdvice", () => {
         run: () => Promise<void>
     ) {
         const originalFetch = globalThis.fetch
+        const originalKey = process.env.ANTHROPIC_API_KEY
+        process.env.ANTHROPIC_API_KEY = "test-key"
         recorded.length = 0
         setAiUsageRecorder(async (record) => {
             recorded.push(record)
@@ -301,6 +304,8 @@ describe("requestRebalanceAdvice", () => {
         } finally {
             setAiUsageRecorder(null)
             globalThis.fetch = originalFetch
+            if (originalKey === undefined) delete process.env.ANTHROPIC_API_KEY
+            else process.env.ANTHROPIC_API_KEY = originalKey
         }
     }
 
@@ -309,21 +314,21 @@ describe("requestRebalanceAdvice", () => {
             () =>
                 new Response(
                     JSON.stringify({
-                        model: DEFAULT_ADVICE_MODEL,
+                        model: LLM_PURPOSES.advice.defaultModel,
                         content: [{ type: "text", text: JSON.stringify({ verdict: "hold" }) }],
                         usage: { input_tokens: 900, output_tokens: 410 },
                     }),
                     { status: 200 }
                 ),
             async () => {
-                await requestRebalanceAdvice({ apiKey: "test-key", context: sampleContext(), rows, turns: [] })
+                await requestRebalanceAdvice({ context: sampleContext(), rows, turns: [] })
             }
         )
 
         assert.deepEqual(recorded, [
             {
                 feature: "rebalance-advice",
-                model: DEFAULT_ADVICE_MODEL,
+                model: LLM_PURPOSES.advice.defaultModel,
                 inputTokens: 900,
                 outputTokens: 410,
                 cacheReadTokens: 0,
@@ -371,8 +376,7 @@ describe("requestRebalanceAdvice", () => {
             },
             async () => {
                 const advice = await requestRebalanceAdvice({
-                    apiKey: "test-key",
-                    context: sampleContext(),
+                                        context: sampleContext(),
                     rows,
                     turns: [],
                 })
@@ -390,7 +394,7 @@ describe("requestRebalanceAdvice", () => {
 
         assert.equal(capturedUrl, ANTHROPIC_API_URL)
         assert.equal(headers["x-api-key"], "test-key")
-        assert.equal(body.model, DEFAULT_ADVICE_MODEL)
+        assert.equal(body.model, LLM_PURPOSES.advice.defaultModel)
         const format = (body.output_config as { format: { type: string; schema: { properties: { allocation: { properties: { ratios: { required: string[] } } } } } } }).format
         assert.equal(format.type, "json_schema")
         assert.deepEqual(format.schema.properties.allocation.properties.ratios.required, [
@@ -405,7 +409,7 @@ describe("requestRebalanceAdvice", () => {
             () => new Response("rate limited", { status: 429 }),
             async () => {
                 await assert.rejects(
-                    requestRebalanceAdvice({ apiKey: "k", context: sampleContext(), rows, turns: [] }),
+                    requestRebalanceAdvice({ context: sampleContext(), rows, turns: [] }),
                     (error: unknown) =>
                         error instanceof RebalanceAdviceError && /利用制限/.test(error.message)
                 )
@@ -415,7 +419,7 @@ describe("requestRebalanceAdvice", () => {
             () => new Response("boom", { status: 500 }),
             async () => {
                 await assert.rejects(
-                    requestRebalanceAdvice({ apiKey: "k", context: sampleContext(), rows, turns: [] }),
+                    requestRebalanceAdvice({ context: sampleContext(), rows, turns: [] }),
                     (error: unknown) =>
                         error instanceof RebalanceAdviceError && /AIの呼び出しに失敗しました \(HTTP 500\)/.test(error.message)
                 )

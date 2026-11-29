@@ -9,7 +9,7 @@
  * - 候補はまとめて採用できる。人が確かめて決めたものとして `classifiedBy = MANUAL` にする（#848）
  */
 import { prisma } from "@/lib/prisma"
-import { askChoice, typeSafeApiKey } from "@/lib/typesafe-system-one"
+import { chooseOne, isLlmConfigured } from "@/lib/llm/client"
 import {
     buildCategoryChoices,
     buildCategoryQuestion,
@@ -90,8 +90,7 @@ export async function listAiClassifyTargets(userId: string, limit = AI_CLASSIFY_
 
 export async function classifyUnclassifiedWithAi(userId: string, limit = AI_CLASSIFY_BATCH): Promise<AiClassifyResult> {
     const result: AiClassifyResult = { skipped: false, checked: 0, classified: 0, suggested: 0, failed: 0 }
-    const apiKey = await typeSafeApiKey()
-    if (!apiKey) return { ...result, skipped: true }
+    if (!isLlmConfigured("classify")) return { ...result, skipped: true }
 
     const [lines, categories, accounts] = await Promise.all([
         findAiClassifyTargets(userId, limit),
@@ -109,9 +108,8 @@ export async function classifyUnclassifiedWithAi(userId: string, limit = AI_CLAS
         const kind = line.entry.kind === "INCOME" ? "INCOME" : "EXPENSE"
         const choices = choicesByKind[kind]
         if (choices.length === 0) continue
-        const answer = await askChoice({
+        const answer = await chooseOne({
             feature: "ledger-category",
-            apiKey,
             state: buildLineState({
                 place: line.entry.place,
                 name: line.name || null,
@@ -160,8 +158,7 @@ export interface DraftSubject {
  * キー未設定・通信失敗・該当なしはいずれも null（画面では何も出さない）
  */
 export async function suggestCategoryForDraft(userId: string, subject: DraftSubject): Promise<CategoryChoice | null> {
-    const apiKey = await typeSafeApiKey()
-    if (!apiKey) return null
+    if (!isLlmConfigured("classify")) return null
     const [categories, account] = await Promise.all([
         prisma.ledgerCategory.findMany({ where: { userId }, select: { id: true, name: true, kind: true, parentId: true, hidden: true } }),
         subject.accountId != null
@@ -170,9 +167,8 @@ export async function suggestCategoryForDraft(userId: string, subject: DraftSubj
     ])
     const choices = buildCategoryChoices(categories, subject.kind)
     if (choices.length === 0) return null
-    const answer = await askChoice({
+    const answer = await chooseOne({
         feature: "ledger-category",
-        apiKey,
         state: buildLineState({
             place: subject.place,
             name: subject.name,

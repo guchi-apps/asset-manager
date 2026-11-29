@@ -389,11 +389,15 @@ Userが無いときに `app/layout.tsx` が回す `/auth/account-link` の両方
 無効なCookieが残り続けて400 `refresh_token_not_found` を繰り返す。
 Supabase Authを模したローカルサーバーで実物を通す方法を含め、詳細は `docs/auth-account-link.md`。
 
-## Anthropic APIを呼ぶ箇所は `feature` を指定し、テストは記録先を差し替える（実例: #535）
+## LLMは `lib/llm/client.ts` を通して呼ぶ。`feature` を指定し、テストは記録先を差し替える（実例: #535・#1715）
 
-Anthropic APIの呼び出しは `lib/anthropic-messages.ts` の `requestAnthropicMessage` に集約されており、
+LLMの呼び出しは提供元を知らない入口 `lib/llm/client.ts`（`generateStructured`・`chooseOne`）に集約してある。
+呼び出し側は用途を指定するだけで、**提供元のモジュール・モデルID・APIキーの環境変数名を直接書かない**。
+提供元・モデル・単価・既定値の一覧は `lib/llm/models.ts` だけに置き、足し方は `docs/llm-providers.md`。
+提供元の分岐は `Record` か網羅検査つきの `switch` で書き、「Xでなければ既定」の2択にしない。
+
 成功した応答ごとに使用量を `AiUsageLog` へ書く（ops-dashboardが `GET /api/ai-usage` で読む）。
-呼び出し箇所を足すときは `options.feature` を必ず渡し、`lib/ai-usage.ts` の `AI_FEATURES`・
+呼び出し箇所を足すときは `feature` を必ず渡し、`lib/ai-usage.ts` の `AI_FEATURES`・
 `AI_FEATURE_LABELS` にも足す。**`fetch` をスタブするテストは `setAiUsageRecorder` で記録先を差し替える**
 （既定はDBで、差し替え忘れると開発DBへ行を書く）。`finally` で `setAiUsageRecorder(null)` に戻す。
 詳細は `docs/ai-usage.md`。

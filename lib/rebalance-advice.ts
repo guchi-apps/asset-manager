@@ -1,28 +1,22 @@
 /**
- * リバランスの根拠をClaudeと一緒に考える（Issue #397）。
+ * リバランスの根拠をAIと一緒に考える（Issue #397）。
  *
  * 画面が出しているズレ・提案・直近の値動きと投資プロフィールを文章にして渡し、
  * 「いま動く根拠」「見送る理由」「あなたに合う配分」「判断に足りない質問」を
  * JSON Schema で構造化して返させる。質問に答える追記は同じ文脈の多ターンで扱う。
  *
  * DBアクセス・Reactを持ち込まず、文脈の組み立て・スキーマ・応答の正規化・API呼び出しだけを置く。
- * 通信は `lib/anthropic-messages.ts`。
+ * 呼び出しは `lib/llm/client.ts`（提供元に依らない入口）を通す。
  */
 
 import {
-    AnthropicRequestError,
-    describeAnthropicFailure,
-    extractTextContent,
-    requestAnthropicMessage,
-    type AnthropicMessageResponse,
-} from "@/lib/anthropic-messages"
+    describeLlmFailure,
+    generateStructured,
+    LlmRequestError,
+    type LlmGenerateResult,
+    type LlmMessage,
+} from "@/lib/llm/client"
 import type { AllocationRow, ProposalMode } from "@/lib/rebalance"
-
-export const DEFAULT_ADVICE_MODEL = "claude-opus-5"
-
-export function getAdviceModel(): string {
-    return process.env.ANTHROPIC_ADVICE_MODEL || DEFAULT_ADVICE_MODEL
-}
 
 export class RebalanceAdviceError extends Error {
     constructor(
@@ -489,13 +483,13 @@ export function normalizeAdvice(
 }
 
 export function parseAdviceResponse(
-    response: AnthropicMessageResponse,
+    response: LlmGenerateResult,
     rows: Pick<AllocationRow, "key" | "id" | "name" | "targetRatio" | "isUnassigned" | "isExcluded">[]
 ): RebalanceAdvice {
-    if (response.stop_reason === "refusal") {
+    if (response.refused) {
         throw new RebalanceAdviceError("AIが回答を見送りました。表現を変えて試してください。")
     }
-    const text = extractTextContent(response)
+    const { text } = response
     if (!text.trim()) {
         throw new RebalanceAdviceError("AIから見立てが返りませんでした")
     }
@@ -534,7 +528,6 @@ export interface AdviceTurn {
 }
 
 export interface RequestRebalanceAdviceInput {
-    apiKey: string
     context: RebalanceAdviceContext
     /** 正規化に使う行（目標を設定できる行の集合を決める） */
     rows: Pick<AllocationRow, "key" | "id" | "name" | "targetRatio" | "isUnassigned" | "isExcluded">[]
@@ -552,8 +545,8 @@ export function buildOpeningMessage(context: RebalanceAdviceContext): string {
     ].join("\n\n")
 }
 
-export function buildAdviceMessages(input: Omit<RequestRebalanceAdviceInput, "apiKey" | "rows">): { role: string; content: string }[] {
-    const messages: { role: string; content: string }[] = [
+export function buildAdviceMessages(input: Omit<RequestRebalanceAdviceInput, "rows">): (LlmMessage & { content: string })[] {
+    const messages: (LlmMessage & { content: string })[] = [
         { role: "user", content: buildOpeningMessage(input.context) },
     ]
     for (const turn of input.turns) {
@@ -580,25 +573,22 @@ export function buildAdviceMessages(input: Omit<RequestRebalanceAdviceInput, "ap
 export async function requestRebalanceAdvice(input: RequestRebalanceAdviceInput): Promise<RebalanceAdvice> {
     const assignable = assignableRows(input.rows).map((row) => ({ key: row.key, name: row.name }))
 
-    let response: AnthropicMessageResponse
+    let response: LlmGenerateResult
     try {
-        response = await requestAnthropicMessage(
-            input.apiKey,
+        response = await generateStructured(
+            "advice",
             {
-                model: getAdviceModel(),
-                max_tokens: 16000,
                 system: ADVICE_SYSTEM_PROMPT,
-                output_config: {
-                    format: { type: "json_schema", schema: buildAdviceSchema(assignable) },
-                },
+                maxOutputTokens: 16000,
+                jsonSchema: buildAdviceSchema(assignable),
                 messages: buildAdviceMessages(input),
             },
             { label: "Rebalance advice", feature: "rebalance-advice" }
         )
     } catch (error) {
-        if (error instanceof AnthropicRequestError) {
+        if (error instanceof LlmRequestError) {
             throw new RebalanceAdviceError(
-                describeAnthropicFailure(error.failure, "AIの呼び出しに失敗しました"),
+                describeLlmFailure(error.failure, "AIの呼び出しに失敗しました"),
                 error.cause ?? error
             )
         }

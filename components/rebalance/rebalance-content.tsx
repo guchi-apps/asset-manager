@@ -331,6 +331,7 @@ export function RebalanceContent({ initialData }: RebalanceContentProps) {
                 rows={view.rows}
                 aiAvailable={data.aiAvailable}
                 adviceModel={data.adviceModel}
+                aiCredentialName={data.aiCredentialName}
                 profile={data.profile}
                 monthlyDeposit={data.monthlyDeposit}
                 onProfileSaved={handleProfileSaved}

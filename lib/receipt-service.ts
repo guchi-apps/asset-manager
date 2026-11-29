@@ -19,11 +19,11 @@ import { deleteEntryInTx } from "@/lib/ledger-service"
 import {
     analyzeReceiptImage,
     classifyItemsWithAi,
-    getAnthropicApiKey,
     isSupportedImageMimeType,
     ReceiptAnalysisError,
     type AnalyzedReceipt,
 } from "@/lib/receipt-analysis"
+import { isLlmConfigured } from "@/lib/llm/client"
 import { loadReceiptCategoryContext, type ReceiptCategoryContext } from "@/lib/receipt-category-service"
 import {
     applyClassificationRules,
@@ -108,7 +108,7 @@ export interface SetAsideReceipt {
 export async function getReceiptFeatureStatus(userId: string): Promise<ReceiptFeatureStatus> {
     const ledgerCategoryCount = await prisma.ledgerCategory.count({ where: { userId, kind: "EXPENSE", hidden: false } })
     return {
-        aiConfigured: Boolean(getAnthropicApiKey()),
+        aiConfigured: isLlmConfigured("receipt"),
         ledgerCategoryCount,
         linkedImportDays: LINKED_IMPORT_LOOKBACK_DAYS,
     }
@@ -1235,7 +1235,7 @@ export async function importLinkedReceipts(
     }
     const drafts = buildLinkedReceiptDrafts(entries, draftOptions)
 
-    const aiAvailable = Boolean(getAnthropicApiKey())
+    const aiAvailable = isLlmConfigured("receipt")
     const result: LinkedImportResult = {
         created: 0,
         updated: 0,
@@ -1358,7 +1358,7 @@ type LinkedReplacement = { removeIds: number[]; firstOrder: number; items: Class
 /** 再取得で作り直す行の分類に使う文脈。 */
 async function buildLinkedClassifyContext(userId: string, linkedAccounts: LinkedSourceAccount[]) {
     const [categories, rules] = await Promise.all([loadReceiptCategoryContext(userId), loadClassificationRules(userId)])
-    const context: LinkedClassifyContext = { categories, rules, aiAvailable: Boolean(getAnthropicApiKey()) }
+    const context: LinkedClassifyContext = { categories, rules, aiAvailable: isLlmConfigured("receipt") }
     const draftOptions = { sourceByAccountName: buildSourceByAccountName(linkedAccounts) }
     return { context, draftOptions }
 }
