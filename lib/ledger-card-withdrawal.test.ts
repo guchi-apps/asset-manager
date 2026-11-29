@@ -6,10 +6,12 @@ import {
     cardWithdrawals,
     cycleOfClosingMonth,
     estimateSalary,
+    lowestRemainingGroup,
     overallStatus,
     planWithdrawals,
     upcomingCycles,
     withdrawalStatus,
+    withdrawalTimeline,
     type BankAccount,
     type CardAccount,
     type WithdrawalEntry,
@@ -252,4 +254,31 @@ test("その日の予定がすべて引き落とし済みなら、口座の残�
     const groups = planWithdrawals([card()], [bank()], entries, "2026-11-27", 30, new Map(), smbcConfirmed)
     assert.equal(groups[0].remaining, -184_591)
     assert.equal(groups[0].status, "ok")
+})
+
+test("画面の行は日付順で、給与は加えた最初の引き落とし日の直前に1回だけ入る（#1704）", () => {
+    const cards = [card({ id: 1, closingDay: 15, paymentDay: 10 }), card({ id: 2, closingDay: 15, paymentDay: 10 }), card({ id: 3, closingDay: 15, paymentDay: 27 })]
+    const entries = [spend("2026-11-01", 60_000, 1), spend("2026-11-01", 38_000, 2), spend("2026-11-01", 50_000, 3)]
+    const salaries = new Map([[10, { amount: 200_000, payDate: "2026-12-25" }]])
+    const groups = planWithdrawals(cards, [bank({ openingBalance: 100_000 })], entries, "2026-11-29", 30, salaries)
+    const rows = withdrawalTimeline(groups)
+    assert.deepEqual(
+        rows.map((r) => (r.kind === "salary" ? ["salary", r.date, r.balanceAfter] : [r.group.paymentDate, r.group.total, r.group.remaining])),
+        [
+            ["2026-12-10", 98_000, 2_000],
+            ["salary", "2026-12-25", 202_000],
+            ["2026-12-28", 50_000, 152_000],
+        ]
+    )
+    assert.equal(lowestRemainingGroup(groups)?.paymentDate, "2026-12-10")
+})
+
+test("引き落とし済みの日は、見出しの最低残高に数えない（#1704）", () => {
+    const entries: WithdrawalEntry[] = [
+        spend("2026-10-10", 50_000),
+        { date: "2026-11-27", amount: 50_000, fromAccountId: 10, toAccountId: 1, kind: "TRANSFER", status: "CONFIRMED" },
+    ]
+    const groups = planWithdrawals([card()], [bank({ openingBalance: 40_000 })], entries, "2026-11-27")
+    assert.equal(groups.length, 1)
+    assert.equal(lowestRemainingGroup(groups), null)
 })

@@ -344,3 +344,41 @@ export function overallStatus(groups: readonly WithdrawalGroup[]): WithdrawalSta
     if (groups.some((g) => g.status === "shortage")) return "shortage"
     return groups.some((g) => g.status === "tight") ? "tight" : "ok"
 }
+
+export type WithdrawalTimelineRow =
+    | { kind: "salary"; date: IsoDate; amount: number; balanceAfter: number }
+    | { kind: "withdrawal"; group: WithdrawalGroup }
+
+/**
+ * 1つの口座の予定（日付順の `planWithdrawals` の結果）を、画面に並べる順の行にする（#1704）。
+ * 給与の見込みは、それを加えて判定した最初の引き落とし日の直前に1回だけ入れる。
+ */
+export function withdrawalTimeline(groups: readonly WithdrawalGroup[]): WithdrawalTimelineRow[] {
+    const rows: WithdrawalTimelineRow[] = []
+    let balance = groups[0]?.balance ?? 0
+    let salaryAdded = false
+    for (const group of groups) {
+        if (!salaryAdded && group.salaryDate != null) {
+            rows.push({ kind: "salary", date: group.salaryDate, amount: group.salaryCredit, balanceAfter: balance + group.salaryCredit })
+            salaryAdded = true
+        }
+        rows.push({ kind: "withdrawal", group })
+        balance = group.remaining
+    }
+    return rows
+}
+
+/** その日の予定がすべて引き落とし済みか（#1653） */
+export function isGroupPaid(group: WithdrawalGroup): boolean {
+    return group.items.every((i) => i.amount === 0 && i.paidAmount > 0)
+}
+
+/** 引き落とし後の残高が最も少ない予定（見出し用。#1704）。済んだ日は除き、同額なら先の日。無ければ null */
+export function lowestRemainingGroup(groups: readonly WithdrawalGroup[]): WithdrawalGroup | null {
+    let lowest: WithdrawalGroup | null = null
+    for (const group of groups) {
+        if (isGroupPaid(group)) continue
+        if (!lowest || group.remaining < lowest.remaining) lowest = group
+    }
+    return lowest
+}
