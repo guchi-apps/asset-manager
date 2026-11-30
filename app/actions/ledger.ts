@@ -191,7 +191,7 @@ import {
 } from "@/lib/ledger-subscription-service"
 import { parseSubscriptionSelection, type SubscriptionAttachSelection } from "@/lib/ledger-subscription-attach"
 import { parseRuleInput, type RuleInput } from "@/lib/ledger-rules"
-import { typeSafeApiKey } from "@/lib/typesafe-system-one"
+import { isLlmConfigured, llmCredentialName } from "@/lib/llm/client"
 import { suggestClassificationRules, type RuleSuggestResult } from "@/lib/ledger-rule-suggest-service"
 import { RuleSuggestError } from "@/lib/ledger-rule-suggest"
 import {
@@ -788,7 +788,7 @@ export async function classifyWithAiAction(): Promise<{ success: true; data: AiC
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
         const data = await classifyUnclassifiedWithAi(userId)
-        if (data.skipped) return { success: false, error: "AIのAPIキー（TYPESAFE_API_KEY）が設定されていません" }
+        if (data.skipped) return { success: false, error: `AIのAPIキー（${llmCredentialName("classify")}）が設定されていません` }
         revalidatePath(LEDGER_PATH)
         return { success: true, data }
     } catch (error) {
@@ -883,7 +883,7 @@ export async function previewAiTargetsAction(): Promise<{ success: true; data: A
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
         // 確認したあとで失敗しないよう、実行と同じくキーが無ければここで止める
-        if (!(await typeSafeApiKey())) return { success: false, error: "AIのAPIキー（TYPESAFE_API_KEY）が設定されていません" }
+        if (!isLlmConfigured("classify")) return { success: false, error: `AIのAPIキー（${llmCredentialName("classify")}）が設定されていません` }
         return { success: true, data: await listAiClassifyTargets(userId) }
     } catch (error) {
         console.error("[ledger:previewAiTargets]", error)

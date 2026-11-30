@@ -1,30 +1,26 @@
 /**
  * レシート画像のAI解析（Issue #153 Phase 1）。
  *
- * Claude の Messages API の呼び出しは `lib/anthropic-messages.ts`（`fetch` 直叩き・SDK無し）に
- * 寄せてあり、ここでは失敗を `ReceiptAnalysisError` へ変換する。
+ * LLMの呼び出しは `lib/llm/client.ts`（提供元に依らない入口）を通し、ここでは失敗を
+ * `ReceiptAnalysisError` へ変換する。
  * 出力のゆらぎで落ちないよう、`output_config.format` の JSON Schema で構造化出力を強制する。
  */
 
 import type { AiFeature } from "@/lib/ai-usage"
 import {
-    AnthropicRequestError,
-    describeAnthropicFailure,
-    extractTextContent,
-    getAnthropicApiKey,
-    requestAnthropicMessage,
-    type AnthropicMessageResponse,
-} from "@/lib/anthropic-messages"
+    describeLlmFailure,
+    generateStructured,
+    isLlmConfigured,
+    llmCredentialName,
+    LlmRequestError,
+    type LlmGenerateInput,
+    type LlmGenerateResult,
+} from "@/lib/llm/client"
 
 import { choiceLabel, type ReceiptCategoryChoice } from "@/lib/receipt-category-choices"
 import { hasTotalMismatch, includeTaxInItems, receiptTotalGap } from "@/lib/receipt-tax"
 
-// 以前はこのファイルが持っていた。import 元を変えずに済むよう再公開する。
-export { ANTHROPIC_API_URL, ANTHROPIC_API_VERSION, getAnthropicApiKey } from "@/lib/anthropic-messages"
-
-export const DEFAULT_RECEIPT_MODEL = "claude-opus-5"
-
-/** 解析に許容する画像サイズ。Claude API 側の上限より手前で弾く。 */
+/** 解析に許容する画像サイズ。提供元（Claude API）側の上限より手前で弾く。 */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 export const SUPPORTED_IMAGE_MIME_TYPES = [
@@ -253,20 +249,16 @@ export interface AnalyzeReceiptInput {
     knownStoreNames?: string[]
 }
 
-export function getReceiptModel(): string {
-    return process.env.ANTHROPIC_RECEIPT_MODEL || DEFAULT_RECEIPT_MODEL
-}
-
 /**
  * 応答から構造化結果を取り出す。
  * 構造化出力でもテキストブロックとして返るため、JSONの取り出しはこちらで行う。
  */
-export function parseAnalysisResponse(response: AnthropicMessageResponse): AnalyzedReceipt {
-    if (response.stop_reason === "refusal") {
+export function parseAnalysisResponse(response: LlmGenerateResult): AnalyzedReceipt {
+    if (response.refused) {
         throw new ReceiptAnalysisError("AIが解析を拒否しました。別の画像で試してください。")
     }
 
-    const text = extractTextContent(response)
+    const { text } = response
 
     if (!text.trim()) {
         throw new ReceiptAnalysisError("AIから解析結果が返りませんでした")
@@ -367,12 +359,7 @@ function normalizeReceiptDiscounts(value: unknown): AnalyzedReceiptItem[] {
 }
 
 export async function analyzeReceiptImage(input: AnalyzeReceiptInput): Promise<AnalyzedReceipt> {
-    const apiKey = getAnthropicApiKey()
-    if (!apiKey) {
-        throw new ReceiptAnalysisError(
-            "ANTHROPIC_API_KEY が設定されていないため、レシートを解析できません"
-        )
-    }
+    requireReceiptAi("レシートを解析できません")
 
     const storeHint =
         input.knownStoreNames && input.knownStoreNames.length > 0
@@ -389,27 +376,14 @@ export async function analyzeReceiptImage(input: AnalyzeReceiptInput): Promise<A
         .filter(Boolean)
         .join("\n\n")
 
-    const image = {
-        type: "image",
-        source: {
-            type: "base64",
-            media_type: input.mimeType,
-            data: input.imageBase64,
-        },
-    }
+    const image = { type: "image" as const, mimeType: input.mimeType, base64: input.imageBase64 }
 
     return analyzeWithTaxRetry(
         (text) =>
-            requestReceiptMessage(apiKey, {
-                model: getReceiptModel(),
-                max_tokens: 16000,
+            requestReceiptMessage({
                 system: SYSTEM_PROMPT,
-                output_config: {
-                    format: {
-                        type: "json_schema",
-                        schema: buildResponseSchema(input.categories),
-                    },
-                },
+                maxOutputTokens: 16000,
+                jsonSchema: buildResponseSchema(input.categories),
                 messages: [{ role: "user", content: [image, { type: "text", text }] }],
             }, "receipt-image"),
         prompt
@@ -440,7 +414,7 @@ export function buildTaxRetryPrompt(previous: AnalyzedReceipt, gap: number): str
  * ずれが小さいほうを採る（Issue #1309）。読み直しの失敗は1回目の結果を返して握りつぶす（確認画面で人が直せるため）。
  */
 async function analyzeWithTaxRetry(
-    request: (text: string) => Promise<AnthropicMessageResponse>,
+    request: (text: string) => Promise<LlmGenerateResult>,
     prompt: string
 ): Promise<AnalyzedReceipt> {
     const first = includeTaxInItems(parseAnalysisResponse(await request(prompt)))
@@ -462,22 +436,24 @@ async function analyzeWithTaxRetry(
     return Math.abs(secondGap) < Math.abs(firstGap) ? second : first
 }
 
+/** AIを使える設定がそろっていなければ投げる。`outcome` は「できないこと」の文言。 */
+function requireReceiptAi(outcome: string): void {
+    if (isLlmConfigured("receipt")) return
+    throw new ReceiptAnalysisError(`${llmCredentialName("receipt")} が設定されていないため、${outcome}`)
+}
+
 /**
- * Anthropic APIを1回呼ぶ。画像解析（`analyzeReceiptImage`）・メール解析・
- * 商品名の分類（`classifyItemsWithAi`）で失敗時の扱いを揃えるため、通信はここへ寄せる。
- * 通信の実体は `lib/anthropic-messages.ts` で、ここでは `ReceiptAnalysisError` へ変換するだけ。
+ * AIを1回呼ぶ。画像解析（`analyzeReceiptImage`）・メール解析・
+ * 商品名の分類（`classifyItemsWithAi`）で失敗時の扱いを揃えるため、呼び出しはここへ寄せる。
+ * 通信の実体は `lib/llm/` で、ここでは `ReceiptAnalysisError` へ変換するだけ。
  */
-async function requestReceiptMessage(
-    apiKey: string,
-    body: Record<string, unknown>,
-    feature: AiFeature
-): Promise<AnthropicMessageResponse> {
+async function requestReceiptMessage(input: LlmGenerateInput, feature: AiFeature): Promise<LlmGenerateResult> {
     try {
-        return await requestAnthropicMessage(apiKey, body, { label: "Receipt analysis", feature })
+        return await generateStructured("receipt", input, { label: "Receipt analysis", feature })
     } catch (error) {
-        if (error instanceof AnthropicRequestError) {
+        if (error instanceof LlmRequestError) {
             throw new ReceiptAnalysisError(
-                describeAnthropicFailure(error.failure, "AIの解析に失敗しました"),
+                describeLlmFailure(error.failure, "AIの解析に失敗しました"),
                 error.cause ?? error
             )
         }
@@ -517,12 +493,7 @@ export interface AnalyzeReceiptMailInput {
  * **購入のメールでなければ `totalAmount` が null で返る**ので、呼び出し側はそれを見て取り込みを見送る。
  */
 export async function analyzeReceiptMail(input: AnalyzeReceiptMailInput): Promise<AnalyzedReceipt> {
-    const apiKey = getAnthropicApiKey()
-    if (!apiKey) {
-        throw new ReceiptAnalysisError(
-            "ANTHROPIC_API_KEY が設定されていないため、メールを解析できません"
-        )
-    }
+    requireReceiptAi("メールを解析できません")
 
     const header = [
         "差出人: " + input.from,
@@ -543,16 +514,10 @@ export async function analyzeReceiptMail(input: AnalyzeReceiptMailInput): Promis
 
     return analyzeWithTaxRetry(
         (text) =>
-            requestReceiptMessage(apiKey, {
-                model: getReceiptModel(),
-                max_tokens: 16000,
+            requestReceiptMessage({
                 system: MAIL_SYSTEM_PROMPT,
-                output_config: {
-                    format: {
-                        type: "json_schema",
-                        schema: buildResponseSchema(input.categories),
-                    },
-                },
+                maxOutputTokens: 16000,
+                jsonSchema: buildResponseSchema(input.categories),
                 messages: [{ role: "user", content: [{ type: "text", text }] }],
             }, "receipt-mail"),
         prompt
@@ -648,14 +613,14 @@ export function normalizeAiClassifiedItems(parsed: unknown, itemCount: number): 
 }
 
 export function parseClassificationResponse(
-    response: AnthropicMessageResponse,
+    response: LlmGenerateResult,
     itemCount: number
 ): AiClassifiedItem[] {
-    if (response.stop_reason === "refusal") {
+    if (response.refused) {
         throw new ReceiptAnalysisError("AIが分類を拒否しました")
     }
 
-    const text = extractTextContent(response)
+    const { text } = response
 
     if (!text.trim()) {
         throw new ReceiptAnalysisError("AIから分類結果が返りませんでした")
@@ -680,12 +645,7 @@ export function parseClassificationResponse(
 export async function classifyItemsWithAi(input: ClassifyItemsInput): Promise<AiClassifiedItem[]> {
     if (input.items.length === 0) return []
 
-    const apiKey = getAnthropicApiKey()
-    if (!apiKey) {
-        throw new ReceiptAnalysisError(
-            "ANTHROPIC_API_KEY が設定されていないため、カテゴリを分類できません"
-        )
-    }
+    requireReceiptAi("カテゴリを分類できません")
 
     const context = [
         input.sourceLabel ? "明細の出どころ: " + input.sourceLabel : "",
@@ -710,20 +670,14 @@ export async function classifyItemsWithAi(input: ClassifyItemsInput): Promise<Ai
         .filter(Boolean)
         .join("\n\n")
 
-    const json = await requestReceiptMessage(apiKey, {
-        model: getReceiptModel(),
-        max_tokens: 8000,
+    const response = await requestReceiptMessage({
         system: CLASSIFY_SYSTEM_PROMPT,
-        output_config: {
-            format: {
-                type: "json_schema",
-                schema: buildClassificationSchema(input.categories),
-            },
-        },
+        maxOutputTokens: 8000,
+        jsonSchema: buildClassificationSchema(input.categories),
         messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
     }, "receipt-classify")
 
-    return parseClassificationResponse(json, input.items.length)
+    return parseClassificationResponse(response, input.items.length)
 }
 
 const SUGGEST_SYSTEM_PROMPT = [
@@ -802,10 +756,7 @@ export function normalizeCategoryCandidates(parsed: unknown, validCategoryIds: n
 export async function suggestCategoriesWithAi(input: SuggestCategoriesInput): Promise<CategoryCandidate[]> {
     if (input.categories.length === 0) return []
 
-    const apiKey = getAnthropicApiKey()
-    if (!apiKey) {
-        throw new ReceiptAnalysisError("ANTHROPIC_API_KEY が設定されていないため、AIに聞けません")
-    }
+    requireReceiptAi("AIに聞けません")
 
     const prompt = [
         "次の商品に当てはまりそうな家計簿のカテゴリを、指定されたJSON形式で返してください。",
@@ -816,16 +767,15 @@ export async function suggestCategoriesWithAi(input: SuggestCategoriesInput): Pr
         .filter(Boolean)
         .join("\n\n")
 
-    const json = await requestReceiptMessage(apiKey, {
-        model: getReceiptModel(),
-        max_tokens: 2000,
+    const response = await requestReceiptMessage({
         system: SUGGEST_SYSTEM_PROMPT,
-        output_config: { format: { type: "json_schema", schema: buildSuggestionSchema(input.categories) } },
+        maxOutputTokens: 2000,
+        jsonSchema: buildSuggestionSchema(input.categories),
         messages: [{ role: "user", content: [{ type: "text", text: prompt }] }],
     }, "genre-suggest")
 
-    if (json.stop_reason === "refusal") throw new ReceiptAnalysisError("AIが候補の提示を拒否しました")
-    const text = extractTextContent(json)
+    if (response.refused) throw new ReceiptAnalysisError("AIが候補の提示を拒否しました")
+    const { text } = response
     if (!text.trim()) throw new ReceiptAnalysisError("AIから候補が返りませんでした")
 
     let parsed: unknown

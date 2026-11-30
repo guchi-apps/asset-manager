@@ -1,9 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import {
-    ANTHROPIC_API_URL,
-    ANTHROPIC_API_VERSION,
-    DEFAULT_RECEIPT_MODEL,
     ReceiptAnalysisError,
     analyzeReceiptImage,
     buildCategoryGuide,
@@ -15,7 +12,9 @@ import {
     parseAnalysisResponse,
     parseClassificationResponse,
 } from "./receipt-analysis"
-import { setAiUsageRecorder } from "./anthropic-messages"
+import { setAiUsageRecorder } from "./llm/client"
+import { LLM_PURPOSES } from "./llm/models"
+import { ANTHROPIC_API_URL, ANTHROPIC_API_VERSION } from "./llm/providers/anthropic"
 import type { AiUsageRecord } from "./ai-usage"
 
 describe("isSupportedImageMimeType", () => {
@@ -132,32 +131,21 @@ describe("normalizeAnalyzedReceipt", () => {
 })
 
 describe("parseAnalysisResponse", () => {
-    it("reads the JSON out of the text blocks", () => {
-        const result = parseAnalysisResponse({
-            content: [
-                { type: "thinking", text: "ignored" },
-                { type: "text", text: '{"storeName":"イオン","items":[]}' },
-            ],
-        })
+    it("reads the JSON out of the text", () => {
+        const result = parseAnalysisResponse({ text: '{"storeName":"イオン","items":[]}', refused: false })
         assert.equal(result.storeName, "イオン")
     })
 
     it("throws when the model refused", () => {
-        assert.throws(
-            () => parseAnalysisResponse({ stop_reason: "refusal", content: [] }),
-            ReceiptAnalysisError
-        )
+        assert.throws(() => parseAnalysisResponse({ text: "", refused: true }), ReceiptAnalysisError)
     })
 
     it("throws when there is no text at all", () => {
-        assert.throws(() => parseAnalysisResponse({ content: [] }), ReceiptAnalysisError)
+        assert.throws(() => parseAnalysisResponse({ text: "", refused: false }), ReceiptAnalysisError)
     })
 
     it("throws when the text is not JSON", () => {
-        assert.throws(
-            () => parseAnalysisResponse({ content: [{ type: "text", text: "読み取れません" }] }),
-            ReceiptAnalysisError
-        )
+        assert.throws(() => parseAnalysisResponse({ text: "読み取れません", refused: false }), ReceiptAnalysisError)
     })
 })
 
@@ -256,7 +244,7 @@ describe("analyzeReceiptImage", () => {
         assert.equal(capturedUrl, ANTHROPIC_API_URL)
         assert.equal(headers["x-api-key"], "test-key")
         assert.equal(headers["anthropic-version"], ANTHROPIC_API_VERSION)
-        assert.equal(body.model, DEFAULT_RECEIPT_MODEL)
+        assert.equal(body.model, LLM_PURPOSES.receipt.defaultModel)
 
         const messages = body.messages as Array<{ content: Array<Record<string, never>> }>
         const image = messages[0].content[0] as unknown as {
@@ -488,14 +476,8 @@ describe("parseClassificationResponse", () => {
     it("reads the JSON out of the text block", () => {
         const result = parseClassificationResponse(
             {
-                content: [
-                    {
-                        type: "text",
-                        text: JSON.stringify({
-                            items: [{ index: 0, ledgerCategoryId: 13, confidence: 0.7 }],
-                        }),
-                    },
-                ],
+                text: JSON.stringify({ items: [{ index: 0, ledgerCategoryId: 13, confidence: 0.7 }] }),
+                refused: false,
             },
             1
         )
@@ -503,11 +485,8 @@ describe("parseClassificationResponse", () => {
     })
 
     it("fails clearly when the model refuses or returns nothing", () => {
-        assert.throws(
-            () => parseClassificationResponse({ stop_reason: "refusal" }, 1),
-            ReceiptAnalysisError
-        )
-        assert.throws(() => parseClassificationResponse({ content: [] }, 1), ReceiptAnalysisError)
+        assert.throws(() => parseClassificationResponse({ text: "", refused: true }, 1), ReceiptAnalysisError)
+        assert.throws(() => parseClassificationResponse({ text: "", refused: false }, 1), ReceiptAnalysisError)
     })
 })
 

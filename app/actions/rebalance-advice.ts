@@ -1,7 +1,7 @@
 "use server"
 
 import { getCurrentUserId } from "@/lib/auth"
-import { getAnthropicApiKey } from "@/lib/anthropic-messages"
+import { isLlmConfigured, llmCredentialName } from "@/lib/llm/client"
 import { getRebalanceData } from "@/app/actions/rebalance"
 import { getTodayDateInput } from "@/lib/valuation-day"
 import {
@@ -89,9 +89,8 @@ export async function requestAdvice(request: RebalanceAdviceRequest): Promise<Re
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
 
-        const apiKey = getAnthropicApiKey()
-        if (!apiKey) {
-            return { success: false, error: "ANTHROPIC_API_KEY が設定されていないため、AIの見立てを使えません" }
+        if (!isLlmConfigured("advice")) {
+            return { success: false, error: `${llmCredentialName("advice")} が設定されていないため、AIの見立てを使えません` }
         }
 
         const axis = sanitizeAxis(request.axis)
@@ -149,7 +148,6 @@ export async function requestAdvice(request: RebalanceAdviceRequest): Promise<Re
                 : data.tagGroups.find((g) => g.id === axis.tagGroupId)?.name ?? "タグ別"
 
         const advice = await requestRebalanceAdvice({
-            apiKey,
             rows: view.rows,
             turns,
             message: message || undefined,

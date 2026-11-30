@@ -25,6 +25,7 @@ interface AdvicePanelProps {
     rows: AllocationRow[]
     aiAvailable: boolean
     adviceModel: string
+    aiCredentialName: string
     profile: InvestmentProfile
     monthlyDeposit: number | null
     onProfileSaved: (profile: InvestmentProfile) => void
@@ -169,6 +170,7 @@ export function AdvicePanel({
     rows,
     aiAvailable,
     adviceModel,
+    aiCredentialName,
     profile,
     monthlyDeposit,
     onProfileSaved,
@@ -263,7 +265,7 @@ export function AdvicePanel({
                         <p className="max-w-[46ch] text-xs text-muted-foreground">
                             {aiAvailable
                                 ? `${axisLabel}のズレ・提案の内容・直近30日の値動き・投資プロフィールをClaudeに渡し、動く根拠と見送る理由、あなたに合う配分を整理します。足りない情報は質問として返ってきます。`
-                                : "サーバーに ANTHROPIC_API_KEY が設定されていないため、この機能は使えません。"}
+                                : `サーバーに ${aiCredentialName} が設定されていないため、この機能は使えません。`}
                         </p>
                         {isLoading ? (
                             <span className="flex items-center gap-2 text-xs text-muted-foreground">

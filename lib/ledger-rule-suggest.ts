@@ -1,5 +1,5 @@
 /**
- * 未分類の品目から、AI（Claude）に分類ルールを提案させる（Issue #1123）。DBに触らない純粋な関数と、API呼び出し。
+ * 未分類の品目から、AIに分類ルールを提案させる（Issue #1123）。DBに触らない純粋な関数と、API呼び出し。
  *
  * 「未分類が多いお店」を並べるだけでは、どう分類すればよいかを自分で考える必要があった。
  * 未分類の品目（お店・メモ・品目名）・今あるルール・カテゴリ・口座を渡し、
@@ -9,12 +9,7 @@
  * 構造化出力の制約（CLAUDE.md #397・#1041）: 配列に `maxItems` は付けられない（件数は `description` で伝え、
  * 正規化で切る）。null を許す enum は型の配列ではなく `anyOf` で書く。
  */
-import {
-    AnthropicRequestError,
-    describeAnthropicFailure,
-    extractTextContent,
-    requestAnthropicMessage,
-} from "@/lib/anthropic-messages"
+import { describeLlmFailure, generateStructured, LlmRequestError } from "@/lib/llm/client"
 import {
     findRule,
     normalizeForMatch,
@@ -27,12 +22,6 @@ import {
     type RuleField,
     type RuleTarget,
 } from "@/lib/ledger-rules"
-
-export const DEFAULT_RULE_SUGGEST_MODEL = "claude-opus-5"
-
-export function getRuleSuggestModel(): string {
-    return process.env.ANTHROPIC_RULE_SUGGEST_MODEL || DEFAULT_RULE_SUGGEST_MODEL
-}
 
 /** AIへ渡す未分類のまとまりの上限（多い順） */
 export const MAX_SUBJECT_GROUPS = 150
@@ -335,33 +324,27 @@ export function attachSuggestionMatches(
     return result.sort((a, b) => b.matches - a.matches)
 }
 
-/** Claudeにルールを提案させる。通信・応答の失敗は `RuleSuggestError` で投げる */
-export async function requestRuleSuggestions(apiKey: string, context: SuggestContext): Promise<RuleSuggestionDraft[]> {
+/** AIにルールを提案させる。通信・応答の失敗は `RuleSuggestError` で投げる */
+export async function requestRuleSuggestions(context: SuggestContext): Promise<RuleSuggestionDraft[]> {
     let text: string
     try {
-        const response = await requestAnthropicMessage(
-            apiKey,
+        const response = await generateStructured(
+            "rule-suggest",
             {
-                model: getRuleSuggestModel(),
-                max_tokens: 8000,
                 system: RULE_SUGGEST_SYSTEM_PROMPT,
-                output_config: {
-                    format: {
-                        type: "json_schema",
-                        schema: buildRuleSuggestSchema(
-                            context.categories.map((c) => c.id),
-                            context.accounts.map((a) => a.id)
-                        ),
-                    },
-                },
+                maxOutputTokens: 8000,
+                jsonSchema: buildRuleSuggestSchema(
+                    context.categories.map((c) => c.id),
+                    context.accounts.map((a) => a.id)
+                ),
                 messages: [{ role: "user", content: buildRuleSuggestMessage(context) }],
             },
             { label: "Ledger rule suggest", feature: "ledger-rule-suggest" }
         )
-        text = extractTextContent(response)
+        text = response.text
     } catch (error) {
-        if (error instanceof AnthropicRequestError) {
-            throw new RuleSuggestError(describeAnthropicFailure(error.failure, "AIの呼び出しに失敗しました"), error.cause ?? error)
+        if (error instanceof LlmRequestError) {
+            throw new RuleSuggestError(describeLlmFailure(error.failure, "AIの呼び出しに失敗しました"), error.cause ?? error)
         }
         throw error
     }

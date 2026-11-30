@@ -5,9 +5,10 @@ import { prisma } from "@/lib/prisma"
 import { getCurrentUserId } from "@/lib/auth"
 import { getFinancialSnapshot } from "@/lib/user-financial-snapshot"
 import { getTagGroups } from "@/app/actions/tags"
-import { getAnthropicApiKey } from "@/lib/anthropic-messages"
+import { isLlmConfigured, llmCredentialName } from "@/lib/llm/client"
+import { resolveLlmModel } from "@/lib/llm/models"
 import { loadInvestmentProfile, loadMonthlyDeposit } from "@/lib/investment-profile"
-import { EMPTY_INVESTMENT_PROFILE, getAdviceModel } from "@/lib/rebalance-advice"
+import { EMPTY_INVESTMENT_PROFILE } from "@/lib/rebalance-advice"
 import type { AllocationTargetRecord, RebalanceAxis, RebalanceCategory, RebalanceTagGroup } from "@/lib/rebalance"
 import {
     categoryTargetsOf,
@@ -67,8 +68,9 @@ export async function getRebalanceData() {
         tagGroups,
         targets,
         // AI助言（Issue #397）。キーが無い環境ではカードのボタンを押せなくする
-        aiAvailable: Boolean(getAnthropicApiKey()),
-        adviceModel: getAdviceModel(),
+        aiAvailable: isLlmConfigured("advice"),
+        aiCredentialName: llmCredentialName("advice"),
+        adviceModel: resolveLlmModel("advice").model,
         profile,
         monthlyDeposit,
         // リバランス画面での積立額表示（Issue #407）。カテゴリ単位、有効な設定のみ
