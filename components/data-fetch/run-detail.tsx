@@ -18,9 +18,14 @@ import {
 import { formatZaimFetchedAt } from "@/lib/zaim-freshness"
 import type { DataFetchItemView, DataFetchRunDetail } from "@/lib/data-fetch-log"
 import type { ZaimSourceRow, ZaimSourceView } from "@/app/actions/data-fetch"
-import { classifyUnmatchedItems, type LedgerAccountNameRef } from "@/lib/data-fetch-unmatched"
+import {
+    classifyUnmatchedItems,
+    holdingAccountName,
+    type LedgerAccountNameRef,
+} from "@/lib/data-fetch-unmatched"
 import { TONE_BADGE_CLASS, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
 import { ZaimBulkRegisterDialog } from "./zaim-bulk-register-dialog"
+import { ZaimHoldingRegisterDialog } from "./zaim-holding-register-dialog"
 import { SkippedItemActions } from "./skipped-item-action"
 
 /**
@@ -61,6 +66,9 @@ export function ZaimRunDetail({
         ledgerAccounts
     )
     const sourceCount = source ? source.balances.length + source.holdings.length : 0
+    // 未対応の保有銘柄（`口座名/銘柄名`）。あればこのタブから一括登録へ進める（#1726）
+    const unmatchedHoldingCount = unmatched.filter(({ item }) => holdingAccountName(item.label) !== null).length
+    const [isHoldingRegisterOpen, setIsHoldingRegisterOpen] = React.useState(false)
 
     return (
         <Tabs
@@ -119,6 +127,18 @@ export function ZaimRunDetail({
                             <span className="mx-1 font-medium text-foreground">「Zaim対応付け設定」</span>
                             でZaim表示名を登録すると、次回から反映されます。
                         </p>
+                        {/* 取得元を見られるアカウント（Zaim連携の利用者）だけに出す。登録はZaimの認可を通る */}
+                        {source && unmatchedHoldingCount > 0 && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
+                                <p className="text-xs text-muted-foreground">
+                                    保有銘柄が{unmatchedHoldingCount}件あります。選んでアセットとしてまとめて登録できます。
+                                </p>
+                                <Button variant="outline" size="sm" onClick={() => setIsHoldingRegisterOpen(true)}>
+                                    <PlusCircle className="size-4" />
+                                    銘柄からアセットを登録
+                                </Button>
+                            </div>
+                        )}
                         {unmatched.length === 0 ? (
                             <EmptyRow>未対応の項目はありません。</EmptyRow>
                         ) : (
@@ -127,6 +147,12 @@ export function ZaimRunDetail({
                             ))
                         )}
                     </Card>
+
+                    <ZaimHoldingRegisterDialog
+                        open={isHoldingRegisterOpen}
+                        onOpenChange={setIsHoldingRegisterOpen}
+                        onRegistered={onRegistered}
+                    />
 
                     {ledgerManaged.length > 0 && (
                         <Card className="gap-0 overflow-hidden py-0">
@@ -386,6 +412,7 @@ function SourceTables({
     onRegistered?: () => void
 }) {
     const [isRegisterOpen, setIsRegisterOpen] = React.useState(false)
+    const [isHoldingRegisterOpen, setIsHoldingRegisterOpen] = React.useState(false)
 
     if (sourceError) {
         return (
@@ -410,17 +437,29 @@ function SourceTables({
             {/* 現金・負債をアセットとして持っていないと資産全体が出せない。ここから作れるようにする（#344） */}
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted-foreground">
-                    まだアセットになっていない口座・カードは、ここからまとめて登録できます。
+                    まだアセットになっていない口座・カード・保有銘柄は、ここからまとめて登録できます。
                 </p>
-                <Button variant="outline" size="sm" onClick={() => setIsRegisterOpen(true)}>
-                    <PlusCircle className="size-4" />
-                    残高からアセットを登録
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setIsRegisterOpen(true)}>
+                        <PlusCircle className="size-4" />
+                        残高からアセットを登録
+                    </Button>
+                    {/* 証券口座の銘柄（#1726） */}
+                    <Button variant="outline" size="sm" onClick={() => setIsHoldingRegisterOpen(true)}>
+                        <PlusCircle className="size-4" />
+                        銘柄からアセットを登録
+                    </Button>
+                </div>
             </div>
 
             <ZaimBulkRegisterDialog
                 open={isRegisterOpen}
                 onOpenChange={setIsRegisterOpen}
+                onRegistered={onRegistered}
+            />
+            <ZaimHoldingRegisterDialog
+                open={isHoldingRegisterOpen}
+                onOpenChange={setIsHoldingRegisterOpen}
                 onRegistered={onRegistered}
             />
 

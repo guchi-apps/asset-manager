@@ -21,6 +21,11 @@ import {
 import { getCalendarDayKey, parseValuationDateInput } from "@/lib/valuation-day"
 import { planAssetSnapshotWrite } from "@/lib/valuation-change"
 import { syncZaimValuations } from "@/lib/zaim-sync"
+import {
+    buildZaimHoldingCandidates,
+    findAccountTotalCategories,
+    type ZaimHoldingCandidate,
+} from "@/lib/zaim-holding-candidates"
 import { buildZaimFetchItems } from "@/lib/zaim-sync-report"
 import { recordDataFetchRun } from "@/lib/data-fetch-log"
 import { revalidateUserDashboard } from "@/lib/dashboard-cache"
@@ -377,6 +382,155 @@ export async function registerZaimBalancesAction(
         return { success: true, created, skipped }
     } catch (error) {
         console.error("Zaim bulk register failed:", error)
+        return { success: false, error: describeZaimError(error) }
+    }
+}
+
+export type ZaimHoldingCandidatesResult =
+    | { success: true; candidates: ZaimHoldingCandidate[]; freshness: ZaimFreshness }
+    | { success: false; error: string }
+
+/** 保有銘柄の一括登録の1件。中身はサーバー側で取り直すので、表記（`valuationAlias`）だけを受け取る。 */
+export interface ZaimHoldingRegisterDraft {
+    alias: string
+}
+
+/** `valuationAlias`（MySQLの `VARCHAR(191)`）に入る長さ */
+const VALUATION_ALIAS_MAX_LENGTH = 191
+
+/**
+ * 候補を組み立てる。画面の表示と登録の両方で同じ判定を使う。
+ *
+ * 未対応かどうかは**すべてのカテゴリ**で判定し（自動取得から外しただけの銘柄をもう1件作らないため）、
+ * 口座の合計をいま反映しているかは**自動取得の対象のカテゴリだけ**で判定する（対象外のアセットは合計を受け取っていない）。
+ */
+async function loadZaimHoldingCandidates(userId: string) {
+    const categories = await prisma.category.findMany({
+        where: { userId },
+        select: { id: true, name: true, valuationAlias: true, isValuationTarget: true },
+        orderBy: [{ valuationOrder: "asc" }, { id: "asc" }],
+    })
+
+    const aideSnapshot = await fetchZaimSnapshotFromAide()
+    const { snapshot } = aideSnapshot
+    const { unmatched } = resolveZaimEntries(categories, snapshot)
+    const { entries } = resolveZaimEntries(
+        categories.filter((category) => category.isValuationTarget),
+        snapshot
+    )
+    const candidates = buildZaimHoldingCandidates(
+        snapshot,
+        unmatched,
+        findAccountTotalCategories(snapshot, entries),
+        categories.map((category) => category.name)
+    )
+    return { candidates, categories, aideSnapshot }
+}
+
+/**
+ * どのアセットにも対応付いていない保有銘柄を、登録の候補として返す（#1726）。
+ * 口座の合計をアセットとして持っている口座の銘柄も、理由を付けて返す（画面では選べない）。
+ */
+export async function getUnregisteredZaimHoldingsAction(): Promise<ZaimHoldingCandidatesResult> {
+    const auth = await authorizeZaimUser()
+    if ("error" in auth) return { success: false, error: auth.error }
+
+    try {
+        const { candidates, aideSnapshot } = await loadZaimHoldingCandidates(auth.userId)
+        const { snapshot, ...freshness } = aideSnapshot
+        void snapshot
+        return { success: true, candidates, freshness }
+    } catch (error) {
+        console.error("Zaim unregistered holdings fetch failed:", error)
+        return { success: false, error: describeZaimError(error) }
+    }
+}
+
+/**
+ * 選んだ保有銘柄をアセットとして作る（#1726）。
+ *
+ * `valuationAlias` に `口座名/銘柄名`（一部の行だけ残った同名銘柄は `#N` 付き）を入れるので、翌晩から定期実行が
+ * 評価額を更新する。いまの評価額も、行の最終更新が属する日で記録する（`registerZaimBalancesAction` と同じ）。
+ *
+ * 残高一覧と違い、**損益0（isCash）にはしない。** 銘柄は取得原価が意味を持つため、手で作る資産と同じ扱いにし、
+ * 取得原価は資産詳細の「入金・投資」で記録してもらう。
+ * 口座の合計をアセットとして反映している口座の銘柄は、画面を経由しない呼び出しでも作らない（二重計上になる）。
+ */
+export async function registerZaimHoldingsAction(
+    drafts: ZaimHoldingRegisterDraft[]
+): Promise<ZaimRegisterResult> {
+    const auth = await authorizeZaimUser()
+    if ("error" in auth) return { success: false, error: auth.error }
+    if (drafts.length === 0) return { success: true, created: 0, skipped: [] }
+
+    try {
+        const { candidates, categories, aideSnapshot } = await loadZaimHoldingCandidates(auth.userId)
+        const candidateByKey = new Map(candidates.map((c) => [toMatchKey(c.alias), c] as const))
+        const crawlDayKey = getCalendarDayKey(
+            aideSnapshot.fetchedAt ? new Date(aideSnapshot.fetchedAt) : new Date()
+        )
+
+        const takenAliases = new Set<string>()
+        for (const category of categories) {
+            for (const aliasKey of splitAliases(category.valuationAlias)) takenAliases.add(aliasKey)
+        }
+        const orders = await prisma.category.aggregate({
+            where: { userId: auth.userId },
+            _max: { order: true, valuationOrder: true },
+        })
+        let nextOrder = (orders._max.order ?? -1) + 1
+        let nextValuationOrder = (orders._max.valuationOrder ?? -1) + 1
+        let colorIndex = categories.length
+
+        const skipped: string[] = []
+        let created = 0
+
+        for (const draft of drafts) {
+            const aliasKey = toMatchKey(draft.alias)
+            const candidate = candidateByKey.get(aliasKey)
+            if (
+                !candidate ||
+                candidate.accountTotalCategory !== null ||
+                candidate.alias.length > VALUATION_ALIAS_MAX_LENGTH ||
+                takenAliases.has(aliasKey)
+            ) {
+                skipped.push(draft.alias)
+                continue
+            }
+            takenAliases.add(aliasKey)
+
+            const category = await prisma.category.create({
+                data: {
+                    userId: auth.userId,
+                    name: candidate.categoryName,
+                    color: NEW_CATEGORY_COLORS[colorIndex++ % NEW_CATEGORY_COLORS.length],
+                    order: nextOrder++,
+                    valuationOrder: nextValuationOrder++,
+                    isValuationTarget: true,
+                    valuationAlias: candidate.alias,
+                },
+            })
+
+            const dayKey = resolveEntryRecordDayKey(candidate.lastUpdatedAt, crawlDayKey)
+            const planned = await planAssetSnapshotWrite({
+                categoryId: category.id,
+                userId: auth.userId,
+                date: parseValuationDateInput(dayKey),
+                value: candidate.amount,
+            })
+            if ("operations" in planned) await prisma.$transaction(planned.operations)
+
+            created++
+        }
+
+        revalidatePath("/data-fetch")
+        revalidatePath("/")
+        revalidatePath("/assets")
+        revalidateUserDashboard(auth.userId)
+
+        return { success: true, created, skipped }
+    } catch (error) {
+        console.error("Zaim holdings bulk register failed:", error)
         return { success: false, error: describeZaimError(error) }
     }
 }

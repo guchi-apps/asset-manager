@@ -202,7 +202,8 @@ export function ZaimBulkRegisterDialog({
                         </div>
 
                         <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            保有銘柄は証券口座の内訳にあたり、口座と二重に数えてしまうためここには出ません。
+                            保有銘柄は証券口座の内訳にあたり、口座と二重に数えてしまうためここには出ません
+                            （「銘柄からアセットを登録」から登録します）。
                             「反映待ち」のようなZaim内部の項目も、必要なければ選ばずに残してください。
                         </p>
                     </>
