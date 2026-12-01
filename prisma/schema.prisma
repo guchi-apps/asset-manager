@@ -837,6 +837,10 @@ model DataFetchItem {
   reason        String?          @db.VarChar(32)
   /// 理由の補足（Zaim側の最終更新、エラーの要約など）。
   detail        String?          @db.Text
+  /// 対象のカテゴリ。見送った項目を画面から記録・後始末するために持つ（#1724）。それ以前の記録・指数は null。
+  categoryId    Int?
+  /// 見送った項目を画面から記録・後始末した時刻（#1724）。済んだ項目にボタンを出さないために持つ。
+  resolvedAt    DateTime?
   run           DataFetchRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@index([runId])

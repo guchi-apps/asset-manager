@@ -303,6 +303,58 @@ export function splitAliases(valuationAlias: string | null): string[] {
         .filter(Boolean)
 }
 
+/** 対応付けたカテゴリ */
+export interface ZaimCategoryRef {
+    categoryId: number
+    categoryName: string
+}
+
+/**
+ * 同じ銘柄を表示順で分けて指定したのに、Zaimの行が指定より少ないまとまり（#1724）。
+ *
+ * 旧NISA・新NISAのように同名の行を表示順で割り当てている場合、片方を全額売ると残った行が
+ * **どちらの行なのかを判別できない**。そのまま割り当てると、売っていない側の値が売った側へ入り、
+ * 売っていない側が「Zaimに見当たらない」に見える。まとまりごと保存を見送り、対応付けを直してもらう。
+ */
+export interface ZaimReviewGroup {
+    /** まとまりの名称（`口座名/銘柄名` か `銘柄名`） */
+    name: string
+    categories: ZaimCategoryRef[]
+    /** 指定された行数（同じ表示名のカテゴリ数、または `#N` の最大値） */
+    expectedRows: number
+    /** Zaimにあった行数 */
+    foundRows: number
+}
+
+/**
+ * Zaim表示名を設定しているのに、そのどれもが取得元の残高・銘柄の名称に無いカテゴリ（#1724）。
+ * 全額売却・Zaimでの削除・非表示で起きる。名前が取得元にあれば（二重計上の防止で合計を
+ * 使わなかった口座も含めて）ここには入らない。
+ */
+export interface ZaimMissingCategory extends ZaimCategoryRef {
+    /** 設定されているZaim表示名（照合キー） */
+    aliases: string[]
+}
+
+export interface ZaimResolveResult {
+    entries: ZaimResolvedEntry[]
+    unmatched: string[]
+    needsReview: ZaimReviewGroup[]
+    /**
+     * 取得元に見当たらないカテゴリ。**残高か銘柄の一覧が丸ごと空の取得結果では判定しない**
+     * （取得の一部が欠けた回に全カテゴリが「見当たらない」になるため）。巡回が古い・空の回を
+     * 除くのは呼び出し側の責務（`lib/zaim-sync.ts`）。
+     */
+    missing: ZaimMissingCategory[]
+}
+
+/** `口座名/銘柄名#N` を基底名とNに分ける。`#N` 指定でなければ null */
+function parseOccurrenceAlias(aliasKey: string): { base: string; occurrence: number } | null {
+    const match = aliasKey.match(/^(.+)#(\d+)$/)
+    if (!match || !match[1].includes(ACCOUNT_NAME_SEPARATOR)) return null
+    return { base: match[1], occurrence: Number(match[2]) }
+}
+
 /**
  * 取得結果とカテゴリの valuationAlias から、カテゴリごとの反映値を求める。
  * DBに依存しないため、保存前の編集中の alias でも試せる。
@@ -310,7 +362,25 @@ export function splitAliases(valuationAlias: string | null): string[] {
 export function resolveZaimEntries(
     categories: ZaimAliasCategory[],
     snapshot: ZaimSnapshot
-): { entries: ZaimResolvedEntry[]; unmatched: string[] } {
+): ZaimResolveResult {
+    const refOf = (category: ZaimAliasCategory): ZaimCategoryRef => ({
+        categoryId: category.id,
+        categoryName: category.name,
+    })
+    // 行が足りず、どれがどの行か判別できないまとまり。照合キーで重複を除く。
+    const reviewByKey = new Map<string, ZaimReviewGroup>()
+    const addReview = (key: string, group: ZaimReviewGroup) => {
+        const current = reviewByKey.get(key)
+        if (!current) {
+            reviewByKey.set(key, group)
+            return
+        }
+        for (const ref of group.categories) {
+            if (!current.categories.some((c) => c.categoryId === ref.categoryId)) current.categories.push(ref)
+        }
+        current.expectedRows = Math.max(current.expectedRows, group.expectedRows)
+    }
+
     // 同じZaim表示名を複数のカテゴリに設定した場合、証券詳細ページの同名行を
     // 表示順に1件ずつ割り当てる。証券会社由来の銘柄名は利用者が変えられないため、
     // 旧NISA・新NISA等の区別を `#N` の手入力なしで行えるようにする。
@@ -339,6 +409,18 @@ export function resolveZaimEntries(
             rows.length > 0
                 ? rows
                 : snapshot.holdings.filter((holding) => toMatchKey(holding.name) === aliasKey)
+
+        // 銘柄の行はあるがカテゴリより少ない＝どれかを全額売った。表示順ではどれを売ったか
+        // 分からないため、まとまりごと見送る（#1724）。割り当て自体は下で行い（行を「対応付かなかった」
+        // に出さないため）、結果から外す。
+        if (candidates.length > 0 && candidates.length < sharing.length) {
+            addReview(aliasKey, {
+                name: rows.length > 0 ? accountHoldingName(candidates[0]) : candidates[0].name,
+                categories: sharing.map(refOf),
+                expectedRows: sharing.length,
+                foundRows: candidates.length,
+            })
+        }
 
         if (candidates.length < 2) {
             // 分割できる行が無い場合は従来どおり先の1件だけへ割り当てる。
@@ -381,5 +463,65 @@ export function resolveZaimEntries(
         })
     }
 
-    return { entries: [...entryByCategoryId.values()], unmatched }
+    // `口座名/銘柄名#N` を手で指定したまとまりも同じ。行が減ると #2 が無くなり、#1 には
+    // 残った行（売っていない側かもしれない）が入る（#1724）。
+    const occurrenceGroups = new Map<string, { categories: ZaimAliasCategory[]; maxOccurrence: number }>()
+    for (const category of categories) {
+        for (const aliasKey of splitAliases(category.valuationAlias)) {
+            const parsed = parseOccurrenceAlias(aliasKey)
+            if (!parsed) continue
+            const group = occurrenceGroups.get(parsed.base) ?? { categories: [], maxOccurrence: 0 }
+            if (!group.categories.includes(category)) group.categories.push(category)
+            group.maxOccurrence = Math.max(group.maxOccurrence, parsed.occurrence)
+            occurrenceGroups.set(parsed.base, group)
+        }
+    }
+    for (const [base, group] of occurrenceGroups) {
+        const rows = snapshot.holdings.filter((holding) => toMatchKey(accountHoldingName(holding)) === base)
+        // 行が1つも無いなら全部売った（見当たらない側で扱う）。
+        if (rows.length === 0 || rows.length >= group.maxOccurrence) continue
+        addReview(base, {
+            name: accountHoldingName(rows[0]),
+            categories: group.categories.map(refOf),
+            expectedRows: group.maxOccurrence,
+            foundRows: rows.length,
+        })
+    }
+
+    const needsReview = [...reviewByKey.values()]
+    const reviewIds = new Set(needsReview.flatMap((group) => group.categories.map((c) => c.categoryId)))
+    const entries = [...entryByCategoryId.values()].filter((entry) => !reviewIds.has(entry.categoryId))
+
+    return { entries, unmatched, needsReview, missing: findMissingCategories(categories, snapshot, reviewIds) }
+}
+
+/**
+ * Zaim表示名のどれもが取得元に無いカテゴリを返す。
+ *
+ * 「対応付いた結果が無い」ではなく**名前が取得元にあるか**で判定する。証券口座の合計
+ * （残高一覧の `SBI証券`）は、銘柄を反映すると二重計上の防止で使われないが、口座は残っている。
+ */
+function findMissingCategories(
+    categories: ZaimAliasCategory[],
+    snapshot: ZaimSnapshot,
+    excludedIds: Set<number>
+): ZaimMissingCategory[] {
+    if (snapshot.balances.length === 0 || snapshot.holdings.length === 0) return []
+
+    const names = new Set<string>()
+    for (const balance of snapshot.balances) names.add(toMatchKey(balance.name))
+    for (const holding of snapshot.holdings) {
+        names.add(toMatchKey(holding.name))
+        names.add(toMatchKey(accountHoldingName(holding)))
+        names.add(toMatchKey(`${accountHoldingName(holding)}${OCCURRENCE_PREFIX}${holding.occurrence}`))
+    }
+
+    const missing: ZaimMissingCategory[] = []
+    for (const category of categories) {
+        if (excludedIds.has(category.id)) continue
+        const aliases = splitAliases(category.valuationAlias)
+        if (aliases.length === 0 || aliases.some((alias) => names.has(alias))) continue
+        missing.push({ categoryId: category.id, categoryName: category.name, aliases })
+    }
+    return missing
 }

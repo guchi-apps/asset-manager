@@ -34,9 +34,11 @@ import { resolveScheduledRunDayKey } from "../lib/data-fetch-view"
  * - `existing`: デプロイのたびに走る1回実行でほぼ必ず起きる
  * - `staleSource`: 連携設定が壊れた口座は何日・何ヶ月も最終更新が進まないため、
  *   個別に通知すると毎日同じ内容が飛ぶ。**1件も保存できなかった日だけ**まとめて知らせる
+ * - `sourceMissing`: 売却・Zaimでの削除のあと、画面で片付けるまで毎晩出る。画面（`/data-fetch`）の
+ *   「一部が未反映」で気づけるため通知しない（#1724）
  */
 function needsNotification(entry: ZaimSyncSkippedEntry): boolean {
-    return entry.reason !== "existing" && entry.reason !== "staleSource"
+    return entry.reason !== "existing" && entry.reason !== "staleSource" && entry.reason !== "sourceMissing"
 }
 
 /**
@@ -157,7 +159,7 @@ async function main() {
 
     for (const skipped of result.skippedEntries) {
         console.log(
-            `  スキップ: [${skipped.recordDayKey}] ${skipped.categoryName} = ${skipped.amount}` +
+            `  スキップ: [${skipped.recordDayKey}] ${skipped.categoryName} = ${skipped.amount ?? "—"}` +
                 `（前回 ${skipped.baselineValue ?? "なし"}）${describeLastUpdatedAt(skipped)}` +
                 `— ${describeZaimSkipReason(skipped.reason)}`
         )

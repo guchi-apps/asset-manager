@@ -21,6 +21,7 @@ export function buildZaimFetchItems(result: ZaimSyncResult): DataFetchItemInput[
             amount: entry.amount,
             previousValue: entry.baselineValue,
             recordDay: entry.recordDayKey,
+            categoryId: entry.categoryId,
         })),
         ...result.skippedEntries.map<DataFetchItemInput>((entry) => ({
             outcome: "SKIPPED",
@@ -29,11 +30,13 @@ export function buildZaimFetchItems(result: ZaimSyncResult): DataFetchItemInput[
             previousValue: entry.baselineValue,
             recordDay: entry.recordDayKey,
             reason: entry.reason,
-            // 鮮度が理由のときだけ、いつから止まっているかを添える。
+            categoryId: entry.categoryId,
+            // 鮮度が理由のときは、いつから止まっているかを添える。見当たらない・判別できない
+            // 項目は、どの表示名・まとまりの話かを添える（#1724）。
             detail:
                 entry.reason === "staleSource" && entry.lastUpdatedAt
                     ? formatZaimFetchedAt(entry.lastUpdatedAt)
-                    : null,
+                    : (entry.detail ?? null),
         })),
         ...result.unmatchedEntries.map<DataFetchItemInput>((entry) => ({
             outcome: "UNMATCHED",

@@ -162,7 +162,7 @@ describe("canOverwriteRecordDay", () => {
 
 describe("describeZaimSkipReason", () => {
     it("returns a message for every reason", () => {
-        for (const reason of ["existing", "largeDiff", "staleSource", "writeFailed"] as const) {
+        for (const reason of ["existing", "largeDiff", "staleSource", "writeFailed", "sourceMissing", "needsReview"] as const) {
             assert.ok(describeZaimSkipReason(reason).length > 0)
         }
     })

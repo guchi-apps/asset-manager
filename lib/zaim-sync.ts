@@ -55,8 +55,11 @@ export type ZaimSyncEntry = ZaimResolvedEntry & {
 export interface ZaimSyncSkippedEntry {
     categoryId: number
     categoryName: string
-    /** 保存しなかった金額 */
-    amount: number
+    /**
+     * 保存しなかった金額。取得元に見当たらない（`sourceMissing`）・どの行か判別できない
+     * （`needsReview`）項目は、保存しようとした金額そのものが無いため null
+     */
+    amount: number | null
     /** 保存しようとした記録日（JSTの `YYYY-MM-DD`）。項目ごとに違う。 */
     recordDayKey: string
     /** 比較の基準にした直近の評価額。無ければ null */
@@ -64,6 +67,8 @@ export interface ZaimSyncSkippedEntry {
     /** 反映元のZaim口座の最終更新（ISO8601）。連携していない口座は null */
     lastUpdatedAt: string | null
     reason: ZaimSkipReason
+    /** 理由の補足（見当たらない表示名、判別できないまとまりの名称など） */
+    detail?: string
 }
 
 /**
@@ -229,7 +234,7 @@ export async function syncZaimValuations(
         orderBy: [{ valuationOrder: "asc" }, { id: "asc" }],
     })
 
-    const { entries: resolved, unmatched } = resolveZaimEntries(categories, snapshot)
+    const { entries: resolved, unmatched, needsReview, missing } = resolveZaimEntries(categories, snapshot)
 
     // 未対応の項目は名称しか返らない。画面へ金額まで出せるよう、取得結果から引き直す
     // （`matchZaimSnapshot` が報告に使う表記と同じキーで並べる）。
@@ -270,6 +275,47 @@ export async function syncZaimValuations(
     let updated = 0
     const skippedEntries: ZaimSyncSkippedEntry[] = []
     const savedEntries: ZaimSyncSavedEntry[] = []
+
+    // 記録日（巡回日）時点の評価額。画面の「いまの記録」と、記録ボタンが古い明細で
+    // 上書きしないための照合（`app/actions/data-fetch-items.ts`）に使う。
+    const currentValueOn = async (categoryId: number, dayKey: string): Promise<number | null> => {
+        const date = parseValuationDateInput(dayKey)
+        const existing = await findValuationChangeForDay(categoryId, date, userId)
+        if (existing?.assetId) return existing.value
+        return findLatestValuationBefore(categoryId, date, userId)
+    }
+
+    // 判別できないまとまり・見当たらないカテゴリは保存するものが無い。見送りとして残し、
+    // 画面から片付けられるようにする（#1724）。
+    for (const group of needsReview) {
+        for (const category of group.categories) {
+            skippedEntries.push({
+                categoryId: category.categoryId,
+                categoryName: category.categoryName,
+                amount: null,
+                recordDayKey,
+                baselineValue: await currentValueOn(category.categoryId, recordDayKey),
+                lastUpdatedAt: null,
+                reason: "needsReview",
+                detail: `${group.name}（指定 ${group.expectedRows}行・Zaimの行 ${group.foundRows}行）`,
+            })
+        }
+    }
+    // 巡回結果が古い・空の回は、取得の欠けと見分けられないため出さない。
+    if (!freshness.empty && !freshness.stale) {
+        for (const category of missing) {
+            skippedEntries.push({
+                categoryId: category.categoryId,
+                categoryName: category.categoryName,
+                amount: null,
+                recordDayKey,
+                baselineValue: await currentValueOn(category.categoryId, recordDayKey),
+                lastUpdatedAt: null,
+                reason: "sourceMissing",
+                detail: category.aliases.join("、"),
+            })
+        }
+    }
 
     for (const entry of entries) {
         const entryDate = parseValuationDateInput(entry.recordDayKey)

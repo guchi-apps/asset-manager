@@ -341,8 +341,8 @@ describe("resolveZaimEntries: 同名行の自動割り当て", () => {
         )
     })
 
-    it("行数よりカテゴリが多い場合、余ったカテゴリには割り当てない", () => {
-        const { entries } = resolveZaimEntries(
+    it("行数よりカテゴリが多い場合は、どれを売ったか判別できないため全体を見送る（#1724）", () => {
+        const { entries, needsReview, missing, unmatched } = resolveZaimEntries(
             [
                 { id: 1, name: "A", valuationAlias: "SBI証券/オルカン" },
                 { id: 2, name: "B", valuationAlias: "SBI証券/オルカン" },
@@ -351,10 +351,53 @@ describe("resolveZaimEntries: 同名行の自動割り当て", () => {
             DUP
         )
 
+        assert.deepEqual(entries, [])
         assert.deepEqual(
-            entries.map((e) => e.categoryName),
-            ["A", "B"]
+            needsReview.map((g) => [g.name, g.categories.map((c) => c.categoryName), g.expectedRows, g.foundRows]),
+            [["SBI証券/オルカン", ["A", "B", "C"], 3, 2]]
         )
+        assert.deepEqual(missing, [])
+        // 行はまとまりに割り当て済みとして扱い、「対応付かなかった」には出さない
+        assert.deepEqual(unmatched, [])
+    })
+
+    it("同名行の片方を売って1行だけ残っても、先のカテゴリへ入れない（#1724）", () => {
+        const sold = snapshotOf(
+            [{ name: "SBI証券", amount: 300 }],
+            [{ account: "SBI証券", name: "オルカン", amount: 300 }]
+        )
+        const { entries, needsReview, missing } = resolveZaimEntries(
+            [
+                { id: 1, name: "旧NISA", valuationAlias: "SBI証券/オルカン" },
+                { id: 2, name: "新NISA", valuationAlias: "SBI証券/オルカン" },
+            ],
+            sold
+        )
+
+        assert.deepEqual(entries, [])
+        assert.deepEqual(needsReview.map((g) => g.categories.map((c) => c.categoryId)), [[1, 2]])
+        assert.deepEqual(missing, [])
+    })
+
+    it("#N で分けて指定した同名行の片方を売っても、#1 へ入れずに全体を見送る（#1724）", () => {
+        const sold = snapshotOf(
+            [{ name: "SBI証券", amount: 300 }],
+            [{ account: "SBI証券", name: "オルカン", amount: 300 }]
+        )
+        const { entries, needsReview, missing } = resolveZaimEntries(
+            [
+                { id: 1, name: "旧NISA", valuationAlias: "SBI証券/オルカン#1" },
+                { id: 2, name: "新NISA", valuationAlias: "SBI証券/オルカン#2" },
+            ],
+            sold
+        )
+
+        assert.deepEqual(entries, [])
+        assert.deepEqual(
+            needsReview.map((g) => [g.name, g.categories.map((c) => c.categoryId), g.expectedRows, g.foundRows]),
+            [["SBI証券/オルカン", [1, 2], 2, 1]]
+        )
+        assert.deepEqual(missing, [])
     })
 
     it("分割できる行が無い場合は先の1カテゴリだけへ割り当てる", () => {
@@ -501,6 +544,67 @@ describe("buildZaimAliasTargets", () => {
         assert.deepEqual(
             targets.map((target) => target.id),
             [3]
+        )
+    })
+})
+
+describe("resolveZaimEntries: 取得元に見当たらないカテゴリ（#1724）", () => {
+    const SNAPSHOT = snapshotOf(
+        [
+            { name: "SBI証券", amount: 500 },
+            { name: "三井住友銀行", amount: 1000 },
+        ],
+        [{ account: "SBI証券", name: "オルカン", amount: 400 }]
+    )
+
+    it("表示名のどれもが取得元に無いカテゴリを返す", () => {
+        const { missing } = resolveZaimEntries(
+            [
+                { id: 1, name: "オルカン", valuationAlias: "SBI証券/オルカン" },
+                { id: 2, name: "トヨタ", valuationAlias: "SBI証券/トヨタ自動車" },
+                { id: 3, name: "銀行", valuationAlias: "三井住友銀行" },
+            ],
+            SNAPSHOT
+        )
+
+        assert.deepEqual(
+            missing.map((m) => [m.categoryId, m.categoryName]),
+            [[2, "トヨタ"]]
+        )
+    })
+
+    it("二重計上の防止で合計を使わなかった証券口座は、口座が残っているので見当たらないにしない", () => {
+        const { entries, missing } = resolveZaimEntries(
+            [
+                { id: 1, name: "オルカン", valuationAlias: "SBI証券/オルカン" },
+                { id: 2, name: "SBI証券の合計", valuationAlias: "SBI証券" },
+            ],
+            SNAPSHOT
+        )
+
+        assert.deepEqual(entries.map((e) => e.categoryId), [1])
+        assert.deepEqual(missing, [])
+    })
+
+    it("表示名の無いカテゴリ・複数の表示名の一部が残っているカテゴリは対象外", () => {
+        const { missing } = resolveZaimEntries(
+            [
+                { id: 1, name: "表示名なし", valuationAlias: null },
+                { id: 2, name: "一部だけ残る", valuationAlias: "三井住友銀行, 解約した銀行" },
+            ],
+            SNAPSHOT
+        )
+
+        assert.deepEqual(missing, [])
+    })
+
+    it("残高か銘柄の一覧が丸ごと空の取得結果では判定しない", () => {
+        const categories = [{ id: 1, name: "トヨタ", valuationAlias: "SBI証券/トヨタ自動車" }]
+
+        assert.deepEqual(resolveZaimEntries(categories, snapshotOf([{ name: "銀行", amount: 1 }], [])).missing, [])
+        assert.deepEqual(
+            resolveZaimEntries(categories, snapshotOf([], [{ account: "SBI証券", name: "オルカン", amount: 1 }])).missing,
+            []
         )
     })
 })
