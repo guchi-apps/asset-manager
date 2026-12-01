@@ -14,6 +14,16 @@ export type ZaimSkipReason =
     | "staleSource"
     /** 保存処理そのものが失敗した */
     | "writeFailed"
+    /**
+     * Zaim表示名のどれもが取得元に無い（全額売却・Zaimでの削除・非表示。#1724）。
+     * 保存するものが無いため、記録・表示だけに使う
+     */
+    | "sourceMissing"
+    /**
+     * 同じ銘柄を表示順で分けて指定したのに、Zaimの行が指定より少ない（#1724）。
+     * どれを売ったか判別できないため、まとまりごと見送る
+     */
+    | "needsReview"
 
 export type ZaimAutoSaveDecision =
     | { action: "save" }
@@ -120,5 +130,9 @@ export function describeZaimSkipReason(reason: ZaimSkipReason): string {
             return "Zaim側の最終更新が記録日より前のため保存を見送りました"
         case "writeFailed":
             return "保存に失敗しました"
+        case "sourceMissing":
+            return "Zaim表示名がZaimに見当たりません"
+        case "needsReview":
+            return "同じ銘柄の行が指定より少なく、対応付けの確認が必要です"
     }
 }

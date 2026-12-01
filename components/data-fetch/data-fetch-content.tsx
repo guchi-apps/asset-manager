@@ -20,6 +20,7 @@ import { RunHistory } from "./run-history"
 import { ZaimSettingsDialog } from "./zaim-settings-dialog"
 import { RecurringDepositDialog } from "./recurring-deposit-dialog"
 import { RecurringDepositSection } from "./recurring-deposit-section"
+import { ZaimOperationsGuide } from "./zaim-operations-guide"
 
 /** アコーディオンの中に入れる既存のカードは、外枠を二重にしない */
 const FLAT_CARD = "[&_[data-slot=card]]:border-0 [&_[data-slot=card]]:shadow-none [&_[data-slot=card]]:bg-transparent"
@@ -232,6 +233,16 @@ export function DataFetchContent({
                         onChanged={() => router.refresh()}
                     />
                 </AccordionSection>
+                {data.canUseZaim && (
+                    <AccordionSection
+                        id="zaim-guide"
+                        title="こんなときは"
+                        summary="Zaimで口座を連携・削除した、銘柄を買った・売ったときの手順"
+                        defaultOpen={openSection === "zaim-guide"}
+                    >
+                        <ZaimOperationsGuide />
+                    </AccordionSection>
+                )}
                 <AccordionSection
                     id="history"
                     title="実行履歴"

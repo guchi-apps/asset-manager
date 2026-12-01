@@ -43,6 +43,8 @@ export interface DataFetchItemInput {
     recordDay?: string | null
     reason?: string | null
     detail?: string | null
+    /** 対象のカテゴリ（Zaimの反映・見送り）。画面から見送りを片付けるのに使う（#1724） */
+    categoryId?: number | null
 }
 
 export interface RecordDataFetchRunInput {
@@ -120,6 +122,7 @@ export async function recordDataFetchRun(input: RecordDataFetchRunInput): Promis
                         recordDay: item.recordDay ?? null,
                         reason: item.reason ?? null,
                         detail: item.detail ?? null,
+                        categoryId: item.categoryId ?? null,
                     })),
                 },
             },
@@ -165,6 +168,10 @@ export interface DataFetchItemView {
     recordDay: string | null
     reason: string | null
     detail: string | null
+    /** 対象のカテゴリ。#1724 より前の記録・指数は null */
+    categoryId: number | null
+    /** 画面から記録・後始末した時刻（ISO8601）。未対応なら null */
+    resolvedAt: string | null
 }
 
 export interface DataFetchRunView {
@@ -307,6 +314,8 @@ function toItemView(item: {
     recordDay: string | null
     reason: string | null
     detail: string | null
+    categoryId: number | null
+    resolvedAt: Date | null
 }): DataFetchItemView {
     return {
         id: item.id,
@@ -318,6 +327,8 @@ function toItemView(item: {
         recordDay: item.recordDay,
         reason: item.reason,
         detail: item.detail,
+        categoryId: item.categoryId,
+        resolvedAt: item.resolvedAt?.toISOString() ?? null,
     }
 }
 

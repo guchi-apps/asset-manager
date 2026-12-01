@@ -21,6 +21,7 @@ import type { ZaimSourceRow, ZaimSourceView } from "@/app/actions/data-fetch"
 import { classifyUnmatchedItems, type LedgerAccountNameRef } from "@/lib/data-fetch-unmatched"
 import { TONE_BADGE_CLASS, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
 import { ZaimBulkRegisterDialog } from "./zaim-bulk-register-dialog"
+import { SkippedItemActions } from "./skipped-item-action"
 
 /**
  * Zaim自動取得の最新の実行を、結果ごとのタブで見せる（Issue #269）。
@@ -303,7 +304,8 @@ function SkippedRow({ item }: { item: DataFetchItemView }) {
                 {item.label}
             </span>
             <span className="text-right text-sm font-semibold tabular-nums md:order-2">
-                ¥{(item.amount ?? 0).toLocaleString()}
+                {/* 見当たらない・判別できない項目は、保存しようとした値そのものが無い（#1724） */}
+                {item.amount === null ? "—" : `¥${item.amount.toLocaleString()}`}
             </span>
             <span className="col-span-2 text-xs text-muted-foreground md:order-3 md:col-span-1 md:text-right">
                 <span className="md:hidden">いまの記録: </span>
@@ -319,6 +321,7 @@ function SkippedRow({ item }: { item: DataFetchItemView }) {
                     {reason.badge}
                 </span>
                 <p className="mt-1 text-xs text-muted-foreground">{reason.advice}</p>
+                <SkippedItemActions item={item} />
             </div>
         </div>
     )
