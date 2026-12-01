@@ -38,6 +38,10 @@ export type DataFetchReasonKey =
     | "largeDiff"
     | "staleSource"
     | "writeFailed"
+    /** Zaim表示名のどれもが取得元に無い（全額売却・Zaimでの削除。#1724） */
+    | "sourceMissing"
+    /** 同じ銘柄を表示順で分けた指定より、Zaimの行が少ない（#1724） */
+    | "needsReview"
     /** 取得元にあるが、対応付け先のカテゴリが無い */
     | "unmatched"
     /** 取得元から受け取れなかった（APIエラーなど） */
@@ -267,7 +271,19 @@ export function describeDataFetchReason(
         case "largeDiff":
             return {
                 badge: "直近から大きく乖離",
-                advice: "取得ミスの可能性があるため保存を見送りました。対応付け先の名称が変わっていないか確認してください。",
+                advice: "取得ミスの可能性があるため保存を見送りました。売却・入出金で本当に変わったなら、売却は先に資産詳細で記録してから「この値で記録する」を押してください。そうでなければ対応付け先の名称が変わっていないか確認してください。",
+                tone: "bad",
+            }
+        case "sourceMissing":
+            return {
+                badge: "Zaimに見当たらない",
+                advice: `${detail ? `Zaim表示名「${detail}」がZaimにありません。` : "Zaim表示名がZaimにありません。"}全額売却・Zaimで削除した場合は、売却を資産詳細で記録してから「0円で記録して自動取得から外す」を押してください。名称が変わっただけならZaim対応付け設定で直してください。`,
+                tone: "warn",
+            }
+        case "needsReview":
+            return {
+                badge: "対応付けの確認が必要",
+                advice: `${detail ? `${detail}。` : ""}同じ銘柄を分けて指定したアセットよりZaimの行が少なく、どれを売ったか判別できないため、まとめて保存を見送りました。Zaim対応付け設定で、残っている方だけに表示名を付け直してください。`,
                 tone: "bad",
             }
         case "staleSource":
