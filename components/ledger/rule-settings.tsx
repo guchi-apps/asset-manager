@@ -122,7 +122,7 @@ export function RuleSettings({
             }
         )
 
-    // ルールにも同じお店の分類にも当たらなかった品目を、AI（Jev）で分類する（#841）。1日2回の取り込みのあとにも自動で動く
+    // ルールにも同じお店の分類にも当たらなかった品目を、AI（Jev）で分類する（#841）。1日5回の取り込みのあとにも自動で動く
     const classifyWithAi = async () => {
         setBusy("ai")
         try {

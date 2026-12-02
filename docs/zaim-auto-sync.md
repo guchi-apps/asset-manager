@@ -253,7 +253,7 @@ curl -X POST -H "Authorization: Bearer $ZAIM_SYNC_SECRET" \
 
 ## 5. 毎日の定期実行
 
-評価額は毎日 **23:50（JST）** にPM2のcronで自動取得する（`ecosystem.config.js` の
+評価額は毎日 **1:00・7:00・13:00・19:00・23:00（JST）の5回**、PM2のcronで自動取得する（#1730。以前は23:50の1回。日付が変わる前後の値を揃えるため23:00を含む）（`ecosystem.config.js` の
 `asset-manager-zaim-sync`）。実体は `scripts/zaim-sync.ts` で、画面のボタンと同じくAIDEのキャッシュを
 読んで対応付け、結果をそのままDBへ保存する。
 
@@ -261,11 +261,20 @@ curl -X POST -H "Authorization: Bearer $ZAIM_SYNC_SECRET" \
 node --import tsx --env-file-if-exists=.env scripts/zaim-sync.ts
 ```
 
-**AIDE側の巡回より後に動かす必要がある。** AIDEのZaim巡回はサブPCの `aide-zaim-sync.timer` が
-23:35 JSTに動かしており、これより先に実行すると前日のキャッシュを読んでしまう。
+**AIDE側の巡回より後に動かす必要がある。** AIDEのZaim巡回は `aide-zaim-sync.timer` が
+0:30・6:30・12:30・18:30・22:30 JST（取り込みの30分前）に動かしており、これより先に実行すると前回のキャッシュ（最大6時間前）を読んでしまう。
+更新ボタン（`aide-zaim-refresh.timer`）は巡回の60分前。AIDE側の変更は guchi-apps/aide#953。
 AIDE側の時刻を変える場合は、こちらの時刻も見直すこと。
 
+**積立の自動登録（`asset-manager-recurring-deposits`）は23:10。** 判定が「実行時刻の日付の記録」を見るため（`judgeToday`）、
+その日最後の取得（23:00）の直後に置く。1:10などの日付が変わった後に動かすと「今日」が翌日になり、入金日が判定できない。
+
+**連携していない口座（現金・手入力）は、前日ぶんの確定が23:00の取得になる。** 最終更新を持たない行は巡回日へ記録されるため、
+0:30の巡回は新しい日の記録になる。連携口座（SBI証券など）は最終更新日へ書き戻されるので、翌1:00の取得で前日ぶんが確定する。
+
 ### 記録日は「巡回した時刻」から決める（実行時刻ではない）
+
+> 以下の「23:35の巡回」「23:50の本実行」は #1730 より前の時刻での説明。理屈（巡回時刻で記録日を決める・遅い口座は最終更新日へ書き戻す・当日は上書き）は、1日5回になった今も同じ。デプロイ直後の1回が読むのは直前の巡回結果（最大6時間前）になった。
 
 保存する日付は**AIDEが巡回した時刻（`fetchedAt`）のJST日**で決まる（`lib/zaim-freshness.ts` の
 `resolveZaimRecordedAt`）。実行時刻で決めてはいけない。

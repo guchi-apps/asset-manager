@@ -786,7 +786,7 @@ export interface RecurringDepositMonthEntry {
     expectedDate: string
     windowFrom: string
     windowTo: string
-    /** 判定予定日時（`YYYY-MM-DD 23:55`）。月をまたぐことがある */
+    /** 判定予定日時（`YYYY-MM-DD 23:10`）。月をまたぐことがある */
     decisionAt: string
     /** 過去の登録実績から予測した入金日（判定待ちの月だけ）。実績が無ければ予定日と同じ */
     predictedDate: string | null

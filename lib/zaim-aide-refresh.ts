@@ -1,7 +1,7 @@
 /**
  * AIDEへ「対象1取引の商品内訳を、今Zaimから取り直す」ことを依頼する（Issue #677。AIDE側: aide#600）。
  *
- * `GET /api/money/transactions` は定期巡回（11:30 / 23:30）のキャッシュで、最大約12時間古い。
+ * `GET /api/money/transactions` は定期巡回（0:30 / 6:30 / 12:30 / 18:30 / 22:30）のキャッシュで、最大約6時間古い。
  * こちらは押した時点の最新を読ませる口で、**非同期**（受付 → ジョブを読み直す）。
  * 受付（202）は成功ではない。成功は `job.status === "succeeded"`（`fetchedAt` と `result` が付く）だけ。
  * **読むだけで、Zaimの取引の登録・更新・削除はしない。**
@@ -250,7 +250,7 @@ export async function fetchDetailRefreshJob(jobId: string): Promise<ZaimRefreshJ
 /* 明細一覧の取り直し（#1668。AIDE側: aide#863） */
 
 /**
- * 定期巡回（11:30 / 23:30）を待たずに、AIDEへZaimの明細一覧をその場で読み直させる口。
+ * 定期巡回を待たずに、AIDEへZaimの明細一覧をその場で読み直させる口。
  * 成功すると `GET /api/money/transactions` のキャッシュが書き換わるので、呼び出し側はそのあと家計簿の取り込みを流す。
  * 上の商品内訳の再取得と同じ非同期（受付 → ジョブを読み直す）で、目安は1〜3分。**読むだけで、Zaimの取引は変えない。**
  */
