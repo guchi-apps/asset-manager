@@ -58,13 +58,13 @@ module.exports = {
       },
     },
     {
-      // 評価額のZaim自動取得。1日1回、AIDEが巡回し終えたキャッシュを読んで保存する。
+      // 評価額のZaim自動取得。1日5回（1・7・13・19・23時）、AIDEが巡回し終えたキャッシュを読んで保存する。
       // 確認する人がいないため、スクリプト側の既定で「当日の評価額があれば上書きしない」
       // 「直近から±50%を超える値は保存しない」で動く。詳細は docs/zaim-auto-sync.md。
       // ZAIM_SYNC_USER_EMAIL / AIDE_READ_SECRET 未設定の場合は何もせず終了する。
       //
-      // **AIDE側の巡回（サブPCの aide-zaim-sync.timer、23:35 JST）より後に動かす。**
-      // 先に動くと前日のキャッシュを読んでしまう。
+      // **AIDE側の巡回（aide-zaim-sync.timer、0:30・6:30・12:30・18:30・22:30 JST）より後に動かす。**
+      // 先に動くと前回のキャッシュ（最大6時間前）を読んでしまう。
       name: "asset-manager-zaim-sync",
       script: "node",
       interpreter: "none",
@@ -75,7 +75,7 @@ module.exports = {
       instances: 1,
       exec_mode: "fork",
       autorestart: false,
-      cron_restart: "50 23 * * *",
+      cron_restart: "0 1,7,13,19,23 * * *",
       watch: false,
       env_production: {
         NODE_ENV: "production",
@@ -85,7 +85,7 @@ module.exports = {
       // 積立（NISA・確定拠出年金）の入金の自動登録。評価額の増え方から入金日を選んで
       // DEPOSIT を1件作る。詳細は docs/specification.md「積立の自動登録」。
       //
-      // **Zaim自動取得（23:50）より後に動かす。** その日の評価額が保存される前に判定すると、
+      // **その日最後のZaim自動取得（23:00）より後に動かす。** その日の評価額が保存される前に判定すると、
       // 当日ぶんの増減を見ないまま「今日は入金日ではない」と判定してしまう。
       //
       // 判定は毎日動く（#1322）。窓の途中は確信が高い日だけを入金日にし、曖昧なら窓が閉じてから
@@ -101,14 +101,14 @@ module.exports = {
       instances: 1,
       exec_mode: "fork",
       autorestart: false,
-      cron_restart: "55 23 * * *",
+      cron_restart: "10 23 * * *",
       watch: false,
       env_production: {
         NODE_ENV: "production",
       },
     },
     {
-      // 家計簿の明細の取り込み（Issue #817）。AIDEのZaim明細の巡回（サブPC、11:30・23:30）が
+      // 家計簿の明細の取り込み（Issue #817）。AIDEのZaim明細の巡回（0:30・6:30・12:30・18:30・22:30）が
       // 終わったキャッシュを読み、家計簿の取引へ反映する。取り込み開始日を画面で保存するまでは何もしない。
       // 二重取り込みの防止はZaimの明細id（LedgerSourceRecord）で行うので、デプロイ直後の1回起動でも増えない。
       name: "asset-manager-ledger-sync",
@@ -119,7 +119,7 @@ module.exports = {
       instances: 1,
       exec_mode: "fork",
       autorestart: false,
-      cron_restart: "52 11,23 * * *",
+      cron_restart: "2 1,7,13,19,23 * * *",
       watch: false,
       env_production: {
         NODE_ENV: "production",

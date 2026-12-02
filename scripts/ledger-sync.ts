@@ -9,9 +9,9 @@ import { describeLinkedReceiptSync, syncLinkedReceipts } from "../lib/linked-rec
 import { deleteExpiredReceiptImages } from "../lib/receipt-image-expiry"
 
 /**
- * 家計簿の明細の取り込み（Issue #817）。PM2のcronから 11:52・23:52 に呼ぶ。
+ * 家計簿の明細の取り込み（Issue #817）。PM2のcronから 1:02・7:02・13:02・19:02・23:02 に呼ぶ。
  *
- * AIDEがZaimの明細を巡回し終えたキャッシュ（11:30・23:30）を読んで、家計簿の取引へ反映する。
+ * AIDEがZaimの明細を巡回し終えたキャッシュ（0:30・6:30・12:30・18:30・22:30）を読んで、家計簿の取引へ反映する。
  * 取り込み開始日（`User.ledgerSourceStartDate`）が未設定の間は何もしない（見送りとして記録だけ残す）。
  *
  * 通知は失敗したときだけ。口座名・金額は載せない（通知先は共有のチャンネルのため）。

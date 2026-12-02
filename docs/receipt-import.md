@@ -54,7 +54,7 @@ Zaimの明細を読む操作は、**どれも定期実行しない**（押した
 
 | 操作 | 何を読むか |
 |---|---|
-| 家計簿の取り込みに続けて自動（#1005。`syncLinkedReceipts`。定期実行 11:52・23:52 と「今すぐ取り込む」） | スマートレシート・Amazonの直近60日（`importLinkedReceipts`）。**AIDEが1日2回巡回したWeb版の一覧だけ**から読み、読めなければ取り込みを中止する（#788） |
+| 家計簿の取り込みに続けて自動（#1005。`syncLinkedReceipts`。定期実行 1:02・7:02・13:02・19:02・23:02 と「今すぐ取り込む」） | スマートレシート・Amazonの直近60日（`importLinkedReceipts`）。**AIDEが1日5回巡回したWeb版の一覧だけ**から読み、読めなければ取り込みを中止する（#788） |
 
 **#788 で外したもの。** 「Zaimのマスタを更新」（`syncZaimMasters`）と、内訳タブの「Zaimから読み込む」
 （`refreshGenreSuggestions`）・口座間コピーは、Zaim公式APIで読み書きしていたため撤去した
@@ -258,7 +258,7 @@ Web公開ディレクトリには置かない。
 ### 画像は取り込みから1ヶ月で削除する（Issue #1118）
 
 容量を圧迫するため、`createdAt`（取り込み日時。購入日ではない）から30日を過ぎた画像を、家計簿の取り込みの定期実行
-（`scripts/ledger-sync.ts`。11:52・23:52）が `deleteExpiredReceiptImages`（`lib/receipt-image-expiry.ts`）で消す。
+（`scripts/ledger-sync.ts`。1:02・7:02・13:02・19:02・23:02）が `deleteExpiredReceiptImages`（`lib/receipt-image-expiry.ts`）で消す。
 
 - 消すのは画像ファイルと `imagePath`・`imageMimeType` だけ。明細・金額と、再取り込みの検知に使う `imageHash` は残す。
   **`imageHash` があって `imagePath` が無い行が「画像を削除済み」の目印**で、詳細画面に「画像は1ヶ月経過したため削除しました」と出す
@@ -1564,7 +1564,7 @@ Morrowの `/mail/[id]` が通す形（`/^[A-Za-z0-9_.~-]{1,320}$/`）に合わ�
 ### 再取得と既存データ
 
 - 編集画面の「元の取引から再取得」は、**押した時点の最新**をAIDEへ取りに行かせる（#677。AIDE側 aide#600）。
-  定期巡回（11:30 / 23:30）のキャッシュは読み直さない。置き換える範囲は従来どおり、**取得できていない行と、
+  定期巡回（0:30 / 6:30 / 12:30 / 18:30 / 22:30）のキャッシュは読み直さない。置き換える範囲は従来どおり、**取得できていない行と、
   #663より前に取り込んだ行（`sourceSnapshot` が無く、分類以外を触っていない）だけ**。手を入れた行（`MANUAL`）・
   Zaimへ登録し始めた明細は触らない。置き換えたら確定は取り消す
 - 流れは `lib/receipt-service.ts` の `startDetailRefresh` → `pollDetailRefresh` → `applyDetailRefresh`。

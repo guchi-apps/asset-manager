@@ -12,7 +12,7 @@
  * - **読んだ月の分しか無い。** AIDEの巡回ジョブ（`zaim-money-sync`）が読む月だけが入る。
  *   当月だけを読んでいたAIDEは `months` を返さず、当月＋先月を読むAIDE（aide側で対応）は
  *   `months` を返す。範囲外の連携明細は入ってこない
- * - **巡回は1日2回。** 押した瞬間の明細ではないので、`fetchedAt` / `stale` を画面へ出す
+ * - **巡回は1日5回。** 押した瞬間の明細ではないので、`fetchedAt` / `stale` を画面へ出す
  * - **品目名が省略されることがある。** 1件の明細に複数品目があると、一覧には先頭の1件しか
  *   出ず末尾が「…」になる（Zaim Web版の一覧表示自体の仕様）
  *
@@ -54,7 +54,7 @@ export interface ZaimAideMoneyList {
     /** AIDEが巡回した時刻（ISO8601）。まだ一度も巡回していなければ null。 */
     fetchedAt: string | null
     ageMinutes: number | null
-    /** AIDE側の鮮度判定。巡回間隔（1日2回）を超えていれば true。 */
+    /** AIDE側の鮮度判定。巡回間隔（最大6時間）を超えていれば true。 */
     stale: boolean
     /** まだ一度も巡回していない。状態であってエラーではない。 */
     empty: boolean

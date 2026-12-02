@@ -40,7 +40,7 @@ export interface ZaimWebSourceStatus {
     /** AIDEが巡回した時刻（ISO8601）。 */
     fetchedAt: string | null
     ageMinutes: number | null
-    /** AIDE側の鮮度判定。巡回間隔（1日2回）を超えていれば true。 */
+    /** AIDE側の鮮度判定。巡回間隔（最大6時間）を超えていれば true。 */
     stale: boolean
     /** AIDEがまだ一度も巡回していない。 */
     empty: boolean

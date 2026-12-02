@@ -345,8 +345,8 @@ export function describeDepositCandidate(candidate: DepositCandidate): string {
  * 対象月ごとの状態（Issue #696）
  * ------------------------------------------------------------------------- */
 
-/** 判定を行う時刻（毎日 23:55 JST）。画面の「判定予定日時」に使う。 */
-export const RECURRING_DEPOSIT_DECISION_TIME = "23:55"
+/** 判定を行う時刻（毎日 23:10 JST）。画面の「判定予定日時」に使う。 */
+export const RECURRING_DEPOSIT_DECISION_TIME = "23:10"
 
 export type RecurringDepositMethod = "AUTO" | "PICKED" | "MANUAL"
 export type RecurringDepositRecordStatus = "REGISTERED" | "UNDETECTED" | "FAILED"
@@ -396,7 +396,7 @@ export function shiftMonth(month: string, delta: number): string {
     return `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}`
 }
 
-/** 判定の窓が閉じる日の 23:55。月をまたいでよい（10月28日予定なら 11/04 23:55）。 */
+/** 判定の窓が閉じる日の 23:10。月をまたいでよい（10月28日予定なら 11/04 23:10）。 */
 export function resolveDecisionAt(window: { to: string }): string {
     return `${window.to} ${RECURRING_DEPOSIT_DECISION_TIME}`
 }
