@@ -291,7 +291,7 @@ describe("積立の対象月ごとの状態（#696）", () => {
         // 年またぎ: 12/28予定の入金が1/3なら12月分
         assert.equal(assignDepositMonth("2027-01-03", 28), "2026-12")
         assert.equal(assignDepositMonth("2027-01-06", 28), "2027-01")
-        assert.equal(resolveDecisionAt(resolveDepositWindow("2026-10", 28)), "2026-11-04 23:55")
+        assert.equal(resolveDecisionAt(resolveDepositWindow("2026-10", 28)), "2026-11-04 23:10")
     })
 
     it("閲覧だけでは判定待ち・予定・未実施を区別する", () => {

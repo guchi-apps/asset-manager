@@ -10,7 +10,7 @@ import { useReceiptCapture } from "@/components/receipts/receipt-import-provider
 const IMPORT_ROUTES: Array<{ name: string; auto: boolean; description: string }> = [
     { name: "写真", auto: false, description: "「レシートを撮影」（スマホは下の「＋」）→ 続けて撮れます。AIが裏で読み取り、画面下の「確認する」から順に口座を選んで登録します" },
     { name: "Gmail・外部アプリ", auto: true, description: "届いた時点で反映待ちとして登録します。カード明細が届くと確認待ちに出ます" },
-    { name: "スマートレシート・Amazon", auto: true, description: "家計簿の取り込み（1日2回・「今すぐ取り込む」）と一緒に読み込みます" },
+    { name: "スマートレシート・Amazon", auto: true, description: "家計簿の取り込み（1日5回・「今すぐ取り込む」）と一緒に読み込みます" },
 ]
 
 /**

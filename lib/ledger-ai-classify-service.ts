@@ -24,7 +24,7 @@ import {
 } from "@/lib/ledger-ai-classify"
 import { readEditedFields } from "@/lib/ledger-sources/sync-plan"
 
-/** 1回に試す品目の上限（1日2回の取り込みのあとに動かす） */
+/** 1回に試す品目の上限（1日5回の取り込みのあとに動かす） */
 export const AI_CLASSIFY_BATCH = 100
 
 export interface AiClassifyResult {

@@ -266,7 +266,7 @@ export function ZaimReview({
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0">
                             <p className="text-sm font-semibold">巡回済みを取り込む</p>
-                            <p className="text-xs text-muted-foreground">AIDEが1日2回（11:30・23:30ごろ）Zaimを読んだ内容を取り込みます。数秒で終わります。</p>
+                            <p className="text-xs text-muted-foreground">AIDEが1日5回（0:30・6:30・12:30・18:30・22:30ごろ）Zaimを読んだ内容を取り込みます。数秒で終わります。</p>
                         </div>
                         <Button variant="outline" size="sm" className="w-full shrink-0 sm:w-auto" disabled={syncing} onClick={() => void fetchLatest()}>
                             {fetching ? <Loader2 className="animate-spin" /> : <Download />}

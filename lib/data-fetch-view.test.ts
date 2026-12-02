@@ -126,8 +126,8 @@ describe("formatDataFetchTimestamp", () => {
 })
 
 describe("resolveDataFetchTrigger", () => {
-    // 判定に使うのはJSTの時刻。cronは 23:50 / 18:00 JSTで発火する。
-    const zaimCron = new Date("2026-08-29T14:50:00Z") // JST 23:50
+    // 判定に使うのはJSTの時刻。cronは Zaim評価額が 1・7・13・19・23時、指数が 18:00 JSTで発火する。
+    const zaimCron = new Date("2026-08-29T14:00:00Z") // JST 23:00
     const indexCron = new Date("2026-08-29T09:00:00Z") // JST 18:00
 
     it("treats a PM2 run at the cron time as the scheduled one", () => {
@@ -146,7 +146,7 @@ describe("resolveDataFetchTrigger", () => {
         assert.equal(
             resolveDataFetchTrigger({
                 job: "ZAIM_VALUATION",
-                at: new Date("2026-08-29T15:19:00Z"), // JST 00:19（日付をまたぐ）
+                at: new Date("2026-08-29T14:19:00Z"), // JST 23:19
                 underPm2: true,
             }),
             "SCHEDULED"
@@ -178,22 +178,22 @@ describe("resolveScheduledRunDayKey (#1232)", () => {
         assert.equal(
             resolveScheduledRunDayKey({
                 job: "ZAIM_VALUATION",
-                at: new Date("2026-11-08T14:50:12Z"), // JST 11/08 23:50
+                at: new Date("2026-11-08T14:00:12Z"), // JST 11/08 23:00
                 underPm2: true,
             }),
             "2026-11-08"
         )
     })
 
-    // 23:50 の起動が遅れて0時をまたいでも、実行日は発火した日（前日）のまま。
-    it("keeps the fired day when a late start crosses midnight", () => {
+    // 1:00 の回は日付が変わった直後なので、実行日は新しい日（11/09）になる。
+    it("uses the new day for the 1:00 run", () => {
         assert.equal(
             resolveScheduledRunDayKey({
                 job: "ZAIM_VALUATION",
-                at: new Date("2026-11-08T15:04:40Z"), // JST 11/09 00:04
+                at: new Date("2026-11-08T16:04:40Z"), // JST 11/09 01:04
                 underPm2: true,
             }),
-            "2026-11-08"
+            "2026-11-09"
         )
     })
 
