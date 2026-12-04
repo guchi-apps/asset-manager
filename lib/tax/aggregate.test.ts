@@ -184,13 +184,22 @@ describe("computeAnnualAggregate", () => {
       assert.equal(r.incomeTaxWithheldTotal, 6000 - 20000);
     });
 
-    it("賞与の「所得税(差額)」項目も同様に差し引く", () => {
+    it("控除の項目の「所得税(差額)」は、マイナスが還付なので源泉徴収の合計から引く", () => {
       const r = computeAnnualAggregate(
         [],
-        [bonus(2025, 6, 500000, { incomeTax: -15000, customItemValues: { [DIFF]: -1000 } })],
+        [bonus(2025, 12, 500000, { incomeTax: -75005, customItemValues: { [DIFF]: -59012 } })],
         currentItems
       );
-      assert.equal(r.incomeTaxWithheldTotal, 15000 + 1000);
+      assert.equal(r.incomeTaxWithheldTotal, 15993);
+    });
+
+    it("控除の項目の「所得税(差額)」がプラスなら追加徴収なので加える", () => {
+      const r = computeAnnualAggregate(
+        [],
+        [bonus(2025, 6, 500000, { incomeTax: -15000, customItemValues: { [DIFF]: 1000 } })],
+        currentItems
+      );
+      assert.equal(r.incomeTaxWithheldTotal, 16000);
     });
 
     it("年末調整・所得税(差額)以外の項目は源泉徴収に影響しない", () => {

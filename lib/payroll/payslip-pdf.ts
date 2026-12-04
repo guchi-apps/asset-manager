@@ -36,6 +36,8 @@ export type ParsedPayslip = {
   /** 明細の年月。読み取れなければ undefined */
   year?: number;
   month?: number;
+  /** 「冬季」「夏季」だけで月が書かれていない明細で、month を季節から仮に決めたとき true */
+  monthEstimated?: boolean;
   lines: PayslipLine[];
 };
 
@@ -55,7 +57,7 @@ function stripParenthetical(label: string): string {
 /** 金額・時間として読める文字列なら数値を返す。社員番号のような桁の多い区切り無しの数字は除く */
 export function parseAmount(text: string): number | undefined {
   const value = text.normalize("NFKC").trim();
-  const match = value.match(/^([-△▲])?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?$/);
+  const match = value.match(/^([-−△▲])?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?$/);
   if (!match) return undefined;
   const [, sign, integer, decimal] = match;
   if (!integer.includes(",") && !decimal && integer.length > 4) return undefined;
@@ -70,13 +72,14 @@ const NET_TOTAL = /差引支給|差引額|手取|^\(A\)-\(B\)$/;
 const SUBTOTAL = /計$|合計|小計|^\([A-Z]\)$/;
 const BREAKDOWN = /^\(内/;
 const ATTENDANCE = /出勤|欠勤|年休|有休|休暇|日数|遅刻|早退/;
+const DEPENDENTS = /扶養/;
 
 function classify(label: string): PayslipLineKind {
   const normalized = normalizeLabel(label);
   if (GROSS_TOTAL.test(normalized)) return "grossTotal";
   if (NET_TOTAL.test(normalized)) return "netTotal";
   if (SUBTOTAL.test(stripMarker(normalized))) return "subtotal";
-  if (BREAKDOWN.test(normalized)) return "skip";
+  if (BREAKDOWN.test(normalized) || DEPENDENTS.test(normalized)) return "skip";
   if (ATTENDANCE.test(normalized) && !OVERTIME_HOURS.test(normalized)) return "skip";
   return "value";
 }
@@ -108,6 +111,12 @@ function groupLines(items: PdfTextItem[]): Token[][] {
 const STANDARD_REMUNERATION = /健保(\d[\d,]*)千円/;
 const YEAR_MONTH = /(\d{4})年(\d{1,2})月/;
 const REIWA_YEAR_MONTH = /令和(\d{1,2}|元)年(\d{1,2})月/;
+// 賞与明細は「2026年冬季 賞与明細」のように月が無い。支給の多い月を仮の値にする
+const SEASON = /(?:(\d{4})|令和(\d{1,2}|元))年(?:度)?(夏|冬)[季期]/;
+
+function reiwaToWestern(year: string): number {
+  return 2018 + (year === "元" ? 1 : Number(year));
+}
 
 type PositionedLine = PayslipLine & { x: number; y: number };
 
@@ -116,6 +125,7 @@ export function parsePayslipText(items: PdfTextItem[]): ParsedPayslip {
   const lines: PositionedLine[] = [];
   let year: number | undefined;
   let month: number | undefined;
+  let monthEstimated = false;
 
   for (const tokens of groupLines(items)) {
     const text = normalizeLabel(tokens.map((t) => t.str).join(""));
@@ -126,8 +136,15 @@ export function parsePayslipText(items: PdfTextItem[]): ParsedPayslip {
         year = Number(western[1]);
         month = Number(western[2]);
       } else if (reiwa) {
-        year = 2018 + (reiwa[1] === "元" ? 1 : Number(reiwa[1]));
+        year = reiwaToWestern(reiwa[1]);
         month = Number(reiwa[2]);
+      } else {
+        const season = text.match(SEASON);
+        if (season) {
+          year = season[1] ? Number(season[1]) : reiwaToWestern(season[2]);
+          month = season[3] === "夏" ? 6 : 12;
+          monthEstimated = true;
+        }
       }
     }
 
@@ -136,7 +153,8 @@ export function parsePayslipText(items: PdfTextItem[]): ParsedPayslip {
         const standard = normalizeLabel(token.str).match(STANDARD_REMUNERATION);
         if (standard) {
           lines.push({
-            label: `標準報酬月額（${token.str.normalize("NFKC").trim()}）`,
+            // 賞与明細は「標賞」の見出しが別の文字列になることがあるため、行全体で見分ける
+            label: `${text.includes("標賞") ? "標準賞与額" : "標準報酬月額"}（${token.str.normalize("NFKC").trim()}）`,
             amount: Number(standard[1].replace(/,/g, "")) * 1000,
             kind: "value",
             x: token.x,
@@ -162,14 +180,22 @@ export function parsePayslipText(items: PdfTextItem[]): ParsedPayslip {
   // 差引支給額と同じ金額の行（振込先の口座ごとの内訳など）は反映しない
   const net = lines.find((line) => line.kind === "netTotal");
   if (net) {
+    const transfers = lines.filter((line) => line.kind === "value" && line.amount === net.amount);
     for (const line of lines) {
-      if (line.kind === "value" && line.amount === net.amount) line.kind = "skip";
+      // 振込先の行にある銀行番号・支店番号・科目も金額ではない
+      const onTransferRow = transfers.some((t) => Math.abs(t.y - line.y) <= LINE_TOLERANCE);
+      if (line.kind === "value" && onTransferRow) line.kind = "skip";
     }
   }
 
   // 明細の列（左から）→ 上から、の順に並べる。列は項目名の x 座標を 100pt 単位で区切る
   lines.sort((a, b) => Math.floor(a.x / 100) - Math.floor(b.x / 100) || b.y - a.y);
-  return { year, month, lines: lines.map(({ label, amount, kind }) => ({ label, amount, kind })) };
+  return {
+    year,
+    month,
+    ...(monthEstimated && { monthEstimated }),
+    lines: lines.map(({ label, amount, kind }) => ({ label, amount, kind })),
+  };
 }
 
 // --- 割り当て ---
@@ -244,8 +270,10 @@ const BONUS_FIELD_ALIASES: [BonusField, RegExp][] = [
   ["baseAmount", /^(賞与|賞与額|賞与支給額?|賞与金額|期末手当|勤勉手当|期末勤勉手当)$/],
   ["attendanceAdjustedAmount", /^賞与(支給)?\(勤怠減額後\)$/],
   ["futureDesignReserveAmount", /^将来設計準備金/],
-  ["dcPensionContribution", /^(確定拠出年金|DC|企業型DC)(掛金|拠出金?)?$/],
-  ["standardBonusAmount", /^標準賞与額$/],
+  // 「（－）確定拠出年金掛金」のように、差し引く印が付く明細がある
+  ["dcPensionContribution", /^(\([-−]\))?(確定拠出年金|DC|企業型DC)(掛金|拠出金?)?$/],
+  // 賞与明細の「健保◯千円」は標準賞与額。「標賞」の見出しが読めず標準報酬月額の名前になった行も受ける
+  ["standardBonusAmount", /^標準賞与額(\(.*\))?$|^標準報酬月額\(.*健保/],
   ["healthInsurance", /^(健康保険料?|健保料?)$/],
   ["pension", /^(厚生年金(保険)?料?|厚年(保険)?料?)$/],
   ["employmentInsurance", /^雇用保険料?$/],
@@ -312,11 +340,11 @@ const DEDUCTION_FIELDS: FixedField[] = [
   "residentTax",
 ];
 
-const BONUS_EARNING_FIELDS: BonusField[] = [
-  "baseAmount",
-  "attendanceAdjustedAmount",
-  "futureDesignReserveAmount",
-];
+/** 勤怠減額後が空欄のときの値。賞与支給額は将来設計準備金を含むため、その分を除く */
+export function defaultAttendanceAdjustedAmount(baseAmount: number, futureDesignReserveAmount: number): number {
+  return Math.max(baseAmount - futureDesignReserveAmount, 0);
+}
+
 const BONUS_DEDUCTION_FIELDS: BonusField[] = [
   "healthInsurance",
   "pension",
@@ -332,12 +360,11 @@ function destinationEffect(
   if (key === "none") return "none";
   if (key.startsWith("field:")) {
     const field = key.slice(6);
-    const earning: readonly string[] = target === "bonus" ? BONUS_EARNING_FIELDS : EARNING_FIELDS;
+    // 賞与の支給の欄は summarizeAssignments でまとめて計算する
+    const earning: readonly string[] = target === "bonus" ? [] : EARNING_FIELDS;
     const deduction: readonly string[] = target === "bonus" ? BONUS_DEDUCTION_FIELDS : DEDUCTION_FIELDS;
     if (earning.includes(field)) return "earning";
     if (deduction.includes(field)) return "deduction";
-    // 確定拠出年金掛金は賞与フォームで支給から差し引く（手取りへの効き方は支給と同じ）
-    if (target === "bonus" && field === "dcPensionContribution") return "deduction";
     return "none";
   }
   const item = items.find((i) => i.id === key.slice(5));
@@ -356,12 +383,23 @@ export function summarizeAssignments(
 ): { gross: number; net: number } {
   let gross = 0;
   let deduction = 0;
+  // 賞与の支給は項目を単純に足せない（賞与支給額は内訳の合計）ため、BonusForm と同じ式で別に組み立てる
+  const bonus: Partial<Record<DestinationKey, number>> = {};
   lines.forEach((line, index) => {
     if (line.kind !== "value") return;
-    const effect = destinationEffect(destinations[index] ?? "none", items, target);
+    const key = destinations[index] ?? "none";
+    if (target === "bonus" && key.startsWith("field:")) bonus[key] = (bonus[key] ?? 0) + line.amount;
+    const effect = destinationEffect(key, items, target);
     if (effect === "earning") gross += line.amount;
     if (effect === "deduction") deduction += line.amount;
   });
+  if (target === "bonus") {
+    const reserve = bonus["field:futureDesignReserveAmount"] ?? 0;
+    const adjusted =
+      bonus["field:attendanceAdjustedAmount"] ??
+      defaultAttendanceAdjustedAmount(bonus["field:baseAmount"] ?? 0, reserve);
+    gross += adjusted + reserve - (bonus["field:dcPensionContribution"] ?? 0);
+  }
   return { gross, net: gross - deduction };
 }
 
