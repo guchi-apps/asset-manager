@@ -24,6 +24,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AutoCalcHint } from "@/components/payroll/auto-calc-hint";
 import { ItemFieldLabel, PdfMark } from "@/components/payroll/item-field-label";
 import { PayslipPdfImport } from "@/components/payroll/payslip-pdf-import";
+import { defaultAttendanceAdjustedAmount } from "@/lib/payroll/payslip-pdf";
 import type { PayslipFormValues } from "@/lib/payroll/payslip-pdf";
 import type { BonusDTO, EditableItemDTO, ItemDTO, TaxSettingDTO } from "@/lib/payroll/types";
 
@@ -154,7 +155,8 @@ export function BonusForm({
   const customStatutoryDeductionTotal = customTotal(statutoryDeductionItems);
   const customDeductionTotal = customTotal(deductionItems);
 
-  const resolvedAttendanceAdjustedAmount = resolveManualNumber(attendanceAdjustedAmount, baseAmount);
+  const attendanceAdjustedDefault = defaultAttendanceAdjustedAmount(baseAmount, futureDesignReserveAmount);
+  const resolvedAttendanceAdjustedAmount = resolveManualNumber(attendanceAdjustedAmount, attendanceAdjustedDefault);
 
   const earningSectionTotal =
     resolvedAttendanceAdjustedAmount +
@@ -333,13 +335,13 @@ export function BonusForm({
             render={({ field }) => (
               <AmountInput
                 id="attendanceAdjustedAmount"
-                placeholder={baseAmount.toLocaleString()}
+                placeholder={attendanceAdjustedDefault.toLocaleString()}
                 value={field.value}
                 onChange={field.onChange}
               />
             )}
           />
-          <AutoCalcHint manualValue={attendanceAdjustedAmount} autoValue={baseAmount} />
+          <AutoCalcHint manualValue={attendanceAdjustedAmount} autoValue={attendanceAdjustedDefault} />
         </div>
 
         <div className="grid grid-cols-2 gap-4">
