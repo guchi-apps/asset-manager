@@ -39,11 +39,17 @@ function nonTaxableEarningFromData(data: unknown, currentItems: CurrentItems): n
     .reduce((sum, { value }) => sum + Math.abs(value), 0);
 }
 
-// 年末調整・所得税(差額)項目の金額（追加徴収ならマイナス、還付ならプラスで保存されている）を合計する
+// 年末調整・所得税(差額)項目の金額を、還付をプラスにそろえて合計する。
+// 保存はフォームの値のままのため、控除の項目は「正=徴収・負=還付」、支給の項目は「正=還付（支給）」で向きが逆
 function incomeTaxAdjustmentFromData(data: unknown, currentItems: CurrentItems): number {
   return resolveCustomItems(data, currentItems)
     .filter(({ definition }) => INCOME_TAX_ADJUSTMENT_ITEM_NAMES.includes(definition.itemName))
-    .reduce((sum, { value }) => sum + value, 0);
+    .reduce(
+      (sum, { definition, value }) =>
+        sum +
+        (definition.itemType === "deduction" || definition.itemType === "statutoryDeduction" ? -value : value),
+      0
+    );
 }
 
 // grossSalary / amount は Prisma の Decimal のまま渡されるため `unknown`（`Number()` で数値化する）
@@ -78,7 +84,7 @@ export function computeAnnualAggregate(
     bonuses.reduce((sum, r) => sum + insuranceFromData(r.data), 0);
 
   // 年末調整・賞与の所得税(差額)を項目として手入力している場合、源泉徴収税額の集計から差し引く
-  // （追加徴収ならマイナス、還付ならプラスで保存されているため、差し引くことで実際の源泉徴収額に一致する）
+  // （還付をプラスにそろえた合計を差し引くと、実際の源泉徴収額に一致する）
   const incomeTaxAdjustmentTotal = [...salaries, ...bonuses].reduce(
     (sum, r) => sum + incomeTaxAdjustmentFromData(r.data, currentItems),
     0

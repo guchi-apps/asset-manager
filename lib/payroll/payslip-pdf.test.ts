@@ -11,7 +11,7 @@ import {
   summarizeAssignments,
 } from "./payslip-pdf";
 import type { DestinationKey } from "./payslip-pdf";
-import { items, sample } from "./payslip-pdf.fixture";
+import { bonusItems, bonusSample, items, sample } from "./payslip-pdf.fixture";
 
 describe("parseAmount", () => {
   it("カンマ区切り・小数・全角・マイナス記号を読む", () => {
@@ -195,5 +195,49 @@ describe("賞与の取り込み", () => {
     assert.equal(values.fields.pension, 0);
     assert.equal(values.fields.attendanceAdjustedAmount, undefined);
     assert.equal(values.fields.standardBonusAmount, undefined);
+  });
+});
+
+describe("賞与明細の見本（#1734）", () => {
+  const parsed = parsePayslipText(bonusSample);
+  const destinations: DestinationKey[] = parsed.lines.map((line) =>
+    line.kind === "value" ? suggestDestination(line.label, bonusItems, {}, "bonus").destination : "none"
+  );
+
+  it("すべての金額が自動で割り当てられ、振込先や扶養数は並ばない", () => {
+    const unassigned = parsed.lines.filter((line, i) => line.kind === "value" && destinations[i] === "none");
+    assert.deepEqual(unassigned, []);
+  });
+
+  it("照合の支給額・手取額が明細の合計と一致する", () => {
+    assert.deepEqual(summarizeAssignments(parsed.lines, destinations, bonusItems, "bonus"), {
+      gross: 470000,
+      net: 394650,
+    });
+  });
+
+  it("支給日・確定拠出年金掛金・標準賞与額・所得税(差額)がフォームに入る", () => {
+    const values = buildFormValues(parsed, destinations, bonusItems, 4, "bonus");
+    assert.equal(parsed.monthEstimated, true);
+    assert.equal(values.salaryDate, "2026-12-04");
+    assert.equal(values.fields.baseAmount, 500000);
+    assert.equal(values.fields.attendanceAdjustedAmount, 400000);
+    assert.equal(values.fields.dcPensionContribution, 30000);
+    assert.equal(values.fields.standardBonusAmount, 470000);
+    assert.deepEqual(values.customValues, { diff: -30000, relief: 1000 });
+  });
+
+  it("夏季は6月にする", () => {
+    const summer = parsePayslipText([{ str: "令和8年夏季 賞与明細", x: 0, y: 0 }]);
+    assert.deepEqual([summer.year, summer.month, summer.monthEstimated], [2026, 6, true]);
+  });
+
+  it("勤怠減額後が無ければ、賞与支給額をそのまま支給の内訳合計にする", () => {
+    const lines = [
+      { label: "賞与", amount: 500000, kind: "value" as const },
+      { label: "将来設計準備金基準額", amount: 100000, kind: "value" as const },
+    ];
+    const keys: DestinationKey[] = ["field:baseAmount", "field:futureDesignReserveAmount"];
+    assert.equal(summarizeAssignments(lines, keys, [], "bonus").gross, 500000);
   });
 });

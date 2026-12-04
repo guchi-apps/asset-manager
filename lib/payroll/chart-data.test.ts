@@ -66,8 +66,8 @@ describe("給与の内訳", () => {
     ]);
   });
 
-  it("控除は絶対値で集計し、年末調整は符号を保つ", () => {
-    assert.deepEqual(buildDeductionRow(data, items), { 法定控除: 81490, 控除: 8000 });
+  it("控除は絶対値で集計し、年末調整は符号を保つ（控除の項目のプラスは追加徴収）", () => {
+    assert.deepEqual(buildDeductionRow(data, items), { 法定控除: 87490, 控除: 8000 });
     assert.deepEqual(buildStatutoryDeductionItems(data, items).at(-1), { name: "年末調整", value: 3000 });
     assert.deepEqual(buildDeductionItems(data, items), [{ name: "財形貯蓄", value: 8000 }]);
   });
@@ -98,5 +98,19 @@ describe("年別の合算", () => {
         { name: "互助会", value: 500 },
       ]
     );
+  });
+});
+
+describe("控除合計の所得税(差額)", () => {
+  it("控除の項目の差額はマイナスが還付なので、法定控除の合計から引く", () => {
+    const items = [item("diff", "所得税(差額)", "statutoryDeduction")];
+    const data = {
+      healthInsurance: -34252,
+      pension: -77866,
+      employmentInsurance: -4255,
+      incomeTax: -75005,
+      customItemValues: { diff: -59012 },
+    };
+    assert.equal(buildDeductionRow(data, items).法定控除, 132366);
   });
 });

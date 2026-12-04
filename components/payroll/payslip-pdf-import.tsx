@@ -392,6 +392,11 @@ export function PayslipPdfImport({
               <span>
                 <span className="mr-1.5 text-muted-foreground">支給日</span>
                 {payDate ? payDate.replaceAll("-", "/") : "読み取れませんでした（今の値のまま）"}
+                {payDate && parsed.monthEstimated && (
+                  <span className="ml-1.5 text-xs text-amber-700 dark:text-amber-300">
+                    季節からの仮の日付です。確かめてください
+                  </span>
+                )}
               </span>
               <span>
                 <span className="mr-1.5 text-muted-foreground">自動</span>

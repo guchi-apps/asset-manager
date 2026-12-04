@@ -83,6 +83,15 @@ function customItemBreakdown(
     .filter((item) => item.value !== 0);
 }
 
+// 控除の項目はマイナスで保存するが、年末調整・所得税(差額)だけはフォームの値のまま（正=徴収・負=還付）なので、
+// 他の控除と足すときは符号を反転する
+function sumDeductionValues(data: Record<string, unknown>, items: ItemDTO[]): number {
+  return items.reduce((sum, item) => {
+    const value = customValue(data, item.id);
+    return sum + (INCOME_TAX_ADJUSTMENT_ITEM_NAMES.includes(item.itemName) ? -value : value);
+  }, 0);
+}
+
 export function buildDeductionRow(
   data: Record<string, unknown>,
   items: ItemDTO[]
@@ -90,8 +99,8 @@ export function buildDeductionRow(
   const statutoryItems = items.filter((item) => item.itemType === "statutoryDeduction");
   const deductionItems = items.filter((item) => item.itemType === "deduction");
   return {
-    法定控除: Math.abs(sumFixedKeys(data, STATUTORY_DEDUCTION_KEYS) + sumCustomValues(data, statutoryItems)),
-    控除: Math.abs(sumFixedKeys(data, DEDUCTION_KEYS) + sumCustomValues(data, deductionItems)),
+    法定控除: Math.abs(sumFixedKeys(data, STATUTORY_DEDUCTION_KEYS) + sumDeductionValues(data, statutoryItems)),
+    控除: Math.abs(sumFixedKeys(data, DEDUCTION_KEYS) + sumDeductionValues(data, deductionItems)),
   };
 }
 
