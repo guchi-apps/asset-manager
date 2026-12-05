@@ -21,6 +21,8 @@ const PREV = "#8a8a92"
 const SPECIAL = "#b8560f"
 /** 仕事関連（会社関係のカテゴリ。#1258）。オレンジ系・収入の緑と色相が離れた青 */
 const WORK = "#3b78d8"
+/** 賞与の切り替え（#1750） */
+const BONUS = "#7c5cc4"
 /** 実質収入（収入から投資を除いた額。#968）。収入より濃い緑 */
 const REAL_INCOME = "#1f8f78"
 
@@ -74,6 +76,8 @@ export function SpendPaceChart({
     pace,
     dayItems = {},
     onOpenEntry,
+    includeBonus,
+    onIncludeBonusChange,
 }: {
     data: Pick<LedgerPageData, "summary" | "period">
     pace: SpendPace
@@ -81,9 +85,14 @@ export function SpendPaceChart({
     dayItems?: Record<string, SummaryDayItem[]>
     /** 明細の行を押したとき、その取引の編集ダイアログを開く（#1254） */
     onOpenEntry?: (id: number) => void
+    /** 収入の線に賞与を含めるか（#1750）。タイルと揃えるため、状態は親が持つ */
+    includeBonus: boolean
+    onIncludeBonusChange: (include: boolean) => void
 }) {
     const s = data.summary
-    const income = s.income
+    const bonusExcluded = !includeBonus && s.incomeBonus > 0
+    const income = bonusExcluded ? s.income - s.incomeBonus : s.income
+    const hasSpendToggles = pace.dailySpecial.some((v) => v > 0) || pace.dailyWork.some((v) => v > 0) || pace.previousDailySpecial.some((v) => v > 0) || pace.previousDailyWork.some((v) => v > 0)
     // 実質収入（#968）。投資（証券口座への振替）に回した分を収入から引く。収入が無い期間・引くと0以下になる期間は出さない。
     // 進行中の期間で今期の振替が過去の目安に届かないうちは、目安で見積もる（#1014）
     const estimate = pace.savingsEstimate && s.toSavings < pace.savingsEstimate.amount ? pace.savingsEstimate : null
@@ -431,7 +440,7 @@ export function SpendPaceChart({
                     )}
                     <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2" style={{ borderColor: PREV }} />前の期間</span>
                     {income > 0 && (
-                        <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2 border-dashed" style={{ borderColor: INCOME }} />収入</span>
+                        <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2 border-dashed" style={{ borderColor: INCOME }} />{bonusExcluded ? "収入（賞与を除く）" : "収入"}</span>
                     )}
                     {showReal && (
                         <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2 border-dotted" style={{ borderColor: REAL_INCOME }} />実質収入（収入−投資{estimate ? "の目安" : ""}）</span>
@@ -447,18 +456,26 @@ export function SpendPaceChart({
                         <span className="flex items-center gap-1.5 tabular-nums"><i className="inline-block size-2.5 rounded-[2px]" style={{ background: SPEND, opacity: 0.3 }} />定期払いの予定 {formatYen(upcoming.total)}</span>
                     )}
                 </div>
-                {(pace.dailySpecial.some((v) => v > 0) || pace.dailyWork.some((v) => v > 0) || pace.previousDailySpecial.some((v) => v > 0) || pace.previousDailyWork.some((v) => v > 0)) && (
+                {(hasSpendToggles || s.incomeBonus > 0) && (
                     <div className="flex flex-col gap-2 border-t pt-3">
+                        {s.incomeBonus > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="text-muted-foreground">収入に含める</span>
+                                <ToggleChip label={`賞与 ${formatYen(s.incomeBonus)}`} color={BONUS} on={includeBonus} onChange={onIncludeBonusChange} />
+                            </div>
+                        )}
                         {filtered && (
                             <div className="text-[11px] text-muted-foreground tabular-nums">
                                 グラフの累計は{excludedLabel}を除いた {formatYen(spent)}。前の期間も同じ条件で除いています
                             </div>
                         )}
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="text-muted-foreground">累計に含める</span>
-                            <ToggleChip label="特別な支出" color={SPECIAL} on={includeSpecial} onChange={setIncludeSpecial} />
-                            <ToggleChip label="仕事関連の支出" color={WORK} on={includeWork} onChange={setIncludeWork} />
-                        </div>
+                        {hasSpendToggles && (
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="text-muted-foreground">累計に含める</span>
+                                <ToggleChip label="特別な支出" color={SPECIAL} on={includeSpecial} onChange={setIncludeSpecial} />
+                                <ToggleChip label="仕事関連の支出" color={WORK} on={includeWork} onChange={setIncludeWork} />
+                            </div>
+                        )}
                     </div>
                 )}
                 <span className="sr-only">{formatDate(data.period.start)}〜{formatDate(data.period.end)}</span>
