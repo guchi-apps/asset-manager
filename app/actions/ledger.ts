@@ -6,6 +6,7 @@
  * 読み書きの中身は `lib/ledger-service.ts`、入力の検証は `lib/ledger-input.ts` にあり、ここは認証と再検証だけを担う。
  */
 
+import { parseSearchFilters } from "@/lib/ledger-search"
 import { revalidatePath } from "next/cache"
 import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 
@@ -72,6 +73,8 @@ import {
     loadEntryFormOptions,
     loadLedgerEntryView,
     loadLedgerPage,
+    loadLedgerSearch,
+    type LedgerSearchData,
     loadMergeCandidates,
     mergeAccount,
     mergeEntriesToTransfer,
@@ -247,6 +250,14 @@ export async function getLedgerPageData(offset = 0): Promise<LedgerPageData | nu
     const userId = await getCurrentUserId()
     if (!userId) return null
     return loadLedgerPage(userId, offset)
+}
+
+/** 取引明細の検索（#1755）。条件はURLのクエリのまま受け取り、ここで解釈する */
+export async function getLedgerSearchData(params: Record<string, string | string[] | undefined>): Promise<LedgerSearchData | null> {
+    const userId = await getCurrentUserId()
+    if (!userId) return null
+    const limit = Number(Array.isArray(params.limit) ? params.limit[0] : params.limit)
+    return loadLedgerSearch(userId, parseSearchFilters(params), limit)
 }
 
 /** 家計簿トップの支出ペース（#876）。ホームでは使わないので `getLedgerPageData` とは別にする */

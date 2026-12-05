@@ -23,6 +23,8 @@ import {
     type AccountHoldings,
 } from "@/lib/ledger-account-holdings"
 import { normalizeHistoryLimit } from "@/lib/ledger-account-entries"
+import { buildSearchWhere, searchIncomeTotal, type LedgerSearchFilters } from "@/lib/ledger-search"
+import { dayExpenseTotal } from "@/lib/ledger-filters"
 import {
     normalizePeriodMode,
     periodContaining,
@@ -618,6 +620,56 @@ export async function loadEntryFormOptions(userId: string): Promise<EntryFormOpt
         categories: categoryRows.map((c) => toCategoryView(c, lineCountById)),
         counterpartyNames: debts.people.map((p) => p.name),
         today: getCalendarDayKey(new Date()),
+    }
+}
+
+/** 取引明細の検索（#1755）。全期間から条件に合う取引を新しい順に `limit` 件まで。件数と合計は全件ぶん */
+export interface LedgerSearchData extends EntryFormOptions {
+    entries: LedgerEntryView[]
+    count: number
+    expense: number
+    income: number
+    hasMore: boolean
+    limit: number
+    /** 期間の早見ボタン。家計簿の期間の区切り（給料日など）に合わせる */
+    periods: { current: LedgerPeriod; previous: LedgerPeriod }
+}
+
+export async function loadLedgerSearch(userId: string, filters: LedgerSearchFilters, rawLimit: number): Promise<LedgerSearchData> {
+    const limit = normalizeHistoryLimit(rawLimit)
+    const options = await loadEntryFormOptions(userId)
+    const where = buildSearchWhere(userId, filters, options.categories)
+    const [entryRows, totalRows, accountRows, { mode, payday }] = await Promise.all([
+        prisma.ledgerEntry.findMany({
+            where,
+            include: ENTRY_INCLUDE,
+            orderBy: [{ date: "desc" }, { time: "desc" }, { id: "desc" }],
+            take: limit,
+        }),
+        prisma.ledgerEntry.findMany({
+            where,
+            select: { kind: true, status: true, amount: true, excludeFromTotals: true, advances: { select: { amount: true } } },
+        }),
+        prisma.ledgerAccount.findMany({ where: { userId } }),
+        loadPeriodSettings(userId),
+    ])
+    const [debts, subscriptionNames, refundLinks] = await Promise.all([
+        loadDebtSummary(userId),
+        loadSubscriptionNames(userId, entryRows.map((e) => e.subscriptionId)),
+        loadRefundLinks(userId, entryRows),
+    ])
+    const accountsById = new Map(accountRows.map((a) => [a.id, a]))
+    const categoriesById = new Map(options.categories.map((c) => [c.id, c]))
+    const current = periodContaining(options.today, mode, payday)
+    return {
+        ...options,
+        entries: entryRows.map((e) => toEntryView(e, accountsById, categoriesById, debts, subscriptionNames, refundLinks)),
+        count: totalRows.length,
+        expense: dayExpenseTotal(totalRows),
+        income: searchIncomeTotal(totalRows),
+        hasMore: totalRows.length > limit,
+        limit,
+        periods: { current, previous: shiftPeriod(current, -1, mode, payday) },
     }
 }
 
