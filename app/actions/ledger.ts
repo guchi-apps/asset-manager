@@ -142,6 +142,7 @@ import {
     loadReceiptLedgerAccounts,
     loadReceiptLedgerState,
     loadStatementCandidates,
+    loadPendingStatementCandidates,
     loadStatementSuggestions,
     rejectStatementCandidate,
     registerReceiptToLedger,
@@ -157,6 +158,7 @@ import {
     type RegisterResult,
     type StatementCandidateRef,
     type StatementCandidatesView,
+    type PendingStatementCandidateView,
 } from "@/lib/ledger-receipt-service"
 import {
     applySourceMappings,
@@ -1202,6 +1204,13 @@ export async function getStatementCandidatesAction(entryId: number, wide: boolea
     const userId = await getCurrentUserId()
     if (!userId || !Number.isInteger(entryId)) return null
     return loadStatementCandidates(userId, entryId, wide === true)
+}
+
+/** 反映待ちの取引の画面の「この支払いに紐付ける」に出すカード明細（#1738）。対象外の取引なら null。`wide` は「条件を広げて探す」 */
+export async function getPendingStatementCandidatesAction(entryId: number, wide: boolean): Promise<PendingStatementCandidateView[] | null> {
+    const userId = await getCurrentUserId()
+    if (!userId || !Number.isInteger(entryId)) return null
+    return loadPendingStatementCandidates(userId, entryId, wide === true)
 }
 
 /** 明細一覧の「レシート候補 N」。取引の id → 候補の件数（候補の無い取引は含まない） */

@@ -27,6 +27,8 @@ import {
     bulkConfirmablePairs,
     dateToleranceOf,
     isBillingLagMatch,
+    isLateNoticeMatch,
+    LATE_NOTICE_DAYS,
     decideRegistration,
     decideStatement,
     EMAIL_DATE_TOLERANCE_DAYS,
@@ -1707,11 +1709,14 @@ function pickCandidates(
     const accountId = statement.fromAccountId as number
     const rejectedPendings = new Set(readRejectedIds(statement.matchRejectedIds))
     const fitting = pendings.filter((p) => pendingFitsStatement(accountId, p))
-    // 請求メールより後に届いたカード明細（#1690）。日付の手がかりが弱いので、金額が同じ・店名が近いものだけ
-    const pendingLag = (p: PendingEntry) =>
-        isBillingLagMatch(statement, { ...p, kind: billingLagKindOf(pendingKinds.get(p.id)) }, sameStore(p.place))
-    const receiptLag = (r: UnregisteredReceipt) =>
-        isBillingLagMatch(statement, { ...r, kind: evidenceKindOf(r.receipt.source) }, sameStore(r.receipt.storeName))
+    // 請求メールより後に届いたカード明細（#1690）と、カード明細より後に届いたメール（#1738）。
+    // 日付の手がかりが弱いので、金額が同じ・店名が近いものだけ
+    const lagged = (evidence: { amount: number; date: string; kind: EvidenceKind | null }, place: string | null) => {
+        const same = sameStore(place)
+        return isBillingLagMatch(statement, evidence, same) || isLateNoticeMatch(statement, evidence, same)
+    }
+    const pendingLag = (p: PendingEntry) => lagged({ ...p, kind: billingLagKindOf(pendingKinds.get(p.id)) }, p.place)
+    const receiptLag = (r: UnregisteredReceipt) => lagged({ ...r, kind: evidenceKindOf(r.receipt.source) }, r.receipt.storeName)
     // 一部を切り出したカード明細（金額を手直し済み）は、残りの支払いのメールが前後3日より離れていることが多い（まとめて請求されるまでの日数）。
     // 同じ金額のものは既定でも前後7日まで探す（#1522）
     const amountEdited = readEditedFields(statement.editedFields).includes("amount")
@@ -1770,14 +1775,15 @@ async function findCandidatesFor(userId: string, statements: readonly StatementW
     if (statements.length === 0) return new Map<number, ReturnType<typeof pickCandidates>>()
     const days = wide ? WIDE_DATE_TOLERANCE_DAYS : EMAIL_DATE_TOLERANCE_DAYS
     const dates = statements.map((s) => s.date).sort()
-    // 請求のあとに届いたカード明細（#1690）を探すため、前は `BILLING_LAG_DAYS` 日まで読む（日付は候補ごとに絞り直す）
+    // 請求のあとに届いたカード明細（#1690）を探すため、前は `BILLING_LAG_DAYS` 日まで読む。カード明細のあとに届いたメール（#1738）を
+    // 探すため、後ろは `LATE_NOTICE_DAYS` 日まで読む（日付は候補ごとに絞り直す）
     const start = addDays(dates[0], -Math.max(days, BILLING_LAG_DAYS))
-    const end = addDays(dates[dates.length - 1], days)
+    const end = addDays(dates[dates.length - 1], Math.max(days, LATE_NOTICE_DAYS))
     // まとめて引き落としの一部（#1522）は既定でも前後7日を探すので、反映待ちは広い範囲で読む（日付は候補ごとに絞り直す）
     const [withReceipts, receipts, pendings, verdicts] = await Promise.all([
         entriesWithReceipts(userId, statements.map((s) => s.id)),
         loadUnregisteredReceipts(userId, start, end),
-        loadPendingEntries(userId, start, addDays(dates[dates.length - 1], WIDE_DATE_TOLERANCE_DAYS)),
+        loadPendingEntries(userId, start, addDays(dates[dates.length - 1], Math.max(WIDE_DATE_TOLERANCE_DAYS, LATE_NOTICE_DAYS))),
         loadStoreVerdicts(userId),
     ])
     const pendingKinds = await linkedKinds(userId, pendings.map((p) => p.id))
@@ -1892,6 +1898,52 @@ export async function loadStatementCandidates(userId: string, entryId: number, w
             candidates: [],
         }
     )
+}
+
+/** 反映待ちの取引から見た、付けられるカード明細1件（#1738）。`ref` を `attachToStatementAction(statement.entryId, ref)` へ渡す */
+export interface PendingStatementCandidateView {
+    statement: Omit<StatementCandidatesView, "candidates">
+    /** カード明細から見たこの反映待ち。`type` が `part` なら、まとめて引き落としの一部として付ける（#1522） */
+    candidate: StatementCandidateView
+}
+
+/**
+ * 反映待ちの取引の画面の「この支払いに紐付ける」に出すカード明細（#1738）。カード明細側の候補（`pickCandidates`）と同じ判定を通し、
+ * その候補にこの反映待ちが入っているカード明細だけを返す（付けるときの `requireCandidate` と食い違わない）。
+ * 対象外の取引（反映待ちの支出でない）なら null。
+ */
+export async function loadPendingStatementCandidates(userId: string, entryId: number, wide: boolean): Promise<PendingStatementCandidateView[] | null> {
+    const pending = await prisma.ledgerEntry.findFirst({
+        where: { id: entryId, userId, kind: "EXPENSE", status: "PENDING_STATEMENT" },
+        select: { date: true, counterparty: true },
+    })
+    if (!pending) return null
+    // 後払い（口座未定でも相手がいる。#880）はどのカード明細にも付かない（`pendingFitsStatement`）
+    if (pending.counterparty) return []
+    // カード明細から見て候補になりうる範囲。前はメールより前の明細（#1738）、後ろは請求のあとに届く明細（#1690）
+    const statements = await prisma.ledgerEntry.findMany({
+        where: {
+            userId,
+            ...STATEMENT_WHERE,
+            date: {
+                gte: addDays(pending.date, -Math.max(WIDE_DATE_TOLERANCE_DAYS, LATE_NOTICE_DAYS)),
+                lte: addDays(pending.date, Math.max(WIDE_DATE_TOLERANCE_DAYS, BILLING_LAG_DAYS)),
+            },
+        },
+        select: STATEMENT_SELECT,
+    })
+    const views = await buildViews(userId, statements, wide)
+    return views
+        .flatMap(({ candidates, ...statement }) => {
+            const candidate = candidates.find((c) => (c.type === "pending" || c.type === "part") && c.id === entryId)
+            return candidate ? [{ statement, candidate }] : []
+        })
+        .sort(
+            (a, b) =>
+                Number(b.candidate.strength.sameAmount) - Number(a.candidate.strength.sameAmount) ||
+                a.candidate.strength.dayGap - b.candidate.strength.dayGap ||
+                a.statement.entryId - b.statement.entryId
+        )
 }
 
 /** 確認待ちのカードに出す範囲（日）。古いカード明細まで遡ると、関係の無い候補ばかりになる */
