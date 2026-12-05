@@ -66,6 +66,29 @@ export function isBillingLagMatch(
     return sameStore && evidence.amount === statement.amount && lag > EMAIL_DATE_TOLERANCE_DAYS && lag <= BILLING_LAG_DAYS
 }
 
+/* ───────────── カード明細のあとに届いたメール（Issue #1738） ───────────── */
+
+/**
+ * 利用料金の確定メール（楽天モバイルなど）は、カード明細の日付より何日もあとに届く（11/11 の明細に 11/19 のメール）。
+ * #1690 の逆向き。毎月同じ額の請求で前月のカード明細（28〜31日前）を拾わないよう、`BILLING_LAG_DAYS` より短くする
+ */
+export const LATE_NOTICE_DAYS = 20
+
+/**
+ * カード明細のあとに届いたメール・外部アプリとして候補にできるか。前後 `EMAIL_DATE_TOLERANCE_DAYS` 日の通常の幅の外で、
+ * メール・外部アプリの日付がカード明細の `LATE_NOTICE_DAYS` 日後までにあり、金額が同じで店名が近いものだけ。
+ * 人が「付ける」を押す候補にだけ使い、カード明細の取り込み時の照合待ちの判定には使わない
+ */
+export function isLateNoticeMatch(
+    statement: { amount: number; date: string },
+    evidence: { amount: number; date: string; kind: EvidenceKind | null },
+    sameStore: boolean
+): boolean {
+    if (evidence.kind !== "email" && evidence.kind !== "app") return false
+    const lag = daysAfter(statement.date, evidence.date)
+    return sameStore && evidence.amount === statement.amount && lag > EMAIL_DATE_TOLERANCE_DAYS && lag <= LATE_NOTICE_DAYS
+}
+
 /**
  * 取引に付いた根拠の種類から、請求のずれを許す種類を1つに決める。レシートが付いていれば対象外（null）、
  * メール・外部アプリが付いていればそれ。根拠の無い取引（手入力）も対象外
@@ -179,6 +202,11 @@ export interface MatchStrength {
      * 金額が同じ・店名が近い。画面では日付のずれを「請求のN日後」として出す
      */
     billingLag: boolean
+    /**
+     * カード明細のあとに届いたメール（#1738）。候補の日付がカード明細より `EMAIL_DATE_TOLERANCE_DAYS` 日を超えて後で、
+     * 金額が同じ・店名が近い。画面では日付のずれを「明細のN日後に届いたメール」として出す
+     */
+    lateNotice: boolean
     /** まとめて引き落とされたカード明細の一部として付ける候補（#1522）。付けたあとに残るカード明細の金額 */
     part?: { remainder: number }
 }
@@ -198,6 +226,7 @@ export function matchStrength(
         approximate: candidate.approximate === true,
         high: sameAmount && dayGap === 0 && sameStore === true,
         billingLag,
+        lateNotice: sameAmount && sameStore === true && daysAfter(statement.date, candidate.date) > EMAIL_DATE_TOLERANCE_DAYS,
     }
 }
 
@@ -233,7 +262,8 @@ export const WIDE_DATE_TOLERANCE_DAYS = 7
  * - 既定: 金額が同じで、日付が前後 `EMAIL_DATE_TOLERANCE_DAYS` 日以内（明細一覧の「レシート候補」と確認待ちに出す）。
  *   金額が概算の行（外貨建て。#1510）は、金額が `NEAR_AMOUNT_RATIO` の幅の中でもよい
  * - `wide`: 日付が前後 `WIDE_DATE_TOLERANCE_DAYS` 日以内で、金額が `NEAR_AMOUNT_RATIO` の幅の中（人が探すときだけ）
- * - `billingLag`: 上の幅の外でも、請求のあとに届いたカード明細として付けられるもの（`isBillingLagMatch`。#1690）を足す
+ * - `billingLag`: 上の幅の外でも、請求のあとに届いたカード明細（`isBillingLagMatch`。#1690）や、カード明細のあとに届いたメール
+ *   （`isLateNoticeMatch`。#1738）として付けられるものを足す
  * `rejected` は人が「違う」を押した id。並びは一致の度合いの高い順（金額 → 日付）。
  */
 export function statementReceiptCandidates<T extends { id: number; amount: number; date: string; approximate?: boolean }>(

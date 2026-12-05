@@ -5,6 +5,16 @@ import Link from "next/link"
 import { Check, Clock, Link2, Loader2, Minus, X } from "lucide-react"
 import { toast } from "sonner"
 
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -14,6 +24,7 @@ import {
     getAttachPreviewAction,
     getSubscriptionAttachPreviewAction,
     getStatementCandidatesAction,
+    getPendingStatementCandidatesAction,
     getSubscriptionLinkStateAction,
     linkSubscriptionAction,
     rejectStatementCandidateAction,
@@ -23,9 +34,15 @@ import {
     type LedgerActionResult,
 } from "@/app/actions/ledger"
 import { AttachPreviewPanel, receiptPanelPreview, subscriptionPanelPreview } from "@/components/ledger/attach-preview"
-import { EMAIL_DATE_TOLERANCE_DAYS, NEAR_AMOUNT_RATIO, WIDE_DATE_TOLERANCE_DAYS, type MatchStrength } from "@/lib/ledger-match"
+import { BILLING_LAG_DAYS, EMAIL_DATE_TOLERANCE_DAYS, LATE_NOTICE_DAYS, NEAR_AMOUNT_RATIO, WIDE_DATE_TOLERANCE_DAYS, type MatchStrength } from "@/lib/ledger-match"
 import type { LedgerSubscriptionCandidateView, LedgerSubscriptionState, LedgerSubscriptionView, SubscriptionAttachPreviewView } from "@/lib/ledger-subscription-service"
-import type { AttachPreviewView, StatementCandidateRef, StatementCandidateView, StatementCandidatesView } from "@/lib/ledger-receipt-service"
+import type {
+    AttachPreviewView,
+    PendingStatementCandidateView,
+    StatementCandidateRef,
+    StatementCandidateView,
+    StatementCandidatesView,
+} from "@/lib/ledger-receipt-service"
 import { cn } from "@/lib/utils"
 
 const OK = "border-transparent bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
@@ -61,6 +78,15 @@ export function StrengthBadges({ strength }: { strength: MatchStrength }) {
                 >
                     <Clock aria-hidden />
                     請求の{strength.dayGap}日後
+                </Badge>
+            ) : strength.lateNotice ? (
+                <Badge
+                    variant="outline"
+                    className={INFO}
+                    title="利用料金のお知らせなどのメールは、カード明細の日付より後に届くことがあります。金額と店名が同じため候補にしています"
+                >
+                    <Clock aria-hidden />
+                    明細の{strength.dayGap}日後に届いたメール
                 </Badge>
             ) : (
                 <AgreementBadge match={strength.dayGap === 0}>{strength.dayGap === 0 ? "同じ日" : `${strength.dayGap}日ずれ`}</AgreementBadge>
@@ -200,6 +226,125 @@ export function busyFor(busy: string | null, entryId: number): string | null {
     return busy.startsWith(`${entryId}:`) ? busy.slice(String(entryId).length + 1) : "other"
 }
 
+/**
+ * 反映待ちの取引から見た、付けられるカード明細（#1738）。カード明細側の候補と同じ見た目で並べ、
+ * 付ける前に確認ダイアログを出す（反映待ちの日付・口座がカード明細のものになり、元に戻せないため）。
+ */
+function PendingStatementList({
+    cards,
+    busy,
+    onAttach,
+    onReject,
+}: {
+    cards: PendingStatementCandidateView[]
+    /** `useStatementCandidateActions` の busy（`カード明細のid:type:id`） */
+    busy: string | null
+    onAttach: (statementId: number, ref: StatementCandidateRef) => void
+    onReject: (statementId: number, ref: StatementCandidateRef) => void
+}) {
+    const [confirming, setConfirming] = React.useState<PendingStatementCandidateView | null>(null)
+    const shown = confirming
+    return (
+        <div className="flex flex-col gap-1.5">
+            {cards.map(({ statement, candidate }) => {
+                const ref = { type: candidate.type, id: candidate.id }
+                const key = `${statement.entryId}:${keyOf(ref)}`
+                return (
+                    <div key={key} className="flex min-w-0 flex-col gap-1 rounded-lg border p-2.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                            <span className="flex min-w-0 items-baseline gap-1.5">
+                                {statement.accountName && (
+                                    <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[11px]">
+                                        {statement.accountName}
+                                    </Badge>
+                                )}
+                                <span className="min-w-0 truncate text-sm font-medium">{statement.place ?? statement.itemName ?? "（店名なし）"}</span>
+                            </span>
+                            <span className="shrink-0 text-sm font-semibold tabular-nums">{formatYen(statement.amount)}</span>
+                        </div>
+                        <span className="truncate text-xs text-muted-foreground">
+                            {formatDate(statement.date)}・カード明細（確定済み）
+                            {statement.itemName && statement.itemName !== statement.place ? `・${statement.itemName}` : ""}
+                        </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <StrengthBadges strength={candidate.strength} />
+                            <div className="flex flex-wrap gap-1.5">
+                                <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => onReject(statement.entryId, ref)}>
+                                    違う
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={busy !== null}
+                                    onClick={() => setConfirming({ statement, candidate })}
+                                >
+                                    {busy === key && <Loader2 className="animate-spin" />}
+                                    {candidate.type === "part" ? "一部として付ける" : "カード明細に付ける"}
+                                </Button>
+                            </div>
+                        </div>
+                    </div>
+                )
+            })}
+            <AlertDialog open={shown !== null} onOpenChange={(open) => !open && setConfirming(null)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{shown?.candidate.type === "part" ? "カード明細の一部として付けますか？" : "カード明細に付けますか？"}</AlertDialogTitle>
+                        <AlertDialogDescription asChild>
+                            {shown ? (
+                                <div className="flex flex-col gap-1 text-sm">
+                                    {shown.candidate.type === "part" ? (
+                                        <>
+                                            <span>
+                                                この取引（{formatDate(shown.candidate.date)}・{formatYen(shown.candidate.amount)}）を、{formatDate(shown.statement.date)}の
+                                                {shown.statement.accountName ?? "カード"}の明細（{formatYen(shown.statement.amount)}）の一部として確定します。
+                                            </span>
+                                            <span>・日付 {formatDate(shown.candidate.date)} → {formatDate(shown.statement.date)}</span>
+                                            <span>・口座 → {shown.statement.accountName ?? "カード明細の口座"}</span>
+                                            <span>
+                                                ・カード明細の金額は {formatYen(shown.statement.amount)} → {formatYen(shown.statement.amount - shown.candidate.amount)} に減ります
+                                            </span>
+                                            <span>品目・定期払いの紐付けはそれぞれに残ります。元には戻せません。</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <span>
+                                                この取引（{formatDate(shown.candidate.date)}）を、{formatDate(shown.statement.date)}の{shown.statement.accountName ?? "カード"}
+                                                の明細にまとめます。
+                                            </span>
+                                            <span>・日付 {formatDate(shown.candidate.date)} → {formatDate(shown.statement.date)}</span>
+                                            <span>・口座 → {shown.statement.accountName ?? "カード明細の口座"}</span>
+                                            {shown.candidate.amount !== shown.statement.amount && (
+                                                <span>・金額 {formatYen(shown.candidate.amount)} → {formatYen(shown.statement.amount)}（差額は品目の行で合わせます）</span>
+                                            )}
+                                            <span>・品目・レシート・メールはカード明細へ移ります</span>
+                                            <span>この取引（{formatDate(shown.candidate.date)}）は消え、元には戻せません。</span>
+                                        </>
+                                    )}
+                                </div>
+                            ) : (
+                                <div />
+                            )}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>やめる</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => {
+                                if (!shown) return
+                                setConfirming(null)
+                                onAttach(shown.statement.entryId, { type: shown.candidate.type, id: shown.candidate.id })
+                            }}
+                        >
+                            付ける
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        </div>
+    )
+}
+
 /** サブスクの候補1件。レシート・メールの候補（`StatementCandidateList`）と同じ見た目で並べる（Issue #946） */
 function SubscriptionCandidateCard({
     candidate,
@@ -276,7 +421,7 @@ function subscriptionAmount(s: LedgerSubscriptionView): string {
 /**
  * 取引の画面の「この支払いに紐付ける」（Issue #912・#946）。確定済みと反映待ち（#1330）の支出で出す。
  * レシート・メール（確定済みのカード明細にだけ）とサブスクの候補を同じ並びで出し、種別バッジで見分ける。
- * 反映待ちの取引ではレシート・メールの候補が無い（`view` が null）ので、サブスクの部分だけが出る。
+ * 反映待ちの取引ではレシート・メールの候補が無い（`view` が null）代わりに、付けられるカード明細（`cards`。#1738）とサブスクが出る。
  * - レシート・メールを付けると取引の品目が変わるので、`onAttached` で編集画面を閉じてもらう
  *   （開いたままの入力内容で保存すると、付けた品目を上書きする）
  * - サブスクは印を付けるだけで取引は変わらないので閉じない。`onSubscriptionChanged` で一覧だけ更新してもらう
@@ -292,6 +437,8 @@ export function StatementReceiptPanel({
     onSubscriptionChanged: () => void
 }) {
     const [view, setView] = React.useState<StatementCandidatesView | null>(null)
+    // 反映待ちの取引のときだけ、付けられるカード明細（#1738）。反映待ちでなければ null
+    const [cards, setCards] = React.useState<PendingStatementCandidateView[] | null>(null)
     const [subs, setSubs] = React.useState<LedgerSubscriptionState | null>(null)
     const [loaded, setLoaded] = React.useState(false)
     const [wide, setWide] = React.useState(false)
@@ -299,8 +446,13 @@ export function StatementReceiptPanel({
     const [choice, setChoice] = React.useState("")
 
     const load = React.useCallback(async () => {
-        const [receipts, subscriptions] = await Promise.all([getStatementCandidatesAction(entryId, wide), getSubscriptionLinkStateAction(entryId, wide)])
+        const [receipts, statements, subscriptions] = await Promise.all([
+            getStatementCandidatesAction(entryId, wide),
+            getPendingStatementCandidatesAction(entryId, wide),
+            getSubscriptionLinkStateAction(entryId, wide),
+        ])
         setView(receipts)
+        setCards(statements)
         setSubs(subscriptions)
         setLoaded(true)
     }, [entryId, wide])
@@ -404,11 +556,13 @@ export function StatementReceiptPanel({
     const subCandidates = subs?.candidates ?? []
     const linked = subs?.linked ?? null
     const choices = subs?.choices.filter((c) => c.id !== linked?.id) ?? []
-    // レシートの対象外（カード明細でない・もう付いている）で、サブスクも1件も無いなら出さない
-    if (!view && !subs) return null
-    if (!view && choices.length === 0 && !linked) return null
+    const statementCards = cards ?? []
+    // レシートの対象外（カード明細でない・もう付いている）で、反映待ちでもなく、サブスクも1件も無いなら出さない。
+    // 反映待ちの取引は、候補が無くても「条件を広げて探す」へ届くように出す（#1738）
+    if (!view && !cards && !subs) return null
+    if (!view && !cards && choices.length === 0 && !linked) return null
 
-    const count = receiptCandidates.length + subCandidates.length
+    const count = receiptCandidates.length + statementCards.length + subCandidates.length
     const hasPending = receiptCandidates.some((c) => c.type === "pending")
     const hasPart = receiptCandidates.some((c) => c.type === "part")
     return (
@@ -473,6 +627,23 @@ export function StatementReceiptPanel({
                           ? `前後${WIDE_DATE_TOLERANCE_DAYS}日・金額±${NEAR_AMOUNT_RATIO * 100}%の中にも、付けられるレシート・メールはありません。`
                           : `同じ金額・前後${EMAIL_DATE_TOLERANCE_DAYS}日の中に、付けられるレシート・メールはありません。`}
                 </p>
+            )}
+            {cards && (
+                <p className="text-xs text-muted-foreground">
+                    {statementCards.length > 0
+                        ? "この取引と同じ支払いかもしれないカード明細です。付けると、この取引はカード明細にまとまり、日付・口座・金額はカード明細のものになります（品目・レシート・メールはカード明細へ移ります）。元には戻せません。"
+                        : wide
+                          ? `前後${WIDE_DATE_TOLERANCE_DAYS}日・金額±${NEAR_AMOUNT_RATIO * 100}%の中にも、付けられるカード明細はありません。カード明細が届くと候補に出ます。`
+                          : `同じ金額・前後${EMAIL_DATE_TOLERANCE_DAYS}日の中に、付けられるカード明細はありません（金額と店名が同じなら、${LATE_NOTICE_DAYS}日前から${BILLING_LAG_DAYS}日後のカード明細まで探します）。`}
+                </p>
+            )}
+            {statementCards.length > 0 && (
+                <PendingStatementList
+                    cards={statementCards}
+                    busy={busy}
+                    onAttach={(statementId, ref) => void attach(statementId, ref)}
+                    onReject={(statementId, ref) => void reject(statementId, ref)}
+                />
             )}
             {receiptCandidates.length > 0 && view && (
                 <StatementCandidateList

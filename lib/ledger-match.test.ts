@@ -8,6 +8,8 @@ import {
     dayDistance,
     daysAfter,
     isBillingLagMatch,
+    isLateNoticeMatch,
+    LATE_NOTICE_DAYS,
     matchStrength,
     readRejectedIds,
     decideRegistration,
@@ -337,5 +339,54 @@ describe("請求メールのあとに届くカード明細（Issue #1690）", ()
         assert.equal(matchStrength(card, mail, false).billingLag, false)
         assert.equal(matchStrength(card, { ...mail, date: "2026-11-25" }, true).billingLag, false)
         assert.equal(matchStrength({ ...card, date: "2026-11-11" }, mail, true).billingLag, false)
+    })
+})
+
+describe("カード明細のあとに届いたメール（#1738）", () => {
+    // 楽天モバイル: 楽天カードの明細は 11/11、利用料金のメールは 11/19（8日後）
+    const card = { amount: 3099, date: "2026-11-11" }
+    const mail = { amount: 3099, date: "2026-11-19", kind: "email" as const }
+
+    it("金額が同じ・店名が近いメールは、カード明細の20日後まで候補にする", () => {
+        assert.equal(isLateNoticeMatch(card, mail, true), true)
+        assert.equal(LATE_NOTICE_DAYS, 20)
+        assert.equal(isLateNoticeMatch(card, { ...mail, date: "2026-12-01" }, true), true)
+        assert.equal(isLateNoticeMatch(card, { ...mail, date: "2026-12-02" }, true), false)
+    })
+
+    it("毎月の請求で前月のカード明細（約1か月前）は候補にしない", () => {
+        assert.equal(isLateNoticeMatch({ ...card, date: "2026-10-11" }, mail, true), false)
+    })
+
+    it("通常の幅（前後3日）の中は対象外で、逆の向き（明細がメールより後）も対象外", () => {
+        assert.equal(isLateNoticeMatch(card, { ...mail, date: "2026-11-14" }, true), false)
+        assert.equal(isLateNoticeMatch(card, { ...mail, date: "2026-11-15" }, true), true)
+        assert.equal(isLateNoticeMatch({ ...card, date: "2026-11-27" }, mail, true), false)
+    })
+
+    it("店名が違う・金額が違う・レシート・根拠の無い取引は対象外。外部アプリは対象", () => {
+        assert.equal(isLateNoticeMatch(card, mail, false), false)
+        assert.equal(isLateNoticeMatch({ ...card, amount: 3100 }, mail, true), false)
+        assert.equal(isLateNoticeMatch(card, { ...mail, kind: "receipt" }, true), false)
+        assert.equal(isLateNoticeMatch(card, { ...mail, kind: null }, true), false)
+        assert.equal(isLateNoticeMatch(card, { ...mail, kind: "app" }, true), true)
+    })
+
+    it("statementReceiptCandidates は既定の幅の外でも、渡した判定で候補に足す", () => {
+        const rows = [{ id: 1, amount: 3099, date: "2026-11-19" }]
+        assert.deepEqual(statementReceiptCandidates(card, rows).map((r) => r.id), [])
+        assert.deepEqual(statementReceiptCandidates(card, rows, { wide: true }).map((r) => r.id), [])
+        const late = (r: { amount: number; date: string }) => isLateNoticeMatch(card, { ...r, kind: "email" }, true)
+        assert.deepEqual(statementReceiptCandidates(card, rows, { billingLag: late }).map((r) => r.id), [1])
+    })
+
+    it("matchStrength は明細のあとのずれに印を付け、請求のあとの印とは分ける", () => {
+        const strength = matchStrength(card, mail, true)
+        assert.equal(strength.lateNotice, true)
+        assert.equal(strength.billingLag, false)
+        assert.equal(strength.dayGap, 8)
+        assert.equal(matchStrength(card, mail, false).lateNotice, false)
+        assert.equal(matchStrength(card, { ...mail, date: "2026-11-13" }, true).lateNotice, false)
+        assert.equal(matchStrength({ ...card, date: "2026-11-27" }, mail, true).lateNotice, false)
     })
 })
