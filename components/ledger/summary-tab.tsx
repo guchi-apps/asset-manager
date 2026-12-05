@@ -12,7 +12,7 @@ import { CardStackSkeleton } from "@/components/loading/page-skeleton"
 import { SpendPaceChart } from "@/components/ledger/spend-pace-chart"
 import { YearCashflowChart } from "@/components/ledger/year-cashflow-chart"
 import { formatDate, formatYen } from "@/components/ledger/format"
-import { sortByCategoryOrder, type CategoryTotal } from "@/lib/ledger-summary"
+import { BONUS_CATEGORY_NAME, sortByCategoryOrder, type CategoryTotal } from "@/lib/ledger-summary"
 import type { LedgerSummaryPageData } from "@/lib/ledger-summary-service"
 import { cn } from "@/lib/utils"
 
@@ -40,12 +40,18 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
     const unitHref = (unit: "month" | "year") =>
         ledgerHref(searchParams, { sunit: unit === "year" ? "year" : null, soffset: null })
 
+    // 月は賞与を除いて見せる（#1750）。支出の加減が見えるようにするためで、年は賞与込みのまま。選択は保存しない
+    const [includeBonus, setIncludeBonus] = React.useState(false)
+    const excludedBonus = isYear || includeBonus ? 0 : s.incomeBonus
+    const balance = s.balance - excludedBonus
+
     const tiles: { label: string; value: string; positive?: boolean }[] = [
-        { label: "収入", value: formatYen(s.income) },
-        { label: "収支", value: `${s.balance > 0 ? "+" : ""}${formatYen(s.balance)}`, positive: s.balance > 0 },
+        { label: excludedBonus > 0 ? "収入（賞与を除く）" : "収入", value: formatYen(s.income - excludedBonus) },
+        { label: "収支", value: `${balance > 0 ? "+" : ""}${formatYen(balance)}`, positive: balance > 0 },
         { label: "投資へ", value: formatYen(s.toSavings) },
     ]
     const notes: string[] = []
+    if (excludedBonus > 0) notes.push(`賞与 ${formatYen(excludedBonus)} を収入と収支から除いています`)
     if (s.excluded > 0) notes.push(`集計に含めない ${formatYen(s.excluded)}`)
     if (s.matchPendingCount > 0) notes.push(`照合待ち ${formatYen(s.matchPending)}・${s.matchPendingCount}件（集計外）`)
     if (s.adjustmentIncrease > 0 || s.adjustmentDecrease > 0) {
@@ -151,7 +157,16 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
                         </CardContent>
                     </Card>
                 ) : (
-                    data.pace && <SpendPaceChart data={data} pace={data.pace} dayItems={data.dayItems} onOpenEntry={onOpenEntry} />
+                    data.pace && (
+                        <SpendPaceChart
+                            data={data}
+                            pace={data.pace}
+                            dayItems={data.dayItems}
+                            onOpenEntry={onOpenEntry}
+                            includeBonus={includeBonus}
+                            onIncludeBonusChange={setIncludeBonus}
+                        />
+                    )
                 )}
                 <div className="grid grid-cols-3 divide-x rounded-xl border bg-card">
                     {tiles.map((tile) => (
@@ -173,7 +188,11 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
                     averages={isYear ? null : data.averageByCategory}
                     averageMonths={data.averageMonths}
                 />
-                <CategoryBreakdown title="カテゴリ別の収入" totals={s.incomeByCategory} />
+                <CategoryBreakdown
+                    title="カテゴリ別の収入"
+                    totals={s.incomeByCategory}
+                    outsideName={excludedBonus > 0 ? BONUS_CATEGORY_NAME : undefined}
+                />
             </div>
             </PeriodNavBody>
         </div>
@@ -185,14 +204,18 @@ function CategoryBreakdown({
     totals: summaryTotals,
     averages,
     averageMonths = 0,
+    outsideName,
 }: {
     title: string
     totals: CategoryTotal[]
     /** 直近の月平均（#1230）。渡すと各カテゴリに灰色の棒を重ねる */
     averages?: CategoryTotal[] | null
     averageMonths?: number
+    /** この名前のカテゴリに「収支の外」の印を付ける（#1750） */
+    outsideName?: string
 }) {
-    const [openId, setOpenId] = React.useState<string | null>(null)
+    // 触るまでは undefined。印を付ける中分類を持つ大分類は、開いた状態で出す
+    const [pickedId, setOpenId] = React.useState<string | null | undefined>(undefined)
     const averageById = React.useMemo(() => new Map((averages ?? []).map((a) => [String(a.id), a.amount])), [averages])
     const totals = React.useMemo(() => {
         // 今月は支出が無いが平均にはあるカテゴリも、0円の行として出す
@@ -201,6 +224,9 @@ function CategoryBreakdown({
         return sortByCategoryOrder([...summaryTotals, ...averageOnly])
     }, [summaryTotals, averages])
     if (totals.length === 0) return null
+    const outsideParent = outsideName ? totals.find((t) => t.children.some((c) => c.name === outsideName)) : undefined
+    const openId = pickedId === undefined ? (outsideParent ? String(outsideParent.id) : null) : pickedId
+    const outsideTag = <span className="ml-1.5 rounded border px-1 text-[10px] text-muted-foreground">収支の外</span>
     const max = Math.max(...totals.map((t) => t.amount), ...averageById.values(), 1)
     return (
         <Card className="gap-2 py-4">
@@ -230,6 +256,7 @@ function CategoryBreakdown({
                             >
                                 <span className={cn("min-w-0 truncate", total.id === null && "text-muted-foreground")}>
                                     {total.name}
+                                    {total.name === outsideName && outsideTag}
                                     {expandable && <span className="ml-1 text-xs text-muted-foreground">{open ? "▴" : "▾"}</span>}
                                 </span>
                                 <span className="shrink-0 tabular-nums">
@@ -257,7 +284,10 @@ function CategoryBreakdown({
                                 <div className="flex flex-col gap-0.5 pl-3 pt-1">
                                     {total.children.map((child) => (
                                         <div key={String(child.id)} className="flex justify-between gap-2 text-xs text-muted-foreground">
-                                            <span className="min-w-0 truncate">{child.name}</span>
+                                            <span className="min-w-0 truncate">
+                                                {child.name}
+                                                {child.name === outsideName && outsideTag}
+                                            </span>
                                             <span className="tabular-nums">{formatYen(child.amount)}</span>
                                         </div>
                                     ))}

@@ -76,6 +76,31 @@ describe("periodContaining", () => {
     })
 })
 
+describe("summarizeLedger: 賞与（#1750）", () => {
+    const categories = [
+        { id: 1, name: "収入", parentId: null, order: 0 },
+        { id: 2, name: "給与", parentId: 1, order: 0 },
+        { id: 3, name: "賞与", parentId: 1, order: 1 },
+        { id: 4, name: "夏", parentId: 3, order: 0 },
+    ]
+    const base = { status: "CONFIRMED" as const, excludeFromTotals: false, toAccountId: null, toAccountKind: null }
+
+    it("収入には含めたまま、「賞与」とその下の中分類の品目を incomeBonus に出す", () => {
+        const s = summarizeLedger(
+            [
+                { ...base, kind: "INCOME", amount: 300000, lines: [{ amount: 300000, categoryId: 2 }] },
+                { ...base, kind: "INCOME", amount: 700000, lines: [{ amount: 700000, categoryId: 3 }] },
+                { ...base, kind: "INCOME", amount: 1000, lines: [{ amount: 1000, categoryId: 4 }] },
+                // 集計に含めない賞与は数えない
+                { ...base, kind: "INCOME", amount: 5000, excludeFromTotals: true, lines: [{ amount: 5000, categoryId: 3 }] },
+            ],
+            categories
+        )
+        assert.equal(s.income, 1001000)
+        assert.equal(s.incomeBonus, 701000)
+    })
+})
+
 describe("summarizeLedger: 特別な支出・会社関係（#835）", () => {
     const categories = [
         { id: 1, name: "日用品", parentId: null, order: 0 },
