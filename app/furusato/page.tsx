@@ -3,6 +3,7 @@ import { redirect } from "next/navigation"
 import { Plus, TriangleAlert } from "lucide-react"
 
 import { FurusatoDonationList } from "@/components/furusato/donation-list"
+import { FurusatoQuotaSummaryCard } from "@/components/furusato/quota-summary-card"
 import { FurusatoYearPicker } from "@/components/furusato/year-picker"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -11,7 +12,8 @@ import { FURUSATO_STATUS_FILTERS, buildFilterHref, parseYearParam, resolveStatus
 import { getFurusatoSummaries, listDonationYears, listDonations } from "@/lib/furusato/service"
 import { ONE_STOP_MUNICIPALITY_LIMIT, type FurusatoDonationDTO } from "@/lib/furusato/types"
 import { toDto } from "@/lib/payroll/types"
-import { prisma } from "@/lib/prisma"
+import { getTaxYearData } from "@/lib/tax/data"
+import { computeQuota } from "@/lib/tax/quota"
 import { cn } from "@/lib/utils"
 
 export const dynamic = "force-dynamic"
@@ -65,12 +67,18 @@ export default async function FurusatoPage({
     const selectedYear = parseYearParam(yearParam) ?? currentYear
     const activeFilter = resolveStatusFilter(status)
 
-    // 年次控除の調整額（寄付明細に載せていない額）は税務確認（#716）の値。税務確認と同じ寄付済額にそろえる
-    const adjustmentRow = await prisma.deduction.findUnique({
-        where: { userId_year_deductionType: { userId, year: selectedYear, deductionType: "furusatoNozei" } },
-        select: { amount: true },
+    // 税務確認（#716）の値。年次控除の調整額（寄付明細に載せていない額）と残り枠を税務確認とそろえる
+    const taxData = await getTaxYearData(userId, selectedYear)
+    const adjustment = taxData.amounts.furusatoNozei ?? 0
+    // 試算欄は保存されないため、税務確認を開いた直後と同じく実績＋見込み（上書きがあればそれ）で求める
+    const quota = computeQuota({
+        projection: taxData.projection,
+        amounts: taxData.amounts,
+        overrides: taxData.overrides,
+        donation: taxData.donationSummary,
+        grossIncome: taxData.overrides.annualGrossIncome ?? taxData.projection.estimatedGrossIncome,
+        socialInsuranceTotal: taxData.overrides.socialInsuranceTotal ?? taxData.projection.estimatedSocialInsuranceTotal,
     })
-    const adjustment = adjustmentRow ? Number(adjustmentRow.amount) : 0
 
     const [rows, summaries, donationYears] = await Promise.all([
         listDonations(userId, selectedYear),
@@ -99,6 +107,12 @@ export default async function FurusatoPage({
                     </Button>
                 </div>
             </div>
+
+            <FurusatoQuotaSummaryCard
+                year={selectedYear}
+                quota={quota}
+                isLimitOverridden={taxData.overrides.furusatoNozeiLimit !== undefined}
+            />
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <StatTile
