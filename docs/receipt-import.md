@@ -117,6 +117,20 @@ Zaimの明細を読む操作は、**どれも定期実行しない**（押した
 - 確定済みのカード明細の候補（`findCandidatesFor` → `pickCandidates`）: 反映待ち・未登録のレシート・メールを31日前まで読む
 - メールの登録（`registerReceiptToLedger`・`registerImportedReceipt`）: 31日後までのカード明細を `findLaggedStatements` で足す
 
+**カード明細のあとに届くメール（#1738）。** 上の逆向き。楽天モバイルの利用料金のメール（11/19）は、楽天カードの明細（11/11）より
+あとに届く。メール・外部アプリが**カード明細の日付の4〜20日後（`LATE_NOTICE_DAYS`）で、金額が同じ・店名が近い**ときに限って候補にする
+（`isLateNoticeMatch`）。幅を `BILLING_LAG_DAYS`（31日）より短くしたのは、毎月同じ額の請求で**前月のカード明細**（28〜31日前）を
+拾わないため（付けると反映待ちは消えて戻せず、今月の明細の相手が無くなる）。画面の印は「明細のN日後に届いたメール」（青）。
+
+- 効かせるのは人が選ぶ候補（`pickCandidates`。取引の画面・明細一覧の「レシート候補 N」・Zaimの確認）だけ。カード明細の取り込み時の
+  照合待ち（`findPendingForStatement`）とメールの登録時の照合（`findLaggedStatements`）には入れていない。カード明細はメールより先に
+  確定しているので、照合待ちへ戻すと集計から外れてしまう
+- **反映待ちの取引の画面にも、付けられるカード明細を出す**（`loadPendingStatementCandidates`）。範囲内の確定済みカード明細ごとに
+  カード明細側と同じ `pickCandidates` を通し、その候補にこの反映待ちが入っているものだけを返す。付ける・違うはカード明細側の
+  `attachToStatement`・`rejectStatementCandidate` をそのまま使う（別の条件で探すと、押した時点で `requireCandidate` に弾かれる組ができる）。
+  元に戻せないので確認ダイアログを挟む。「まとめて引き落としの一部」（`part`）なら文言を分ける
+- 反映待ちの取引では、候補が無くても「この支払いに紐付ける」欄を出す（「条件を広げて探す」へ届くように）
+
 **「違う」は id の種類ごとに分けて持つ。** 反映待ちの取引の id は照合待ちと同じ `LedgerEntry.matchRejectedIds`、
 未登録のレシート・メール（`ReceiptImport` の id）は `LedgerEntry.rejectedReceiptIds`。同じ配列に混ぜると id がぶつかる。
 確定済みのカード明細で「違う」を押しても、照合待ちの後始末（`releaseOrphanedMatches`）は呼ばない。
