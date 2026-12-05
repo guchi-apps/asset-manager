@@ -13,6 +13,7 @@
  *   支出・収入から外す。
  * - 立て替えた分（#880）は自分の支出に入れない。品目は取引の全額を表すので、自分の分の割合で縮めて数え、
  *   立て替えた分は別に「立替分」として出す。精算（回収・支払い）は収支に入れない。
+ * - 賞与（収入カテゴリ「賞与」。#1750）は収入に含め、別に `incomeBonus` を出す。除いて見せるかは画面が決める。
  */
 import { effectiveAdvanceTotal, scaleLinesToOwn } from "@/lib/ledger-advances"
 
@@ -88,6 +89,8 @@ export interface LedgerSummary {
     expenseSpecialCount: number
     /** 収入のうち特別な印の付いたもの（引越し費用の精算など。#835） */
     incomeSpecial: number
+    /** 収入のうちカテゴリ「賞与」の品目（#1750） */
+    incomeBonus: number
     /** 「会社関係を除いて見る」で外した支出・収入（#835） */
     workExpense: number
     workIncome: number
@@ -178,6 +181,18 @@ export function isWorkCategory(categories: ReadonlyMap<number, SummaryCategory>,
     return category.parentId != null && categories.get(category.parentId)?.workRelated === true
 }
 
+/** 賞与とみなす収入カテゴリの名前（#1750）。改名すると賞与として数えなくなる */
+export const BONUS_CATEGORY_NAME = "賞与"
+
+/** 賞与のカテゴリか。「賞与」の下の中分類も賞与に数える */
+export function isBonusCategory(categories: ReadonlyMap<number, SummaryCategory>, categoryId: number | null): boolean {
+    if (categoryId == null) return false
+    const category = categories.get(categoryId)
+    if (!category) return false
+    if (category.name === BONUS_CATEGORY_NAME) return true
+    return category.parentId != null && categories.get(category.parentId)?.name === BONUS_CATEGORY_NAME
+}
+
 /** 月の推移・平均に使う支出（特別な支出を除く。#835） */
 export function regularExpense(summary: LedgerSummary): number {
     return summary.expense - summary.expenseSpecial
@@ -208,6 +223,7 @@ export function summarizeLedger(
         expenseSpecial: 0,
         expenseSpecialCount: 0,
         incomeSpecial: 0,
+        incomeBonus: 0,
         workExpense: 0,
         workIncome: 0,
         advanced: 0,
@@ -283,7 +299,10 @@ export function summarizeLedger(
         } else {
             summary.income += amount
             if (entry.special) summary.incomeSpecial += amount
-            for (const line of lines) addToBreakdown(incomeBreakdown, categories, line)
+            for (const line of lines) {
+                if (isBonusCategory(categories, line.categoryId)) summary.incomeBonus += line.amount
+                addToBreakdown(incomeBreakdown, categories, line)
+            }
         }
     }
 
