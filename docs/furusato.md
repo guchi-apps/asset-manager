@@ -10,13 +10,17 @@ Asset Manager へ移した。移管元は meisai-lab の develop（受取予定�
 
 | URL | 内容 |
 |---|---|
-| `/furusato` | 年・状態で絞った一覧。年間寄付額・自治体数・ワンストップ未申請・証明書未取得のカード |
+| `/furusato` | 年・状態で絞った一覧。残り枠（追加可能額・見込み上限額）、年間寄付額・自治体数・ワンストップ未申請・証明書未取得のカード |
 | `/furusato/new` | 寄付の登録 |
 | `/furusato/[id]/edit` | 寄付の編集（ワンストップ・証明書の状態もここで切り替える） |
 
 絞り込みはURLに載せる（`/furusato?year=2026&status=incomplete`）。`status` は `lib/furusato/filters.ts` の
 キー（`incomplete`＝未申請または証明書未取得が残る、など）で、未知の値は「すべて」になる。
 PC・iPadは表、スマホ（`md` 未満）はカードで表示する。
+
+残り枠カード（#1743。`components/furusato/quota-summary-card.tsx`）は、税務確認の残り枠と同じ
+`getTaxYearData` → `computeQuota` で求める。年次控除・手動上書きは反映し、税務確認の試算欄の値（保存されない）は
+反映しない。給与・賞与の記録も年収の上書きも無く、上限額の上書きも無い年は金額を出さない。
 
 ## 資産・Zaimとの関係
 
