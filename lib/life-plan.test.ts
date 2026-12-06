@@ -521,6 +521,13 @@ test("mergePastActuals: 家計簿の年度集計を自動の値にし、手入�
     assert.equal(mergePastActuals([], { "2024": { income: 1 } }, 2026, 2, ledger)[0].income, 1)
 })
 
+test("mergePastActuals: 家計簿の参考値は2026年度より前は出さず、補完値は残す（#1848）", () => {
+    const ledger = [{ year: 2025, salary: 620, otherIncome: 80, expense: 400 }, { year: 2026, salary: 100, otherIncome: 10, expense: 50 }]
+    const [y25, y26] = mergePastActuals([], {}, 2027, 2, ledger)
+    assert.deepEqual([y25.ledgerIncome, y25.ledgerExpense, y25.income, y25.expense], [null, null, 700, 400])
+    assert.deepEqual([y26.ledgerIncome, y26.ledgerExpense], [110, 50])
+})
+
 test("mergePastActuals: 生活費の行は支出計から他の行を引いた残りで、特別な支出を別の行へ分けても支出計は変わらない（#1849）", () => {
     const ledger = [{ year: 2024, salary: 0, otherIncome: 0, expense: 400 }]
     const key = "expense:1"
@@ -535,14 +542,14 @@ test("mergePastActuals: 生活費の行は支出計から他の行を引いた�
 })
 
 test("mergePastActuals: 支出計は入力した行（その他支出を含む）の合計で、家計簿の値は参考として別に持つ（#1834）", () => {
-    const ledger = [{ year: 2024, salary: 620, otherIncome: 80, expense: 400 }]
-    const [none] = mergePastActuals([], {}, 2026, 2, ledger)
+    const ledger = [{ year: 2026, salary: 620, otherIncome: 80, expense: 400 }]
+    const [none] = mergePastActuals([], {}, 2028, 2, ledger)
     assert.deepEqual([none.expense, none.ledgerExpense, none.ledgerIncome], [400, 400, 700])
-    const [only] = mergePastActuals([], { "2024": { lines: { eventExpense: 50 } } }, 2026, 2, ledger)
+    const [only] = mergePastActuals([], { "2026": { lines: { eventExpense: 50 } } }, 2028, 2, ledger)
     assert.deepEqual([only.expense, only.ledgerExpense], [50, 400])
-    const [sum] = mergePastActuals([], { "2024": { lines: { housing: 100, eventExpense: 30 } } }, 2026, 2, ledger)
+    const [sum] = mergePastActuals([], { "2026": { lines: { housing: 100, eventExpense: 30 } } }, 2028, 2, ledger)
     assert.equal(sum.expense, 130)
-    assert.equal(mergePastActuals([], {}, 2026, 2, [])[0].ledgerExpense, null)
+    assert.equal(mergePastActuals([], {}, 2028, 2, [])[0].ledgerExpense, null)
 })
 
 test("normalizeLifePlan: 実績列のその他支出（eventExpense）は保存しても消えない（#1834）", () => {
