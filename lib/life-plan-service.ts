@@ -88,6 +88,9 @@ export function balanceSheet(items: BreakdownCategory[]): LifePlanBalanceSheet |
     }
 }
 
+/** 家計簿を実績として扱う最初の年度。これより前の年度は家計簿の収入・支出を参考に出さない */
+export const LEDGER_FIRST_FISCAL_YEAR = 2026
+
 export const EMPTY_LEDGER_ACTUALS: Omit<LifePlanActuals, "balance"> = { annualIncome: null, annualSalary: null, annualExpense: null, expenseByCategory: [], months: 0 }
 
 /** 家計簿の直近12期間（今の期間は途中なので除く）の収入・支出と、支出の大分類ごとの合計 */
@@ -103,6 +106,8 @@ export async function loadLedgerYearActuals(userId: string): Promise<LedgerYearA
         .filter((p) => p.period.start !== analysis.period.start)
         .map((p) => ledgerYearActual(fiscalYearOfDay(p.period.start), p.summary))
         .filter((a) => a.salary !== 0 || a.otherIncome !== 0 || a.expense !== 0)
+        // 2024・2025年度は家計簿を使い始める前で、取り込み済みの値は不完全。収入・支出・差額に出さない（#1848）
+        .filter((a) => a.year >= LEDGER_FIRST_FISCAL_YEAR)
 }
 
 /** 家計簿の期間（月）ごとの給与・その他収入。今年度の見込みに、去年度の残り期間と今年度の実績を使う（#1830） */
