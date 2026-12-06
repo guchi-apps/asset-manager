@@ -7,7 +7,7 @@ import { isRefundAmount } from "@/lib/ledger-refund"
 import { SPREAD_INTERVAL_MAX, SPREAD_MONTHS_MAX, SPREAD_SPAN_MAX, isSpreadSpanValid, normalizeSpreadMonths } from "@/lib/ledger-spread"
 import { formatTime, parseTime } from "@/lib/date-field"
 import { isAccountPurpose, type AccountPurpose } from "@/lib/account-purpose"
-import { REWARD_DEFAULT_TARGET, REWARD_TARGET_MAX, isRewardStartMonth } from "@/lib/card-reward"
+import { REWARD_BENEFIT_MAX_LENGTH, REWARD_DEFAULT_TARGET, REWARD_TARGET_MAX, isRewardStartMonth } from "@/lib/card-reward"
 import {
     POINT_DEFAULT_BASE_LAG_DAYS,
     POINT_DEFAULT_BONUS_LAG_DAYS,
@@ -484,6 +484,7 @@ export interface AccountInput {
     rewardEnabled?: unknown
     rewardStartMonth?: unknown
     rewardTarget?: unknown
+    rewardBenefit?: unknown
     /** ポイントの自動計算（種類がポイントの口座だけ） */
     pointSourceAccountId?: unknown
     pointStartDate?: unknown
@@ -512,6 +513,8 @@ export interface ParsedAccount {
     rewardEnabled: boolean
     rewardStartMonth: number | null
     rewardTarget: number
+    /** 達成でもらえる特典の内容（#1783）。未入力・集計しない口座は null */
+    rewardBenefit: string | null
     /** ETCマイレージの使用分・残高を出すか。種類が「その他」の口座だけが true にできる */
     mileageEnabled: boolean
     /** ポイントの自動計算。ポイント以外・未設定は null と既定値 */
@@ -587,9 +590,13 @@ export function parseAccountInput(input: AccountInput): ParseResult<ParsedAccoun
     if (wantsReward && (rewardTarget === null || rewardTarget < 1 || rewardTarget > REWARD_TARGET_MAX)) {
         return { ok: false, error: "特典の目標額は1円以上の整数で入力してください" }
     }
+    const rewardBenefit = typeof input.rewardBenefit === "string" ? input.rewardBenefit.trim() : ""
+    if (wantsReward && rewardBenefit.length > REWARD_BENEFIT_MAX_LENGTH) {
+        return { ok: false, error: `特典の内容は${REWARD_BENEFIT_MAX_LENGTH}字以内で入力してください` }
+    }
     const reward = wantsReward
-        ? { rewardEnabled: true, rewardStartMonth: rewardStartMonth as number, rewardTarget: rewardTarget as number }
-        : { rewardEnabled: false, rewardStartMonth: null, rewardTarget: REWARD_DEFAULT_TARGET }
+        ? { rewardEnabled: true, rewardStartMonth: rewardStartMonth as number, rewardTarget: rewardTarget as number, rewardBenefit: rewardBenefit || null }
+        : { rewardEnabled: false, rewardStartMonth: null, rewardTarget: REWARD_DEFAULT_TARGET, rewardBenefit: null }
     const point = parsePointAccrual(input)
     if (!point.ok) return point
     return {

@@ -6,6 +6,7 @@
 ## 持ち方
 
 - `LedgerAccount.rewardEnabled` / `rewardStartMonth`（年度の起点月 1〜12）/ `rewardTarget`（目標額。既定100万円）。`kind = CARD` の口座だけが持てる（`lib/ledger-input.ts` の `parseAccountInput` が、カード以外は false に固定する）
+- `LedgerAccount.rewardBenefit`（`String?`、30字まで。#1783）。達成でもらえる特典の内容（「10,000ポイント」「5,000マイル」など）。任意で、集計するカードだけが持つ。口座詳細の進捗カードに「達成で ○○」（達成後は「○○を獲得」）のバッジで出す。ANA JCBカードの「年間100万円で5,000マイル」も同じ仕組みで、口座の設定で集計を有効にして特典を入れる。「Vpassの値」の入力はMyJCBなど他社アプリの値にも使う（画面の文言は「公式アプリの値」）
 - `LedgerEntry.rewardOverrideNote`（`String?`、100字まで。#1544）。手動で対象外にした理由。`rewardOverride = false` のときだけ持ち、対象・自動に戻すと null になる
 - `LedgerEntry.rewardOverride`（`Boolean?`）。true=対象・false=対象外・null=自動判定。**`excludeFromTotals`（家計簿の「集計に含めない」）とは別**で、特典の集計だけに効く。判定でも `excludeFromTotals` は見ない（カード会社の累計は家計簿の集計除外と無関係なため）
 
