@@ -29,11 +29,13 @@ import {
     formatManYen,
     lifePlanCsv,
     resolveHousingCategoryIds,
+    flowComputedValue,
     simulateLifePlan,
     splitActualExpense,
     mergePastActuals,
     type LifePlanActualPoint,
     type LifePlanPastEntry,
+    type FlowOverrideKey,
     type PastEntryKey,
     type LifePlanChild,
     type LifePlanData,
@@ -376,7 +378,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
             label,
             year: row.year,
             age: row.age,
-            computed: computedSim?.rows[rowIndex]?.values[lineKey] ?? 0,
+            computed: computedSim?.rows[rowIndex] ? flowComputedValue(computedSim.rows[rowIndex], lineKey) : 0,
             manual: plan.cellOverrides[lineKey]?.[String(row.year)] ?? null,
         })
     }
@@ -979,7 +981,7 @@ function CashflowTable({
             {openBlocks[id] && body}
         </>
     )
-    const flowRow = (label: string, value: (r: (typeof rows)[number], i: number) => number, opts: { past?: (p: LifePlanActualPoint) => number | null; pastKey?: PastEntryKey; tone?: "plain" | "total"; fill?: string; blankFuture?: boolean } = {}) => (
+    const flowRow = (label: string, value: (r: (typeof rows)[number], i: number) => number, opts: { past?: (p: LifePlanActualPoint) => number | null; pastKey?: PastEntryKey; tone?: "plain" | "total"; fill?: string; blankFuture?: boolean; cellKey?: FlowOverrideKey } = {}) => (
         <tr className={cn(opts.tone === "total" && "font-semibold", opts.fill)}>
             <th scope="row" className={cn(stick, "px-2 py-1 font-normal", opts.tone === "total" && "font-semibold")}>
                 {label}
@@ -988,9 +990,22 @@ function CashflowTable({
             {rows.map((r, i) => {
                 if (opts.blankFuture) return <td key={r.age} className={cn("px-2 py-1", colClass(r.age, i))} />
                 const v = value(r, i)
+                const cellKey = opts.cellKey
+                const manual = cellKey != null && overrides[cellKey]?.[String(r.year)] != null
                 return (
-                    <td key={r.age} className={cn("px-2 py-1 text-right", v < 0 && "text-destructive", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
-                        {manCell(v)}
+                    <td key={r.age} className={cn(cellKey ? "p-0" : "px-2 py-1", "text-right", v < 0 && "text-destructive", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
+                        {cellKey ? (
+                            <button
+                                type="button"
+                                className={cn("w-full px-2 py-1 text-right hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
+                                aria-label={`${label} ${r.year}年度の金額を入力${manual ? "（手入力済み）" : ""}`}
+                                onClick={() => onEditCell(cellKey, label, i)}
+                            >
+                                {manCell(v)}
+                            </button>
+                        ) : (
+                            manCell(v)
+                        )}
                     </td>
                 )
             })}
@@ -1158,10 +1173,10 @@ function CashflowTable({
                                 "借入金",
                                 <>
                                     {flowRow("期初残高", (_r, i) => prev(i, "loan"))}
-                                    {flowRow("借入（住宅購入）", (r) => r.borrowed)}
-                                    {flowRow("返済（元本）", (r) => r.repaid)}
-                                    {flowRow("住宅ローンの利息（住居費に含む）", (r) => r.interest)}
-                                    {flowRow("年度末残高", (r) => r.loan, { past: (p) => p.loan, pastKey: "loan", tone: "total" })}
+                                    {flowRow("借入", (r) => r.borrowed, { cellKey: "flow:borrowed" })}
+                                    {flowRow("返済（元本）", (r) => r.repaid, { cellKey: "flow:repaid" })}
+                                    {flowRow("利息", (r) => r.interest)}
+                                    {flowRow("年度末残高", (r) => r.loan, { past: (p) => p.loan, pastKey: "loan", tone: "total", cellKey: "flow:loanEnd" })}
                                 </>
                             )}
                             {block(
@@ -1169,9 +1184,10 @@ function CashflowTable({
                                 "投資",
                                 <>
                                     {flowRow("期初評価額", (_r, i) => prev(i, "investment"))}
-                                    {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested)}
-                                    {flowRow("運用益", (r) => r.gain)}
-                                    {flowRow("年度末評価額", (r) => r.investment, { past: (p) => p.investment, pastKey: "investment", tone: "total" })}
+                                    {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested, { cellKey: "flow:invested" })}
+                                    {flowRow("投資額（期初評価額＋積立）", (r) => r.investAmount, { fill: "bg-sky-50 dark:bg-sky-950/40" })}
+                                    {flowRow("運用益（損益）", (r) => r.gain, { cellKey: "flow:gain" })}
+                                    {flowRow("年度末評価額（投資額＋運用益）", (r) => r.investment, { past: (p) => p.investment, pastKey: "investment", tone: "total", cellKey: "flow:investmentEnd" })}
                                 </>
                             )}
                             {block(
@@ -1182,7 +1198,7 @@ function CashflowTable({
                                     {flowRow("年間収支", (r) => r.income - r.expense)}
                                     {flowRow("投資へ積立", (r) => -r.invested)}
                                     {flowRow("借入の元本返済", (r) => -r.repaid)}
-                                    {flowRow("年度末", (r) => r.cash, { past: (p) => p.cash, pastKey: "cash", tone: "total" })}
+                                    {flowRow("年度末", (r) => r.cash, { past: (p) => p.cash, pastKey: "cash", tone: "total", cellKey: "flow:cashEnd" })}
                                 </>
                             )}
                             {block(

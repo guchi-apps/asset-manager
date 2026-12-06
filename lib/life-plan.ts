@@ -470,10 +470,34 @@ function normalizePastEntries(value: unknown, lineKeys: ReadonlySet<string>): Re
  * DBのJSON・画面からの入力を、試算できる形へ揃える。読めない値は既定値に倒す。
  * #1768 より前の保存データ（昇給率・物価連動・住居・子どもが無い）もこのまま読める。
  */
-/** 手入力したセルのうち、いまある項目（収入・支出・住居費・子ども）の、整数の西暦年のものだけ残す */
+/** 借入・投資・現金のブロックのセルを手入力するときの `cellOverrides` のキー（#1839） */
+export const FLOW_OVERRIDE_KEYS = ["flow:borrowed", "flow:repaid", "flow:invested", "flow:gain", "flow:loanEnd", "flow:investmentEnd", "flow:cashEnd"] as const
+export type FlowOverrideKey = (typeof FLOW_OVERRIDE_KEYS)[number]
+/** マイナスを入れられる行（積立の取り崩し・運用の損失・マイナスの残高） */
+const NEGATIVE_FLOW_KEYS: ReadonlySet<string> = new Set(["flow:invested", "flow:gain", "flow:investmentEnd", "flow:cashEnd"])
+export function allowsNegativeCell(key: string): boolean {
+    return NEGATIVE_FLOW_KEYS.has(key)
+}
+
+/** キャッシュフロー表の借入・投資・現金の行の、手入力が無いときの値（円） */
+export function flowComputedValue(row: LifePlanRow, key: string): number {
+    switch (key) {
+        case "flow:borrowed": return row.borrowed
+        case "flow:repaid": return row.repaid
+        case "flow:invested": return row.invested
+        case "flow:gain": return row.gain
+        case "flow:loanEnd": return row.loan
+        case "flow:investmentEnd": return row.investment
+        case "flow:cashEnd": return row.cash
+        default: return row.values[key] ?? 0
+    }
+}
+
+/** 手入力したセルのうち、いまある項目（収入・支出・住居費・子ども）と借入・投資・現金の行の、整数の西暦年のものだけ残す */
 function normalizeCellOverrides(value: unknown, plan: Pick<LifePlanData, "incomes" | "expenses" | "housing" | "children">): Record<string, Record<string, number>> {
     if (!isRecord(value)) return {}
     const keys = new Set<string>([
+        ...FLOW_OVERRIDE_KEYS,
         ...plan.incomes.map((s) => `income:${s.id}`),
         ...plan.expenses.map((s) => `expense:${s.id}`),
         ...(plan.housing.length > 0 ? ["housing"] : []),
@@ -487,7 +511,7 @@ function normalizeCellOverrides(value: unknown, plan: Pick<LifePlanData, "income
             const y = Number(year)
             const n = toNumber(amount)
             if (!Number.isInteger(y) || y < LIFE_PLAN_LIMITS.minYear || y > LIFE_PLAN_LIMITS.maxYear || n == null) continue
-            kept[String(y)] = normalizeAmount(n, false)
+            kept[String(y)] = normalizeAmount(n, allowsNegativeCell(key))
         }
         if (Object.keys(kept).length > 0) result[key] = kept
     }
@@ -557,6 +581,8 @@ export interface LifePlanRow {
     interest: number
     /** 現金から投資へ移した額（マイナスは投資の取り崩し） */
     invested: number
+    /** 投資額（期初の評価額＋積立。年度末評価額 = 投資額 + 運用益） */
+    investAmount: number
     /** その年のイベントの名前（住宅購入を含む） */
     events: string[]
     /** 項目ごとの金額（`LifePlanLine.key` → 円） */
@@ -653,6 +679,8 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
     // 自動のとき、現金はいまの額を下限にし、超えた分を投資へ回す
     const cashFloor = Math.max(0, start.cash)
     const houseLoans = new Map<string, number>()
+    // 借入・返済の手入力と年度末残高の手入力による、計算値からの借入残高のずれ（翌年度へ持ち越す）
+    let loanAdjust = 0
 
     const lines: LifePlanLine[] = [
         ...plan.incomes.map((s) => ({ key: `income:${s.id}`, label: s.name, group: "income" as const, note: s.growthRate !== 0 ? `昇給${pct(s.growthRate)}` : undefined })),
@@ -748,13 +776,30 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
         existingLoan -= existingRepay
         repaid += existingRepay
 
-        // 運用益は投資にだけ付く。収支・返済は現金で受け、積立額（自動は下限超過分）だけ投資へ移す
-        const gain = investment > 0 ? investment * growth : 0
+        // 借入・投資・現金の手入力（#1839）。借入・返済は差分を借入残高へ持ち越し、返済は現金も動かす
+        const flow = (key: FlowOverrideKey): number | undefined => plan.cellOverrides[key]?.[String(year)]
+        const borrowedManual = flow("flow:borrowed")
+        if (borrowedManual != null) {
+            loanAdjust += borrowedManual - borrowed
+            borrowed = borrowedManual
+        }
+        const repaidManual = flow("flow:repaid")
+        if (repaidManual != null) {
+            loanAdjust -= repaidManual - repaid
+            repaid = repaidManual
+        }
+
+        // 運用益は投資にだけ付く（手入力があればその額）。収支・返済は現金で受け、積立額（自動は下限超過分）だけ投資へ移す
+        const openingInvestment = investment
+        const gainManual = flow("flow:gain")
+        const gain = gainManual ?? (investment > 0 ? investment * growth : 0)
         investment += gain
         cash += income - expense - repaid
+        const investedManual = flow("flow:invested")
+        const annualInvestment = investedManual ?? plan.annualInvestment
         let invested: number
-        if (plan.annualInvestment != null) {
-            invested = plan.annualInvestment
+        if (annualInvestment != null) {
+            invested = annualInvestment
             cash -= invested
             investment += invested
             if (cash < 0) {
@@ -768,9 +813,15 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
             investment += invested
             cash = cashFloor
         }
-        const loan = Math.round(existingLoan + [...houseLoans.values()].reduce((sum, v) => sum + v, 0))
-        investment = Math.round(investment)
-        cash = Math.round(cash)
+        let loan = Math.max(0, Math.round(existingLoan + [...houseLoans.values()].reduce((sum, v) => sum + v, 0) + loanAdjust))
+        const loanEndManual = flow("flow:loanEnd")
+        if (loanEndManual != null) {
+            loanAdjust += loanEndManual - loan
+            loan = loanEndManual
+        }
+        // 年度末の手入力は、その年の計算値の代わりに使い、翌年度の期初へ引き継ぐ
+        investment = flow("flow:investmentEnd") ?? Math.round(investment)
+        cash = flow("flow:cashEnd") ?? Math.round(cash)
         rows.push({
             year,
             age,
@@ -785,6 +836,7 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
             repaid: Math.round(repaid),
             interest: Math.round(interest),
             invested: Math.round(invested),
+            investAmount: Math.round(openingInvestment) + Math.round(invested),
             events: eventNames,
             values,
             childAges,
@@ -1099,7 +1151,10 @@ export function lifePlanCsv(sim: LifePlanSimulation, childNames: readonly string
         ...sim.lines.filter((l) => l.group === "expense").map((l) => [l.label, ...sim.rows.map((r) => man(r.values[l.key] ?? 0))]),
         ["支出計", ...sim.rows.map((r) => man(r.expense))],
         ["年間収支", ...sim.rows.map((r) => man(r.income - r.expense))],
+        ["借入", ...sim.rows.map((r) => man(r.borrowed))],
+        ["利息", ...sim.rows.map((r) => man(r.interest))],
         ["運用益", ...sim.rows.map((r) => man(r.gain))],
+        ["投資額（期初評価額＋積立）", ...sim.rows.map((r) => man(r.investAmount))],
         ["借入の期末残高", ...sim.rows.map((r) => man(r.loan))],
         ["借入の元本返済", ...sim.rows.map((r) => man(r.repaid))],
         ["投資への積立", ...sim.rows.map((r) => man(r.invested))],
