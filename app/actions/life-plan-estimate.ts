@@ -45,7 +45,7 @@ async function loadHousehold(userId: string, input: EstimateTextInput, excludeCh
         region: limitText(input.region, LIFE_PLAN_LIMITS.maxRegionLength),
         note: limitText(input.note, LIFE_PLAN_LIMITS.maxNoteLength),
         childBirthYears: saved.plan.children.filter((c) => c.id !== excludeChildId).map((c) => c.birthYear),
-        ledger: { ...ledger, housingCategoryIds: resolveHousingCategoryIds(saved.plan, ledger.expenseByCategory) },
+        ledger: { ...ledger, housingCategoryIds: resolveHousingCategoryIds(ledger.expenseByCategory) },
     }
 }
 
