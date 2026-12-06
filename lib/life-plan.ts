@@ -516,7 +516,7 @@ export function normalizeLifePlan(value: unknown, currentYear: number = new Date
         children,
         events: normalizeEvents(value.events),
         cellOverrides: normalizeCellOverrides(value.cellOverrides, { incomes, expenses, housing, children }),
-        pastEntries: normalizePastEntries(value.pastEntries, new Set<string>([...expenses.map((x) => `expense:${x.id}`), ...(housing.length > 0 ? ["housing"] : []), ...children.map((c) => `child:${c.id}`)])),
+        pastEntries: normalizePastEntries(value.pastEntries, new Set<string>([...expenses.map((x) => `expense:${x.id}`), ...(housing.length > 0 ? ["housing"] : []), ...children.map((c) => `child:${c.id}`), "eventExpense"])),
     }
 }
 
@@ -665,7 +665,7 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
         })),
         ...(plan.housing.length > 0 ? [{ key: "housing", label: "住居費", group: "expense" as const }] : []),
         ...plan.children.map((c) => ({ key: `child:${c.id}`, label: `${c.name} 生活・教育費`, group: "expense" as const })),
-        { key: "eventExpense", label: "一時支出", group: "expense" },
+        { key: "eventExpense", label: "その他支出", group: "expense" },
     ]
 
     const rows: LifePlanRow[] = []
@@ -887,6 +887,9 @@ export interface LifePlanActualPoint {
     otherIncome: number | null
     income: number | null
     expense: number | null
+    /** 家計簿の年度の収入・支出（参考。収入計・支出計との差額を出すのに使う）。家計簿に集計が無ければ null（#1834） */
+    ledgerIncome: number | null
+    ledgerExpense: number | null
     /** 支出の行ごとに手入力した実績（`LifePlanLine.key` → 円）。入れていない行は含めない */
     lines: Record<string, number>
     /** 手入力した値を使っている項目 */
@@ -900,7 +903,8 @@ export type AutoActualPoint = Pick<LifePlanActualPoint, "year" | "investment" | 
  * 資産の記録の年度末残高・家計簿の年度集計（自動）に、手入力した過去の実績を重ねる。
  * 今年度（`currentYear`）の前の `maxYears` 年度を、記録が無くても空の列として必ず返す。
  * 収入計は、手入力の `income` があればそれ、無ければ給与＋一時収入（どちらか一方でもあれば）。
- * 支出は、手入力の `expense` → 行ごとの手入力（`lines`）が1つでもあればその合計 → 家計簿の年間支出（#1821）。
+ * 支出は、手入力の `expense` → 行ごとの手入力（`lines`。その他支出 `eventExpense` を含む）が1つでもあればその合計 → 家計簿の年間支出（#1821・#1834）。
+ * 家計簿の収入・支出は参考として `ledgerIncome`・`ledgerExpense` に別に持つ（収入計・支出計は入力した項目の合計で、家計簿とは差額で見比べる）。
  */
 export function mergePastActuals(
     auto: readonly AutoActualPoint[],
@@ -928,7 +932,8 @@ export function mergePastActuals(
             const salary = e.salary ?? l?.salary ?? null
             const otherIncome = e.otherIncome ?? l?.otherIncome ?? null
             const income = e.income ?? (salary != null || otherIncome != null ? (salary ?? 0) + (otherIncome ?? 0) : null)
-            return { year, investment, cash, loan, netWorth, salary, otherIncome, income, expense: e.expense ?? (lineValues.length > 0 ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null)), lines, manual }
+            const ledgerIncome = l ? l.salary + l.otherIncome : null
+            return { year, investment, cash, loan, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: l?.expense ?? null, expense: e.expense ?? (lineValues.length > 0 ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null)), lines, manual }
         })
 }
 
