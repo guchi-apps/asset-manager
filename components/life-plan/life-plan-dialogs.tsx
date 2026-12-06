@@ -20,6 +20,7 @@ import {
     formatManYen,
     LIFE_PLAN_LIMITS,
     manToYen,
+    PAST_ENTRY_KEYS,
     SCHOOL_COURSE_LABELS,
     UNIVERSITY_COURSE_LABELS,
     yenToManInput,
@@ -30,6 +31,8 @@ import {
     type LifePlanExpense,
     type LifePlanHousing,
     type LifePlanIncome,
+    type LifePlanPastEntry,
+    type PastEntryKey,
     type SchoolCourse,
     type UniversityCourse,
 } from "@/lib/life-plan"
@@ -1131,6 +1134,93 @@ export function CellDialog({ target, onClose, onSave }: { target: CellTarget | n
                     {target?.manual != null && (
                         <Button variant="ghost" className="sm:mr-auto" onClick={() => void save(null)} disabled={saving}>
                             計算値に戻す
+                        </Button>
+                    )}
+                    <Button variant="outline" onClick={onClose} disabled={saving}>
+                        キャンセル
+                    </Button>
+                    <Button onClick={submit} disabled={saving}>
+                        {saving ? "保存中…" : "保存"}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    )
+}
+
+/* ---------------- 過去の実績 ---------------- */
+
+export interface PastTarget {
+    year: number
+    /** 資産の記録から集計した年末の値（円）。記録が無い年は null */
+    auto: { investment: number | null; cash: number | null; loan: number | null } | null
+    /** 手入力済みの値 */
+    entry: LifePlanPastEntry
+}
+
+const PAST_FIELDS: readonly { key: PastEntryKey; label: string; hint?: string }[] = [
+    { key: "income", label: "収入（年間）" },
+    { key: "expense", label: "支出（年間）" },
+    { key: "investment", label: "投資の期末評価額" },
+    { key: "cash", label: "現金の期末残高" },
+    { key: "loan", label: "借入の期末残高", hint: "プラスの金額で入れます" },
+]
+
+/** 過去の年の実績（万円）を入れる。空欄の項目は資産の記録の自動集計を使い、記録が無ければ空欄のまま */
+export function PastActualDialog({ target, onClose, onSave }: { target: PastTarget | null; onClose: () => void; onSave: (year: number, entry: LifePlanPastEntry) => Promise<boolean> }) {
+    const [values, setValues] = React.useState<Record<PastEntryKey, string>>({ income: "", expense: "", investment: "", cash: "", loan: "" })
+    const [saving, setSaving] = React.useState(false)
+    React.useEffect(() => {
+        if (!target) return
+        setValues({
+            income: yenToManInput(target.entry.income ?? null),
+            expense: yenToManInput(target.entry.expense ?? null),
+            investment: yenToManInput(target.entry.investment ?? null),
+            cash: yenToManInput(target.entry.cash ?? null),
+            loan: yenToManInput(target.entry.loan ?? null),
+        })
+    }, [target])
+    const save = async (entry: LifePlanPastEntry) => {
+        if (!target) return
+        setSaving(true)
+        try {
+            if (await onSave(target.year, entry)) onClose()
+        } finally {
+            setSaving(false)
+        }
+    }
+    const submit = () => {
+        const entry: LifePlanPastEntry = {}
+        for (const key of PAST_ENTRY_KEYS) {
+            if (values[key].trim() === "") continue
+            const yen = manToYen(values[key])
+            if (yen == null || yen < 0) return void fail("金額は0以上の数字（万円）で入力してください")
+            entry[key] = yen
+        }
+        void save(entry)
+    }
+    const autoText = (key: PastEntryKey): string | undefined => {
+        const v = key === "investment" || key === "cash" || key === "loan" ? target?.auto?.[key] : null
+        return v == null ? undefined : `自動集計: ${formatManYen(v)}`
+    }
+    return (
+        <Dialog open={target != null} onOpenChange={(next) => !next && onClose()}>
+            <DialogContent className="sm:max-w-sm">
+                <DialogHeader>
+                    <DialogTitle>{target?.year}年の実績を入力</DialogTitle>
+                    <DialogDescription>単位は万円です。入れた項目は資産の記録・家計簿の自動集計より優先します。空欄の項目は自動集計のままです</DialogDescription>
+                </DialogHeader>
+                <div className="grid grid-cols-1 gap-3">
+                    {PAST_FIELDS.map((f) => (
+                        <Field key={f.key} label={f.label} hint={[autoText(f.key), f.hint].filter(Boolean).join("／") || undefined}>
+                            <NumberInput value={values[f.key]} onChange={(v) => setValues((o) => ({ ...o, [f.key]: v }))} suffix="万円" decimal ariaLabel={`${f.label}（万円）`} />
+                        </Field>
+                    ))}
+                </div>
+                <DialogFooter className="gap-2">
+                    {target && Object.keys(target.entry).length > 0 && (
+                        <Button variant="ghost" className="sm:mr-auto" onClick={() => void save({})} disabled={saving}>
+                            手入力を消す
                         </Button>
                     )}
                     <Button variant="outline" onClick={onClose} disabled={saving}>

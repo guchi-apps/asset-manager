@@ -134,7 +134,14 @@ export interface LifePlanData {
      * 計算値の代わりにその年・項目の値として使う（昇給・物価連動は掛けない）。年は西暦で持ち、生年を変えても動かさない
      */
     cellOverrides: Record<string, Record<string, number>>
+    /** 過去の年の実績を手で入れた値（円）。`西暦年 → 項目`。入れた項目は資産の記録・家計簿の自動集計より優先する */
+    pastEntries: Record<string, LifePlanPastEntry>
 }
+
+/** 過去の年の実績の項目。借入は正の値。入れていない項目は含めない */
+export const PAST_ENTRY_KEYS = ["income", "expense", "investment", "cash", "loan"] as const
+export type PastEntryKey = (typeof PAST_ENTRY_KEYS)[number]
+export type LifePlanPastEntry = Partial<Record<PastEntryKey, number>>
 
 export const DEFAULT_LIFE_PLAN: LifePlanData = {
     endAge: 95,
@@ -150,6 +157,7 @@ export const DEFAULT_LIFE_PLAN: LifePlanData = {
     children: [],
     events: [],
     cellOverrides: {},
+    pastEntries: {},
 }
 
 /* ---------------- 子どもの費用の目安 ---------------- */
@@ -423,6 +431,23 @@ function normalizeCategoryIds(value: unknown): number[] | null {
     return [...new Set(ids)].slice(0, LIFE_PLAN_LIMITS.maxItems)
 }
 
+/** 手入力した過去の実績のうち、整数の西暦年・読める金額（0以上）だけ残す */
+function normalizePastEntries(value: unknown): Record<string, LifePlanPastEntry> {
+    if (!isRecord(value)) return {}
+    const result: Record<string, LifePlanPastEntry> = {}
+    for (const [year, entry] of Object.entries(value)) {
+        const y = Number(year)
+        if (!Number.isInteger(y) || y < LIFE_PLAN_LIMITS.minYear || y > LIFE_PLAN_LIMITS.maxYear || !isRecord(entry)) continue
+        const kept: LifePlanPastEntry = {}
+        for (const key of PAST_ENTRY_KEYS) {
+            const n = entry[key] == null || entry[key] === "" ? null : toNumber(entry[key])
+            if (n != null) kept[key] = normalizeAmount(n, false)
+        }
+        if (Object.keys(kept).length > 0) result[String(y)] = kept
+    }
+    return result
+}
+
 /**
  * DBのJSON・画面からの入力を、試算できる形へ揃える。読めない値は既定値に倒す。
  * #1768 より前の保存データ（昇給率・物価連動・住居・子どもが無い）もこのまま読める。
@@ -473,6 +498,7 @@ export function normalizeLifePlan(value: unknown, currentYear: number = new Date
         children,
         events: normalizeEvents(value.events),
         cellOverrides: normalizeCellOverrides(value.cellOverrides, { incomes, expenses, housing, children }),
+        pastEntries: normalizePastEntries(value.pastEntries),
     }
 }
 
@@ -752,11 +778,46 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
 /** 過去の年末の投資・現金・借入（実績）。キャッシュフロー表に灰色の列で並べる */
 export interface LifePlanActualPoint {
     year: number
-    investment: number
-    cash: number
+    /** 自動集計も手入力も無い項目は null */
+    investment: number | null
+    cash: number | null
     /** 借入（クレジットカード含む）。正の値 */
-    loan: number
-    netWorth: number
+    loan: number | null
+    netWorth: number | null
+    /** 年間の収入・支出。手入力したときだけ値が入る */
+    income: number | null
+    expense: number | null
+    /** 手入力した値を使っている項目 */
+    manual: PastEntryKey[]
+}
+
+/** 資産の記録から集計した年末の値（手入力を重ねる前） */
+export type AutoActualPoint = Omit<LifePlanActualPoint, "income" | "expense" | "manual">
+
+/** 資産の記録の年末残高（自動集計）に、手入力した過去の実績を重ねる。手入力のある年は記録が無くても列に出す */
+export function mergePastActuals(
+    auto: readonly AutoActualPoint[],
+    entries: LifePlanData["pastEntries"],
+    currentYear: number,
+    maxYears: number = 3
+): LifePlanActualPoint[] {
+    const years = new Set<number>(auto.filter((a) => a.year < currentYear).map((a) => a.year))
+    for (const y of Object.keys(entries)) if (Number(y) < currentYear) years.add(Number(y))
+    return [...years]
+        .sort((a, b) => a - b)
+        .slice(-maxYears)
+        .map((year) => {
+            const a = auto.find((p) => p.year === year)
+            const e = entries[String(year)] ?? {}
+            const manual = PAST_ENTRY_KEYS.filter((k) => e[k] != null)
+            const investment = e.investment ?? a?.investment ?? null
+            const cash = e.cash ?? a?.cash ?? null
+            const loan = e.loan ?? a?.loan ?? null
+            const balanceEdited = e.investment != null || e.cash != null || e.loan != null
+            // 残高を手で変えたときは、3つがそろったときだけ純資産を出し直す（記録の純資産とずれるため）
+            const netWorth = balanceEdited ? (investment != null && cash != null && loan != null ? investment + cash - loan : null) : (a?.netWorth ?? null)
+            return { year, investment, cash, loan, netWorth, income: e.income ?? null, expense: e.expense ?? null, manual }
+        })
 }
 
 /** 資産の内訳の月次推移から、今年より前の各年の年末の値を最大 `maxYears` 年ぶん（古い順）取り出す */
@@ -764,8 +825,8 @@ export function yearEndActuals(
     points: readonly { year: number; isCurrent: boolean; values: { investment: number; emergency: number; savings: number; living: number; liability: number; creditCard: number }; netWorth: number }[],
     currentYear: number,
     maxYears: number = 3
-): LifePlanActualPoint[] {
-    const byYear = new Map<number, LifePlanActualPoint>()
+): AutoActualPoint[] {
+    const byYear = new Map<number, AutoActualPoint>()
     for (const p of points) {
         if (p.isCurrent || p.year >= currentYear) continue
         const v = p.values

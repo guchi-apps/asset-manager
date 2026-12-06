@@ -6,6 +6,7 @@ import WidgetKit
 ///
 /// ログインのCookieは WKWebView の中にしか無いので、WebView内で `fetch` を実行して結果を受け取る。
 /// 取得できなかったとき（未ログイン・307・503・通信不達）は、保存済みの値を消さずに残す。
+/// ログイン画面が表示されたとき（ログアウト・セッション失効）だけは、別アカウントの値が残らないよう消す。
 /// 保存先の名前は、ウィジェット側 `AssetSummary.swift` の `AssetSummaryShared` と同じにすること
 /// （`ios/scripts/check-consistency.mjs` が照合する）。
 @MainActor
@@ -22,6 +23,12 @@ final class WidgetSync {
 
     /// `force` が false のときは、前回の試行から `minimumInterval` 以内なら何もしない
     func sync(using webView: WKWebView, force: Bool = false) async {
+        // ログイン画面が表示されたら（ログアウト・セッション失効）、共有領域の集計を消す。
+        // 残すと、別のアカウントでログインし直すまで、前のアカウントの資産がウィジェットに出続ける
+        if let url = webView.url, AppConfig.isAppURL(url), url.path == "/login" {
+            clear()
+            return
+        }
         guard !isRunning else { return }
         if !force, let lastAttempt, Date().timeIntervalSince(lastAttempt) < Self.minimumInterval { return }
         // ログイン前の画面（/login など）では叩かない
@@ -49,6 +56,14 @@ final class WidgetSync {
         else { return }
 
         UserDefaults(suiteName: Self.appGroup)?.set(data, forKey: Self.summaryKey)
+        WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
+    }
+
+    /// 保存済みの集計を消してウィジェットを更新する。消す対象がないときは何もしない
+    private func clear() {
+        guard let defaults = UserDefaults(suiteName: Self.appGroup),
+              defaults.data(forKey: Self.summaryKey) != nil else { return }
+        defaults.removeObject(forKey: Self.summaryKey)
         WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
     }
 

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
     CellDialog,
+    PastActualDialog,
     ChildDialog,
     EventDialog,
     ExpenseDialog,
@@ -17,6 +18,7 @@ import {
     IncomeDialog,
     PremiseDialog,
     type CellTarget,
+    type PastTarget,
     type PremiseValues,
 } from "@/components/life-plan/life-plan-dialogs"
 import {
@@ -28,7 +30,10 @@ import {
     resolveHousingCategoryIds,
     simulateLifePlan,
     splitActualExpense,
+    mergePastActuals,
     type LifePlanActualPoint,
+    type LifePlanPastEntry,
+    type PastEntryKey,
     type LifePlanChild,
     type LifePlanData,
     type LifePlanEvent,
@@ -248,6 +253,9 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const [childTarget, setChildTarget] = React.useState<LifePlanChild | null | undefined>(undefined)
     const [eventTarget, setEventTarget] = React.useState<LifePlanEvent | null | undefined>(undefined)
     const [cellTarget, setCellTarget] = React.useState<CellTarget | null>(null)
+    const [pastTarget, setPastTarget] = React.useState<PastTarget | null>(null)
+    // 資産の記録の自動集計に、手入力した過去の実績を重ねる
+    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear), [data.pastActuals, plan.pastEntries, currentYear])
 
     const persist = async (next: { birthYear?: number | null; retirementAge?: number | null; plan?: LifePlanData }): Promise<boolean> => {
         const input = {
@@ -372,6 +380,18 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         return persist({ plan: { ...plan, cellOverrides } })
     }
 
+    /** 過去の実績の列を押して、その年の実績を入れる */
+    const editPast = (year: number) => {
+        const auto = data.pastActuals.find((p) => p.year === year)
+        setPastTarget({ year, auto: auto ? { investment: auto.investment, cash: auto.cash, loan: auto.loan } : null, entry: plan.pastEntries[String(year)] ?? {} })
+    }
+    const savePast = (year: number, entry: LifePlanPastEntry) => {
+        const pastEntries = { ...plan.pastEntries }
+        if (Object.keys(entry).length === 0) delete pastEntries[String(year)]
+        else pastEntries[String(year)] = entry
+        return persist({ plan: { ...plan, pastEntries } })
+    }
+
     const downloadCsv = () => {
         if (!sim) return
         // Excel で文字化けしないよう BOM を付ける
@@ -487,7 +507,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 />
             </div>
 
-            {sim && <CashflowTable sim={sim} past={birthYear != null ? data.pastActuals : []} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onEditCell={editCell} overrides={plan.cellOverrides} onDownload={downloadCsv} />}
+            {sim && <CashflowTable sim={sim} past={birthYear != null ? past : []} onEditPast={editPast} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onEditCell={editCell} overrides={plan.cellOverrides} onDownload={downloadCsv} />}
 
             <div className={cn("flex gap-1.5 overflow-x-auto pb-0.5 text-xs md:hidden", panelHidden("input"))} role="group" aria-label="入力する項目">
                 {INPUT_TABS.map((t) => (
@@ -682,6 +702,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 </SectionCard>
             </div>
 
+            <PastActualDialog target={pastTarget} onClose={() => setPastTarget(null)} onSave={savePast} />
             <CellDialog target={cellTarget} onClose={() => setCellTarget(null)} onSave={saveCell} />
 
             <PremiseDialog
@@ -839,6 +860,7 @@ function CashflowTable({
     className,
     onEditLine,
     onEditCell,
+    onEditPast,
     overrides,
     onDownload,
 }: {
@@ -851,6 +873,8 @@ function CashflowTable({
     onEditLine: (key: string) => void
     /** セルを押したとき（項目キー・項目名・行の位置） */
     onEditCell: (key: string, label: string, rowIndex: number) => void
+    /** 過去の実績の列を押したとき（西暦年） */
+    onEditPast: (year: number) => void
     /** 手入力したセル（項目キー → 西暦年 → 円） */
     overrides: LifePlanData["cellOverrides"]
     onDownload: () => void
@@ -861,12 +885,24 @@ function CashflowTable({
     const stick = "sticky left-0 z-10 border-r bg-card text-left max-md:w-24 max-md:min-w-24 max-md:max-w-24 max-md:whitespace-normal max-md:break-words"
     const pastClass = "bg-muted/50 text-muted-foreground"
     /** 過去の実績の列（灰色）。値が無い行は空欄 */
-    const pastCells = (render?: (p: LifePlanActualPoint) => number | null) =>
+    const pastCells = (render?: (p: LifePlanActualPoint) => number | null, manualKey?: PastEntryKey) =>
         past.map((p) => {
             const v = render ? render(p) : null
+            const manual = manualKey != null && p.manual.includes(manualKey)
             return (
-                <td key={`past-${p.year}`} className={cn("px-2 py-1 text-right", pastClass, v != null && v < 0 && "text-destructive")}>
-                    {v == null ? "" : manCell(v)}
+                <td key={`past-${p.year}`} className={cn("p-0 text-right", pastClass, v != null && v < 0 && "text-destructive")}>
+                    {render ? (
+                        <button
+                            type="button"
+                            className={cn("w-full px-2 py-1 text-right hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
+                            aria-label={`${p.year}年の実績を入力${manual ? "（手入力済み）" : ""}`}
+                            onClick={() => onEditPast(p.year)}
+                        >
+                            {v == null ? "" : manCell(v)}
+                        </button>
+                    ) : (
+                        <span className="block px-2 py-1">{v == null ? "" : manCell(v)}</span>
+                    )}
                 </td>
             )
         })
@@ -891,12 +927,12 @@ function CashflowTable({
             {openBlocks[id] && body}
         </>
     )
-    const flowRow = (label: string, value: (r: (typeof rows)[number], i: number) => number, opts: { past?: (p: LifePlanActualPoint) => number | null; tone?: "plain" | "total"; fill?: string; blankFuture?: boolean } = {}) => (
+    const flowRow = (label: string, value: (r: (typeof rows)[number], i: number) => number, opts: { past?: (p: LifePlanActualPoint) => number | null; pastKey?: PastEntryKey; tone?: "plain" | "total"; fill?: string; blankFuture?: boolean } = {}) => (
         <tr className={cn(opts.tone === "total" && "font-semibold", opts.fill)}>
             <th scope="row" className={cn(stick, "px-2 py-1 font-normal", opts.tone === "total" && "font-semibold")}>
                 {label}
             </th>
-            {pastCells(opts.past)}
+            {pastCells(opts.past, opts.pastKey)}
             {rows.map((r, i) => {
                 if (opts.blankFuture) return <td key={r.age} className={cn("px-2 py-1", colClass(r.age, i))} />
                 const v = value(r, i)
@@ -946,12 +982,12 @@ function CashflowTable({
             })}
         </tr>
     )
-    const totalRow = (label: string, value: (r: (typeof rows)[number]) => number, tone: "sum" | "balance" | "plain" = "sum") => (
+    const totalRow = (label: string, value: (r: (typeof rows)[number]) => number, tone: "sum" | "balance" | "plain" = "sum", pastValue?: (p: LifePlanActualPoint) => number | null, pastKey?: PastEntryKey) => (
         <tr className={cn(tone === "sum" && "font-semibold", tone === "balance" && "bg-indigo-50 font-bold dark:bg-indigo-950/60")}>
             <th scope="row" className={cn(stick, "px-2 py-1", tone === "balance" && "bg-indigo-50 dark:bg-indigo-950", tone === "plain" && "font-normal")}>
                 {label}
             </th>
-            {pastCells()}
+            {pastCells(pastValue, pastKey)}
             {rows.map((r, i) => {
                 const v = value(r)
                 return (
@@ -973,7 +1009,7 @@ function CashflowTable({
     return (
         <SectionCard
             title="キャッシュフロー表"
-            description="単位：万円。項目名を押すと項目の編集、数値を押すとその年だけの金額を変えられます（手入力した値はオレンジ色）。左右にスクロールすると最後の年まで続きます"
+            description="単位：万円。項目名を押すと項目の編集、数値を押すとその年だけの金額を変えられます（手入力した値はオレンジ色）。灰色の「実績」の列を押すと、過去の年の実績を入力できます。左右にスクロールすると最後の年まで続きます"
             className={className}
             action={
                 <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs max-md:hidden" onClick={onDownload}>
@@ -994,8 +1030,10 @@ function CashflowTable({
                                 </th>
                                 {past.map((p) => (
                                     <th key={`past-${p.year}`} scope="col" className={cn("px-2 py-1 text-right font-normal", pastClass)}>
-                                        {p.year}
-                                        <span className="ml-1 text-[10px]">実績</span>
+                                        <button type="button" className="underline-offset-2 hover:underline" onClick={() => onEditPast(p.year)} aria-label={`${p.year}年の実績を入力`}>
+                                            {p.year}
+                                            <span className="ml-1 text-[10px]">実績</span>
+                                        </button>
                                     </th>
                                 ))}
                                 {rows.map((r, i) => (
@@ -1050,11 +1088,11 @@ function CashflowTable({
                         <tbody>
                             {section("収入")}
                             {lines.filter((l) => l.group === "income").map(lineRow)}
-                            {totalRow("収入計", (r) => r.income)}
+                            {totalRow("収入計", (r) => r.income, "sum", (p) => p.income, "income")}
                             {section("支出")}
                             {lines.filter((l) => l.group === "expense").map(lineRow)}
-                            {totalRow("支出計", (r) => r.expense)}
-                            {totalRow("年間収支", (r) => r.income - r.expense)}
+                            {totalRow("支出計", (r) => r.expense, "sum", (p) => p.expense, "expense")}
+                            {totalRow("年間収支", (r) => r.income - r.expense, "sum", (p) => (p.income != null && p.expense != null ? p.income - p.expense : null))}
                             {block(
                                 "loan",
                                 "借入金",
@@ -1063,7 +1101,7 @@ function CashflowTable({
                                     {flowRow("借入（住宅購入）", (r) => r.borrowed)}
                                     {flowRow("返済（元本）", (r) => r.repaid)}
                                     {flowRow("住宅ローンの利息（住居費に含む）", (r) => r.interest)}
-                                    {flowRow("期末残高", (r) => r.loan, { past: (p) => p.loan, tone: "total" })}
+                                    {flowRow("期末残高", (r) => r.loan, { past: (p) => p.loan, pastKey: "loan", tone: "total" })}
                                 </>
                             )}
                             {block(
@@ -1073,7 +1111,7 @@ function CashflowTable({
                                     {flowRow("期初評価額", (_r, i) => prev(i, "investment"))}
                                     {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested)}
                                     {flowRow("運用益", (r) => r.gain)}
-                                    {flowRow("期末評価額", (r) => r.investment, { past: (p) => p.investment, tone: "total" })}
+                                    {flowRow("期末評価額", (r) => r.investment, { past: (p) => p.investment, pastKey: "investment", tone: "total" })}
                                 </>
                             )}
                             {block(
@@ -1084,7 +1122,7 @@ function CashflowTable({
                                     {flowRow("年間収支", (r) => r.income - r.expense)}
                                     {flowRow("投資へ積立", (r) => -r.invested)}
                                     {flowRow("借入の元本返済", (r) => -r.repaid)}
-                                    {flowRow("期末", (r) => r.cash, { past: (p) => p.cash, tone: "total" })}
+                                    {flowRow("期末", (r) => r.cash, { past: (p) => p.cash, pastKey: "cash", tone: "total" })}
                                 </>
                             )}
                             {block(
