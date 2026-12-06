@@ -112,8 +112,8 @@ interface ChartPoint {
 
 /** グラフの左端の年齢。シミュレーションの開始がこれより後でも、ここから軸を始める */
 const CHART_START_AGE = 25
-/** スマホで画面幅に収める年数。これより長い期間は横スクロールで見る */
-const CHART_MOBILE_VISIBLE_YEARS = 50
+/** スマホでの1年あたりの幅（px）。棒が細くならない幅にして、はみ出る分は横スクロールで見る */
+const CHART_MOBILE_YEAR_WIDTH = 28
 
 function ChartTooltip({ active, payload }: { active?: boolean; payload?: { payload: ChartPoint }[] }) {
     const p = payload?.[0]?.payload
@@ -267,7 +267,12 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const [cellTarget, setCellTarget] = React.useState<CellTarget | null>(null)
     const [pastTarget, setPastTarget] = React.useState<PastTarget | null>(null)
     // 資産の記録の自動集計に、手入力した過去の実績を重ねる
-    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear, PAST_YEARS, data.ledgerYears), [data.pastActuals, data.ledgerYears, plan.pastEntries, currentYear])
+    // 年額を空にした（家計簿の実績を使う）最初の支出項目が「生活費」。過去の列では支出計から他の行を引いた残りを入れる（#1849）
+    const livingKey = React.useMemo(() => {
+        const living = plan.expenses.find((x) => x.amount == null)
+        return living ? `expense:${living.id}` : undefined
+    }, [plan.expenses])
+    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear, PAST_YEARS, data.ledgerYears, livingKey), [data.pastActuals, data.ledgerYears, plan.pastEntries, currentYear, livingKey])
 
     const persist = async (next: { birthYear?: number | null; retirementAge?: number | null; plan?: LifePlanData }): Promise<boolean> => {
         const input = {
@@ -330,7 +335,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         return [...blanks, ...points]
     }, [sim])
     // スマホでは50年分が画面幅に収まる幅で描き、これを超える期間は横スクロールで見る
-    const chartScrollWidth = `${Math.max(100, (chartData.length / CHART_MOBILE_VISIBLE_YEARS) * 100)}%`
+    const chartScrollWidth = `${chartData.length * CHART_MOBILE_YEAR_WIDTH}px`
 
     const premise: PremiseValues = React.useMemo(
         () => ({
@@ -516,14 +521,38 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。● はイベントのある年" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
                             <div>
-                                <div className="overflow-x-auto md:overflow-visible">
+                                <div className="flex">
+                                <div className="flex w-[52px] shrink-0 flex-col" aria-hidden="true">
+                                    <div className="h-40 md:h-52">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <ComposedChart data={chartData} margin={{ top: 8, right: 0, left: 0, bottom: 0 }}>
+                                                <XAxis dataKey="age" hide />
+                                                <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
+                                                <Line dataKey="資産残高" isAnimationActive={false} stroke="none" dot={false} />
+                                                <ReferenceLine y={0} stroke="none" />
+                                            </ComposedChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                    <div className="h-32 md:h-40">
+                                        <ResponsiveContainer width="100%" height="100%">
+                                            <ComposedChart data={chartData} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+                                                <XAxis dataKey="age" tick={false} axisLine={false} tickLine={false} />
+                                                <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
+                                                <Bar dataKey="収入" isAnimationActive={false} fill="none" />
+                                                <Bar dataKey="支出" isAnimationActive={false} fill="none" />
+                                                <ReferenceLine y={0} stroke="none" />
+                                            </ComposedChart>
+                                        </ResponsiveContainer>
+                                    </div>
+                                </div>
+                                <div className="min-w-0 flex-1 overflow-x-auto md:overflow-visible">
                                 <div className="flex flex-col max-md:w-[var(--chart-w)]" style={{ "--chart-w": chartScrollWidth } as React.CSSProperties}>
                                 <div className="h-40 md:h-52">
                                     <ResponsiveContainer width="100%" height="100%">
                                         <ComposedChart data={chartData} syncId="life-plan-chart" margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                                             <CartesianGrid vertical={false} strokeOpacity={0.3} />
                                             <XAxis dataKey="age" hide />
-                                            <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
+                                            <YAxis hide />
                                             <Tooltip cursor={{ stroke: "currentColor", strokeOpacity: 0.3 }} content={() => null} />
                                             {retirementAge != null && (
                                                 <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" label={{ value: "退職", fontSize: 10, position: "insideTopRight" }} />
@@ -535,10 +564,10 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                 </div>
                                 <div className="h-32 md:h-40">
                                     <ResponsiveContainer width="100%" height="100%">
-                                        <ComposedChart data={chartData} syncId="life-plan-chart" margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+                                        <ComposedChart data={chartData} syncId="life-plan-chart" margin={{ top: 4, right: 8, left: 0, bottom: 0 }} barCategoryGap="12%" barGap={1}>
                                             <CartesianGrid vertical={false} strokeOpacity={0.3} />
                                             <XAxis dataKey="age" tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v}歳`} interval="preserveStartEnd" minTickGap={16} />
-                                            <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
+                                            <YAxis hide />
                                             <Tooltip
                                                 cursor={{ fill: "currentColor", fillOpacity: 0.08 }}
                                                 content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: ChartPoint }[] | undefined} />}
@@ -554,6 +583,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                                 ))}
                                         </ComposedChart>
                                     </ResponsiveContainer>
+                                </div>
                                 </div>
                                 </div>
                                 </div>
@@ -1061,7 +1091,7 @@ function CashflowTable({
                 : line.key === salaryLineKey
                   ? pastCells(line.label, (p) => p.salary, { kind: "entry", key: "salary" })
                   : line.group === "expense"
-                  ? pastCells(line.label, (p) => p.lines[line.key] ?? null, { kind: "line", key: line.key })
+                  ? pastCells(line.label, (p) => p.lines[line.key] ?? p.autoLines[line.key] ?? null, { kind: "line", key: line.key })
                   : pastCells(line.label)}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
@@ -1225,8 +1255,8 @@ function CashflowTable({
                                 "借入金",
                                 <>
                                     {flowRow("期初残高", (_r, i) => prev(i, "loan"))}
-                                    {flowRow("借入", (r) => r.borrowed, { cellKey: "flow:borrowed" })}
-                                    {flowRow("返済（元本）", (r) => r.repaid, { cellKey: "flow:repaid" })}
+                                    {flowRow("借入", (r) => r.borrowed, { past: (p) => p.borrowed, pastKey: "borrowed", cellKey: "flow:borrowed" })}
+                                    {flowRow("返済（元本）", (r) => r.repaid, { past: (p) => p.repaid, pastKey: "repaid", cellKey: "flow:repaid" })}
                                     {flowRow("利息", (r) => r.interest)}
                                     {flowRow("年度末残高", (r) => r.loan, { past: (p) => p.loan, pastKey: "loan", tone: "total", cellKey: "flow:loanEnd" })}
                                 </>
@@ -1236,9 +1266,9 @@ function CashflowTable({
                                 "投資",
                                 <>
                                     {flowRow("期初評価額", (_r, i) => prev(i, "investment"))}
-                                    {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested, { cellKey: "flow:invested" })}
+                                    {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested, { past: (p) => p.invested, pastKey: "invested", cellKey: "flow:invested" })}
                                     {flowRow("投資額（期初評価額＋積立）", (r) => r.investAmount, { fill: "bg-sky-50 dark:bg-sky-950/40" })}
-                                    {flowRow("運用益（損益）", (r) => r.gain, { cellKey: "flow:gain" })}
+                                    {flowRow("運用益（損益）", (r) => r.gain, { past: (p) => p.gain, pastKey: "gain", cellKey: "flow:gain" })}
                                     {flowRow("年度末評価額（投資額＋運用益）", (r) => r.investment, { past: (p) => p.investment, pastKey: "investment", tone: "total", cellKey: "flow:investmentEnd" })}
                                 </>
                             )}
