@@ -117,6 +117,10 @@ export interface LifePlanData {
     inflationRate: number
     /** 住居費とみなす家計簿の大分類。null なら名前に「住」を含む大分類 */
     housingCategoryIds: number[] | null
+    /** 毎年の投資の積立額（円）。null なら自動（現在の現金を下限に、超えた余剰を投資へ回し、足りなければ投資を取り崩す） */
+    annualInvestment: number | null
+    /** 現在の借入の年間返済額（元本・円）。0なら残高を据え置く */
+    debtRepayment: number
     incomes: LifePlanIncome[]
     expenses: LifePlanExpense[]
     housing: LifePlanHousing[]
@@ -130,6 +134,8 @@ export const DEFAULT_LIFE_PLAN: LifePlanData = {
     returnRate: 3,
     inflationRate: 1,
     housingCategoryIds: null,
+    annualInvestment: null,
+    debtRepayment: 0,
     incomes: [],
     expenses: [],
     housing: [],
@@ -422,6 +428,8 @@ export function normalizeLifePlan(value: unknown, currentYear: number = new Date
         returnRate: normalizeRate(value.returnRate, DEFAULT_LIFE_PLAN.returnRate),
         inflationRate: normalizeRate(value.inflationRate, DEFAULT_LIFE_PLAN.inflationRate),
         housingCategoryIds: normalizeCategoryIds(value.housingCategoryIds),
+        annualInvestment: value.annualInvestment == null || value.annualInvestment === "" ? null : normalizeAmount(toNumber(value.annualInvestment), false),
+        debtRepayment: normalizeAmount(toNumber(value.debtRepayment), false),
         incomes: normalizeIncomes(value.incomes),
         expenses: normalizeExpenses(value.expenses),
         housing: normalizeHousing(value.housing, endAge),
@@ -451,8 +459,22 @@ export interface LifePlanRow {
     expense: number
     /** 運用益（前年末資産がプラスのときだけ） */
     gain: number
-    /** 年末の資産 */
+    /** 年末の純資産（投資＋現金−借入。家は資産に載せない） */
     balance: number
+    /** 年末の投資の評価額 */
+    investment: number
+    /** 年末の現金・預金 */
+    cash: number
+    /** 年末の借入の残高（正の値） */
+    loan: number
+    /** その年に借りた額（住宅購入のローン） */
+    borrowed: number
+    /** その年の返済のうち元本（現在の借入・住宅ローン）。支出には入れず、現金と借入が同額減る */
+    repaid: number
+    /** その年の住宅ローンの利息（住居費の支出に含む） */
+    interest: number
+    /** 現金から投資へ移した額（マイナスは投資の取り崩し） */
+    invested: number
     /** その年のイベントの名前（住宅購入を含む） */
     events: string[]
     /** 項目ごとの金額（`LifePlanLine.key` → 円） */
@@ -461,8 +483,17 @@ export interface LifePlanRow {
     childAges: (number | null)[]
 }
 
+export interface LifePlanStart {
+    investment: number
+    cash: number
+    /** 借入の残高（正の値） */
+    loan: number
+}
+
 export interface LifePlanSimulation {
     startAge: number
+    /** 試算の起点（今年の期初）の投資・現金・借入 */
+    start: LifePlanStart
     lines: LifePlanLine[]
     rows: LifePlanRow[]
     /** 退職年齢の年の行。退職年齢が無い・範囲外なら null */
@@ -480,6 +511,8 @@ export interface SimulateInput {
     currentYear: number
     /** 計画の起点の資産が null のときに使う値（実績の純資産） */
     fallbackAssets: number | null
+    /** いまの投資・現金・借入の実績（資産の記録）。無ければ起点の資産をすべて投資として扱う */
+    startActual?: LifePlanStart | null
     /** 支出の年額が null の項目に使う値（家計簿の生活費の実績） */
     actualLiving?: number | null
     plan: LifePlanData
@@ -489,29 +522,50 @@ function pct(rate: number): string {
     return `${Math.round(rate * 100) / 100}%`
 }
 
-/** 住居のその年の費用と、その年に購入があるか */
-function housingCostAt(h: LifePlanHousing, age: number, priceFactor: number): { cost: number; purchase: boolean } {
-    if (h.kind === "rent") return { cost: h.fromAge <= age && age <= h.toAge ? h.monthlyRent * 12 : 0, purchase: false }
-    let cost = 0
-    const purchase = age === h.fromAge
-    const principal = Math.max(0, h.price - h.downPayment)
-    if (purchase) {
-        cost += h.downPayment + (h.price * h.costRate) / 100
-        if (h.loanYears === 0) cost += principal
+/** 起点の資産（純資産）を投資・現金・借入に分ける。実績があれば借入はそのまま、入力した純資産は実績の投資:現金の比率で按分する */
+export function resolveStart(plan: Pick<LifePlanData, "currentAssets">, fallbackAssets: number | null, actual: LifePlanStart | null | undefined): LifePlanStart {
+    if (plan.currentAssets == null) {
+        if (actual) return { investment: actual.investment, cash: actual.cash, loan: actual.loan }
+        return { investment: fallbackAssets ?? 0, cash: 0, loan: 0 }
     }
-    if (h.loanYears > 0 && h.fromAge <= age && age < h.fromAge + h.loanYears) cost += annualLoanPayment(principal, h.loanRate, h.loanYears)
-    if (h.fromAge <= age && age <= h.toAge) cost += h.upkeep * priceFactor
-    return { cost, purchase }
+    if (!actual) return { investment: plan.currentAssets, cash: 0, loan: 0 }
+    const total = plan.currentAssets + actual.loan
+    const base = actual.investment + actual.cash
+    if (base <= 0) return { investment: total, cash: 0, loan: actual.loan }
+    const cash = Math.round((total * actual.cash) / base)
+    return { investment: total - cash, cash, loan: actual.loan }
 }
 
-/** 今年から最終年齢の年まで、1年ごとに項目別の収支と年末資産を出す */
+/** 元利均等のローンを1年（12か月）進める。返済は月次で、利息は残高にその月の月利を掛ける */
+function stepLoanYear(balance: number, annualRatePercent: number, monthlyPayment: number): { balance: number; interest: number; principal: number } {
+    const r = annualRatePercent / 100 / 12
+    let bal = balance
+    let interest = 0
+    let principal = 0
+    for (let m = 0; m < 12 && bal > 0.5; m++) {
+        const i = bal * r
+        const p = Math.min(bal, monthlyPayment - i)
+        interest += i
+        principal += p
+        bal -= p
+    }
+    return { balance: Math.max(0, bal), interest, principal }
+}
+
+/** 今年から最終年齢の年まで、1年ごとに項目別の収支と年末の投資・現金・借入を出す */
 export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
     const { birthYear, retirementAge, currentYear, plan } = input
     const startAge = currentYear - birthYear
     const growth = plan.returnRate / 100
     const inflation = plan.inflationRate / 100
     const actualLiving = input.actualLiving ?? 0
-    let balance = plan.currentAssets ?? input.fallbackAssets ?? 0
+    const start = resolveStart(plan, input.fallbackAssets, input.startActual)
+    let investment = start.investment
+    let cash = start.cash
+    let existingLoan = start.loan
+    // 自動のとき、現金はいまの額を下限にし、超えた分を投資へ回す
+    const cashFloor = Math.max(0, start.cash)
+    const houseLoans = new Map<string, number>()
 
     const lines: LifePlanLine[] = [
         ...plan.incomes.map((s) => ({ key: `income:${s.id}`, label: s.name, group: "income" as const, note: s.growthRate !== 0 ? `昇給${pct(s.growthRate)}` : undefined })),
@@ -542,12 +596,37 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
         }
         const events = plan.events.filter((e) => e.age === age)
         const eventNames = events.map((e) => e.name)
+        let borrowed = 0
+        let repaid = 0
+        let interest = 0
         if (plan.housing.length > 0) {
             let housing = 0
             for (const h of plan.housing) {
-                const { cost, purchase } = housingCostAt(h, age, priceFactor)
-                housing += cost
-                if (purchase) eventNames.push("住宅購入")
+                if (h.kind === "rent") {
+                    housing += h.fromAge <= age && age <= h.toAge ? h.monthlyRent * 12 : 0
+                    continue
+                }
+                const principal = Math.max(0, h.price - h.downPayment)
+                if (age === h.fromAge) {
+                    // 頭金・諸費用は現金から。ローンの元本は購入代金として直接払われる（現金は動かない）
+                    housing += h.downPayment + (h.price * h.costRate) / 100
+                    if (h.loanYears === 0) housing += principal
+                    else {
+                        borrowed += principal
+                        houseLoans.set(h.id, principal)
+                    }
+                    eventNames.push("住宅購入")
+                }
+                const bal = houseLoans.get(h.id) ?? 0
+                if (h.loanYears > 0 && bal > 0 && h.fromAge <= age && age < h.fromAge + h.loanYears) {
+                    const monthly = annualLoanPayment(principal, h.loanRate, h.loanYears) / 12
+                    const step = stepLoanYear(bal, h.loanRate, monthly)
+                    houseLoans.set(h.id, step.balance)
+                    interest += step.interest
+                    repaid += step.principal
+                    housing += step.interest
+                }
+                if (h.fromAge <= age && age <= h.toAge) housing += h.upkeep * priceFactor
             }
             values.housing = housing
         }
@@ -563,14 +642,59 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
         for (const key of Object.keys(values)) values[key] = Math.round(values[key])
         const income = lines.filter((l) => l.group === "income").reduce((sum, l) => sum + (values[l.key] ?? 0), 0)
         const expense = lines.filter((l) => l.group === "expense").reduce((sum, l) => sum + (values[l.key] ?? 0), 0)
-        const gain = balance > 0 ? balance * growth : 0
-        balance = Math.round(balance + gain + income - expense)
-        rows.push({ year, age, income, expense, gain: Math.round(gain), balance, events: eventNames, values, childAges })
+
+        // 現在の借入の返済（元本）。残高を超えては返さない
+        const existingRepay = Math.min(existingLoan, plan.debtRepayment)
+        existingLoan -= existingRepay
+        repaid += existingRepay
+
+        // 運用益は投資にだけ付く。収支・返済は現金で受け、積立額（自動は下限超過分）だけ投資へ移す
+        const gain = investment > 0 ? investment * growth : 0
+        investment += gain
+        cash += income - expense - repaid
+        let invested: number
+        if (plan.annualInvestment != null) {
+            invested = plan.annualInvestment
+            cash -= invested
+            investment += invested
+            if (cash < 0) {
+                // 現金が足りなければ投資を取り崩して0に戻す
+                investment += cash
+                invested += cash
+                cash = 0
+            }
+        } else {
+            invested = cash - cashFloor
+            investment += invested
+            cash = cashFloor
+        }
+        const loan = Math.round(existingLoan + [...houseLoans.values()].reduce((sum, v) => sum + v, 0))
+        investment = Math.round(investment)
+        cash = Math.round(cash)
+        rows.push({
+            year,
+            age,
+            income,
+            expense,
+            gain: Math.round(gain),
+            balance: investment + cash - loan,
+            investment,
+            cash,
+            loan,
+            borrowed: Math.round(borrowed),
+            repaid: Math.round(repaid),
+            interest: Math.round(interest),
+            invested: Math.round(invested),
+            events: eventNames,
+            values,
+            childAges,
+        })
     }
 
     const peak = rows.reduce<LifePlanRow | null>((best, row) => (best == null || row.balance > best.balance ? row : best), null)
     return {
         startAge,
+        start,
         lines,
         rows,
         atRetirement: retirementAge == null ? null : rows.find((r) => r.age === retirementAge) ?? null,
@@ -578,6 +702,40 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
         last: rows.at(-1) ?? null,
         depletion: rows.find((r) => r.balance < 0) ?? null,
     }
+}
+
+/* ---------------- 過去の実績（資産の記録の年末残高） ---------------- */
+
+/** 過去の年末の投資・現金・借入（実績）。キャッシュフロー表に灰色の列で並べる */
+export interface LifePlanActualPoint {
+    year: number
+    investment: number
+    cash: number
+    /** 借入（クレジットカード含む）。正の値 */
+    loan: number
+    netWorth: number
+}
+
+/** 資産の内訳の月次推移から、今年より前の各年の年末の値を最大 `maxYears` 年ぶん（古い順）取り出す */
+export function yearEndActuals(
+    points: readonly { year: number; isCurrent: boolean; values: { investment: number; emergency: number; savings: number; living: number; liability: number; creditCard: number }; netWorth: number }[],
+    currentYear: number,
+    maxYears: number = 3
+): LifePlanActualPoint[] {
+    const byYear = new Map<number, LifePlanActualPoint>()
+    for (const p of points) {
+        if (p.isCurrent || p.year >= currentYear) continue
+        const v = p.values
+        // 同じ年は後ろ（期間末が遅い）の点で上書きする
+        byYear.set(p.year, {
+            year: p.year,
+            investment: Math.round(v.investment),
+            cash: Math.round(v.emergency + v.savings + v.living),
+            loan: Math.round(v.liability + v.creditCard),
+            netWorth: Math.round(p.netWorth),
+        })
+    }
+    return [...byYear.values()].sort((a, b) => a.year - b.year).slice(-maxYears)
 }
 
 /* ---------------- 実績との比較 ---------------- */
@@ -596,6 +754,8 @@ export interface LedgerPeriodTotals {
     /** 特別な支出（実績の支出からは除く） */
     expenseSpecial: number
     expenseByCategory: readonly LedgerCategoryTotal[]
+    /** `expenseByCategory` のうち特別な支出の分（実績の大分類別の額からも除く） */
+    expenseSpecialByCategory?: readonly LedgerCategoryTotal[]
 }
 
 /**
@@ -619,6 +779,13 @@ export function aggregateLedgerActuals(periods: readonly LedgerPeriodTotals[]): 
             const key = c.id == null ? "none" : String(c.id)
             const current = byCategory.get(key) ?? { id: c.id, name: c.name, amount: 0 }
             current.amount += c.amount
+            byCategory.set(key, current)
+        }
+        // 総額（expense）は特別な支出を除いているので、大分類別も同じ基準にそろえる
+        for (const c of p.expenseSpecialByCategory ?? []) {
+            const key = c.id == null ? "none" : String(c.id)
+            const current = byCategory.get(key) ?? { id: c.id, name: c.name, amount: 0 }
+            current.amount -= c.amount
             byCategory.set(key, current)
         }
     }
@@ -701,7 +868,12 @@ export function lifePlanCsv(sim: LifePlanSimulation, childNames: readonly string
         ["支出計", ...sim.rows.map((r) => man(r.expense))],
         ["年間収支", ...sim.rows.map((r) => man(r.income - r.expense))],
         ["運用益", ...sim.rows.map((r) => man(r.gain))],
-        ["年末資産", ...sim.rows.map((r) => man(r.balance))],
+        ["借入の期末残高", ...sim.rows.map((r) => man(r.loan))],
+        ["借入の元本返済", ...sim.rows.map((r) => man(r.repaid))],
+        ["投資への積立", ...sim.rows.map((r) => man(r.invested))],
+        ["投資の期末評価額", ...sim.rows.map((r) => man(r.investment))],
+        ["現金の期末残高", ...sim.rows.map((r) => man(r.cash))],
+        ["年末資産（純資産）", ...sim.rows.map((r) => man(r.balance))],
     ]
     return out.map((cols) => cols.map(esc).join(",")).join("\n")
 }

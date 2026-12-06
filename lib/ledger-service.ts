@@ -101,6 +101,8 @@ export interface LedgerAccountView {
     rewardEnabled: boolean
     rewardStartMonth: number | null
     rewardTarget: number
+    /** 達成でもらえる特典の内容（#1783）。未入力は null */
+    rewardBenefit: string | null
     /** 集計している口座の、今の年度の進捗。集計しない口座は null */
     reward: RewardProgress | null
     /** ポイントの自動計算の設定（種類がポイントの口座だけ）。貯まる元の口座・開始日・還元率（bp）・付与までの日数 */
@@ -424,6 +426,7 @@ function toAccountView(
         rewardEnabled: a.rewardEnabled,
         rewardStartMonth: a.rewardStartMonth,
         rewardTarget: a.rewardTarget,
+        rewardBenefit: a.rewardBenefit,
         reward: rewards.get(a.id) ?? null,
         pointSourceAccountId: a.pointSourceAccountId,
         pointStartDate: a.pointStartDate,

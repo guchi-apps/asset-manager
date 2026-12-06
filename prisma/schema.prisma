@@ -1367,6 +1367,8 @@ model LedgerAccount {
   rewardStartMonth Int?
   /// 特典の目標額（円）。既定は100万円
   rewardTarget     Int               @default(1000000)
+  /// 目標を達成したときにもらえる特典の内容（Issue #1783。例: 10,000ポイント・5,000マイル）。未入力は null
+  rewardBenefit    String?           @db.VarChar(30)
   /// ポイントの自動計算（PayPayポイントなど）。種類がポイントの口座だけが持つ。ポイントが貯まる元の口座（PayPayなど）。
   /// 口座の削除・結合で外す・付け替えるため外部キーは張らない（`lib/ledger-service.ts`）。設定済みで開始日があれば自動計算する
   pointSourceAccountId Int?

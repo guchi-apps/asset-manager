@@ -116,7 +116,8 @@ export function checkConsistency() {
   }
 
   // ロック画面ウィジェット（#1205）。タップ先のURLは、アプリが受けるスキーム・ホストと一致させる
-  const widget = read("ios/AssetManagerWidget/AssetManagerWidget.swift");
+  // 表示のビューは AssetManagerWidgetViews.swift へ分けてある（#1787）
+  const widget = read("ios/AssetManagerWidget/AssetManagerWidgetViews.swift");
   const ledgerAddHost = appConfig.match(/ledgerAddHost = "([^"]+)"/)?.[1];
   if (!ledgerAddHost || !widget.includes(`"${swiftScheme}://${ledgerAddHost}"`)) {
     problems.push(`ウィジェットのタップ先が ${swiftScheme}://${ledgerAddHost} ではありません`);

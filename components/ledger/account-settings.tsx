@@ -99,7 +99,7 @@ import {
 } from "@/lib/ledger-points"
 import { POINT_DEFAULT_BASE_LAG_DAYS, POINT_DEFAULT_BONUS_LAG_DAYS, POINT_DEFAULT_RATE_BP } from "@/lib/point-accrual"
 import type { ZaimPoint } from "@/lib/zaim-aide"
-import { REWARD_DEFAULT_TARGET } from "@/lib/card-reward"
+import { REWARD_BENEFIT_MAX_LENGTH, REWARD_DEFAULT_TARGET } from "@/lib/card-reward"
 import { MileagePointCard } from "@/components/ledger/mileage-progress"
 import { RewardProgressBar } from "@/components/ledger/reward-progress"
 import { cn } from "@/lib/utils"
@@ -1091,6 +1091,7 @@ function AccountFormDialog({
     const [rewardEnabled, setRewardEnabled] = React.useState(false)
     const [rewardStartMonth, setRewardStartMonth] = React.useState<string>(NONE)
     const [rewardTarget, setRewardTarget] = React.useState(String(REWARD_DEFAULT_TARGET))
+    const [rewardBenefit, setRewardBenefit] = React.useState("")
     const [pointSourceId, setPointSourceId] = React.useState<string>(NONE)
     const [pointStartDate, setPointStartDate] = React.useState(defaultOpeningDate)
     const [pointRatePercent, setPointRatePercent] = React.useState(String(POINT_DEFAULT_RATE_BP / 100))
@@ -1115,6 +1116,7 @@ function AccountFormDialog({
         setRewardEnabled(account?.rewardEnabled ?? false)
         setRewardStartMonth(account?.rewardStartMonth != null ? String(account.rewardStartMonth) : NONE)
         setRewardTarget(String(account?.rewardTarget ?? REWARD_DEFAULT_TARGET))
+        setRewardBenefit(account?.rewardBenefit ?? "")
         setPointSourceId(account?.pointSourceAccountId != null ? String(account.pointSourceAccountId) : NONE)
         setPointStartDate(account?.pointStartDate ?? defaultOpeningDate)
         setPointRatePercent(String((account?.pointRateBp ?? POINT_DEFAULT_RATE_BP) / 100))
@@ -1167,6 +1169,7 @@ function AccountFormDialog({
             rewardEnabled: kind === "CARD" && rewardEnabled,
             rewardStartMonth: rewardStartMonth === NONE ? null : rewardStartMonth,
             rewardTarget,
+            rewardBenefit,
             pointSourceAccountId: kind === "POINT" && pointSourceId !== NONE ? pointSourceId : null,
             pointStartDate,
             pointRatePercent,
@@ -1300,9 +1303,11 @@ function AccountFormDialog({
                             enabled={rewardEnabled}
                             startMonth={rewardStartMonth}
                             target={rewardTarget}
+                            benefit={rewardBenefit}
                             onEnabled={setRewardEnabled}
                             onStartMonth={setRewardStartMonth}
                             onTarget={setRewardTarget}
+                            onBenefit={setRewardBenefit}
                         />
                     )}
                     {kind === "POINT" && (
@@ -1858,16 +1863,20 @@ function CardRewardFields({
     enabled,
     startMonth,
     target,
+    benefit,
     onEnabled,
     onStartMonth,
     onTarget,
+    onBenefit,
 }: {
     enabled: boolean
     startMonth: string
     target: string
+    benefit: string
     onEnabled: (value: boolean) => void
     onStartMonth: (value: string) => void
     onTarget: (value: string) => void
+    onBenefit: (value: string) => void
 }) {
     return (
         <FormAccordion title="カード特典の集計" summary={enabled && startMonth !== NONE ? `${startMonth}月起点・目標${formatYen(Number(target) || 0)}` : undefined}>
@@ -1880,7 +1889,7 @@ function CardRewardFields({
                         if (v === true && startMonth === NONE) onStartMonth(String(Number(new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" }).slice(5, 7))))
                     }}
                 />
-                <Label htmlFor="account-reward-enabled">年間の利用額を集計する（三井住友カードの「年間100万円で1万ポイント」など）</Label>
+                <Label htmlFor="account-reward-enabled">年間の利用額を集計する（三井住友カードの「年間100万円で1万ポイント」、ANA JCBカードの「年間100万円で5,000マイル」など）</Label>
             </div>
             {enabled && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1902,6 +1911,10 @@ function CardRewardFields({
                     <div className="flex min-w-0 flex-col gap-1.5">
                         <Label htmlFor="account-reward-target">目標額</Label>
                         <CurrencyInput id="account-reward-target" value={target} onChange={onTarget} />
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+                        <Label htmlFor="account-reward-benefit">達成でもらえる特典（任意）</Label>
+                        <Input id="account-reward-benefit" value={benefit} maxLength={REWARD_BENEFIT_MAX_LENGTH} placeholder="例: 5,000マイル・10,000ポイント" onChange={(e) => onBenefit(e.target.value)} />
                     </div>
                 </div>
             )}

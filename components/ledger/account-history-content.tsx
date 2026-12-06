@@ -88,7 +88,7 @@ export function AccountHistoryContent({ data }: { data: LedgerAccountHistoryData
                 )}
                 <span className="text-xs text-muted-foreground">取引 {account.entryCount}件（全期間）</span>
             </div>
-            {account.reward && <RewardProgressCard accountId={account.id} reward={account.reward} />}
+            {account.reward && <RewardProgressCard accountId={account.id} reward={account.reward} benefit={account.rewardBenefit} />}
             {account.mileage && <MileageCard accountId={account.id} mileage={account.mileage} />}
             <LinkedCreditCards cards={account.creditCards} />
             {investment && account.holdings ? (
