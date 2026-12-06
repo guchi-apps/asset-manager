@@ -26,6 +26,7 @@ import {
     resolveHousingCategoryIds,
     simulateLifePlan,
     splitActualExpense,
+    type LifePlanActualPoint,
     type LifePlanChild,
     type LifePlanData,
     type LifePlanEvent,
@@ -267,14 +268,18 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const housingIds = plan.housingCategoryIds ?? autoHousingIds
     const actualSplit = React.useMemo(() => splitActualExpense(actuals.annualExpense, actuals.expenseByCategory, housingIds), [actuals, housingIds])
     const netWorth = actuals.balance?.netWorth ?? null
+    const startActual = React.useMemo(
+        () => (actuals.balance ? { investment: actuals.balance.investment, cash: actuals.balance.cash, loan: actuals.balance.liabilities } : null),
+        [actuals.balance]
+    )
 
     const currentAge = birthYear != null ? currentYear - birthYear : null
     const sim = React.useMemo(
         () =>
             birthYear != null
-                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, actualLiving: actualSplit.living, plan })
+                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, plan })
                 : null,
-        [birthYear, retirementAge, currentYear, netWorth, actualSplit.living, plan]
+        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, plan]
     )
     const chartData: ChartPoint[] = React.useMemo(
         () => (sim?.rows ?? []).map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events })),
@@ -290,6 +295,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
             returnRate: plan.returnRate,
             inflationRate: plan.inflationRate,
             housingCategoryIds: plan.housingCategoryIds,
+            annualInvestment: plan.annualInvestment,
+            debtRepayment: plan.debtRepayment,
         }),
         [birthYear, retirementAge, plan]
     )
@@ -305,6 +312,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 returnRate: values.returnRate,
                 inflationRate: values.inflationRate,
                 housingCategoryIds: values.housingCategoryIds,
+                annualInvestment: values.annualInvestment,
+                debtRepayment: values.debtRepayment,
             },
         })
 
@@ -445,7 +454,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 />
             </div>
 
-            {sim && <CashflowTable sim={sim} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onDownload={downloadCsv} />}
+            {sim && <CashflowTable sim={sim} past={birthYear != null ? data.pastActuals : []} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onDownload={downloadCsv} />}
 
             <div className={cn("flex gap-1.5 overflow-x-auto pb-0.5 text-xs md:hidden", panelHidden("input"))} role="group" aria-label="入力する項目">
                 {INPUT_TABS.map((t) => (
@@ -789,6 +798,7 @@ function ActualCard({
 /** キャッシュフロー表（行＝項目・列＝年）。左端の項目名は横スクロールしても残る */
 function CashflowTable({
     sim,
+    past,
     childNames,
     retirementAge,
     className,
@@ -796,6 +806,8 @@ function CashflowTable({
     onDownload,
 }: {
     sim: LifePlanSimulation
+    /** 今年より前の年末の実績（古い順）。灰色の列で並べる */
+    past: LifePlanActualPoint[]
     childNames: string[]
     retirementAge: number | null
     className?: string
@@ -803,7 +815,57 @@ function CashflowTable({
     onDownload: () => void
 }) {
     const { rows, lines } = sim
+    const [openBlocks, setOpenBlocks] = React.useState<Record<string, boolean>>({ investment: true, net: true })
     const stick = "sticky left-0 z-10 border-r bg-card text-left"
+    const pastClass = "bg-muted/50 text-muted-foreground"
+    /** 過去の実績の列（灰色）。値が無い行は空欄 */
+    const pastCells = (render?: (p: LifePlanActualPoint) => number | null) =>
+        past.map((p) => {
+            const v = render ? render(p) : null
+            return (
+                <td key={`past-${p.year}`} className={cn("px-2 py-1 text-right", pastClass, v != null && v < 0 && "text-destructive")}>
+                    {v == null ? "" : manCell(v)}
+                </td>
+            )
+        })
+    const colSpan = rows.length + past.length
+    const startBalance = sim.start.investment + sim.start.cash - sim.start.loan
+    const prev = (i: number, key: "investment" | "cash" | "loan" | "balance"): number => {
+        if (i > 0) return rows[i - 1][key]
+        return key === "balance" ? startBalance : sim.start[key]
+    }
+    /** ブロック見出し（押すと開閉）と、その行（閉じていれば出さない） */
+    const block = (id: string, label: string, body: React.ReactNode) => (
+        <>
+            <tr className="bg-muted/40">
+                <th scope="rowgroup" className={cn(stick, "bg-muted px-2 py-1 font-semibold")}>
+                    <button type="button" className="flex w-full items-center gap-1 text-left" aria-expanded={openBlocks[id] === true} onClick={() => setOpenBlocks((o) => ({ ...o, [id]: !o[id] }))}>
+                        <span aria-hidden>{openBlocks[id] ? "▾" : "▸"}</span>
+                        {label}
+                    </button>
+                </th>
+                <td colSpan={colSpan} />
+            </tr>
+            {openBlocks[id] && body}
+        </>
+    )
+    const flowRow = (label: string, value: (r: (typeof rows)[number], i: number) => number, opts: { past?: (p: LifePlanActualPoint) => number | null; tone?: "plain" | "total"; fill?: string; blankFuture?: boolean } = {}) => (
+        <tr className={cn(opts.tone === "total" && "font-semibold", opts.fill)}>
+            <th scope="row" className={cn(stick, "px-2 py-1 font-normal", opts.tone === "total" && "font-semibold")}>
+                {label}
+            </th>
+            {pastCells(opts.past)}
+            {rows.map((r, i) => {
+                if (opts.blankFuture) return <td key={r.age} className={cn("px-2 py-1", colClass(r.age, i))} />
+                const v = value(r, i)
+                return (
+                    <td key={r.age} className={cn("px-2 py-1 text-right", v < 0 && "text-destructive", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
+                        {manCell(v)}
+                    </td>
+                )
+            })}
+        </tr>
+    )
     const colClass = (age: number, i: number) => cn(i === 0 && "bg-amber-50 dark:bg-amber-950/30", retirementAge === age && "border-l-2 border-l-muted-foreground/40")
     const editable = (key: string) => key !== "eventIncome" && key !== "eventExpense"
     const lineRow = (line: (typeof lines)[number]) => (
@@ -818,6 +880,7 @@ function CashflowTable({
                     line.label
                 )}
             </th>
+            {pastCells()}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
                 return (
@@ -833,6 +896,7 @@ function CashflowTable({
             <th scope="row" className={cn(stick, "px-2 py-1", tone === "balance" && "bg-indigo-50 dark:bg-indigo-950", tone === "plain" && "font-normal")}>
                 {label}
             </th>
+            {pastCells()}
             {rows.map((r, i) => {
                 const v = value(r)
                 return (
@@ -848,7 +912,7 @@ function CashflowTable({
             <th scope="rowgroup" className={cn(stick, "bg-muted px-2 py-1 font-semibold")}>
                 {label}
             </th>
-            <td colSpan={rows.length} />
+            <td colSpan={colSpan} />
         </tr>
     )
     return (
@@ -873,6 +937,12 @@ function CashflowTable({
                                 <th scope="col" className={cn(stick, "bg-muted/60 px-2 py-1 font-normal")}>
                                     年
                                 </th>
+                                {past.map((p) => (
+                                    <th key={`past-${p.year}`} scope="col" className={cn("px-2 py-1 text-right font-normal", pastClass)}>
+                                        {p.year}
+                                        <span className="ml-1 text-[10px]">実績</span>
+                                    </th>
+                                ))}
                                 {rows.map((r, i) => (
                                     <th key={r.age} scope="col" className={cn("bg-muted/30 px-2 py-1 text-right font-normal", colClass(r.age, i))}>
                                         {r.year}
@@ -883,6 +953,11 @@ function CashflowTable({
                                 <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
                                     本人
                                 </th>
+                                {past.map((p) => (
+                                    <td key={`past-${p.year}`} className={cn("px-2 py-1 text-right", pastClass)}>
+                                        {p.year - sim.rows[0].year + sim.rows[0].age}歳
+                                    </td>
+                                ))}
                                 {rows.map((r, i) => (
                                     <td key={r.age} className={cn("px-2 py-1 text-right", colClass(r.age, i))}>
                                         {r.age}歳
@@ -894,6 +969,7 @@ function CashflowTable({
                                     <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
                                         {name}
                                     </th>
+                                    {pastCells()}
                                     {rows.map((r, i) => {
                                         const age = r.childAges[ci]
                                         return (
@@ -908,6 +984,7 @@ function CashflowTable({
                                 <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
                                     イベント
                                 </th>
+                                {pastCells()}
                                 {rows.map((r, i) => (
                                     <td key={r.age} className={cn("px-2 py-1 text-right text-[11px] text-violet-700 dark:text-violet-300", colClass(r.age, i))}>
                                         {r.events.join("・")}
@@ -923,8 +1000,47 @@ function CashflowTable({
                             {lines.filter((l) => l.group === "expense").map(lineRow)}
                             {totalRow("支出計", (r) => r.expense)}
                             {totalRow("年間収支", (r) => r.income - r.expense)}
-                            {totalRow("運用益", (r) => r.gain, "plain")}
-                            {totalRow("年末資産", (r) => r.balance, "balance")}
+                            {block(
+                                "loan",
+                                "借入金",
+                                <>
+                                    {flowRow("期初残高", (_r, i) => prev(i, "loan"))}
+                                    {flowRow("借入（住宅購入）", (r) => r.borrowed)}
+                                    {flowRow("返済（元本）", (r) => r.repaid)}
+                                    {flowRow("住宅ローンの利息（住居費に含む）", (r) => r.interest)}
+                                    {flowRow("期末残高", (r) => r.loan, { past: (p) => p.loan, tone: "total" })}
+                                </>
+                            )}
+                            {block(
+                                "investment",
+                                "投資",
+                                <>
+                                    {flowRow("期初評価額", (_r, i) => prev(i, "investment"))}
+                                    {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested)}
+                                    {flowRow("運用益", (r) => r.gain)}
+                                    {flowRow("期末評価額", (r) => r.investment, { past: (p) => p.investment, tone: "total" })}
+                                </>
+                            )}
+                            {block(
+                                "cash",
+                                "現金",
+                                <>
+                                    {flowRow("期初", (_r, i) => prev(i, "cash"))}
+                                    {flowRow("年間収支", (r) => r.income - r.expense)}
+                                    {flowRow("投資へ積立", (r) => -r.invested)}
+                                    {flowRow("借入の元本返済", (r) => -r.repaid)}
+                                    {flowRow("期末", (r) => r.cash, { past: (p) => p.cash, tone: "total" })}
+                                </>
+                            )}
+                            {block(
+                                "net",
+                                "純資産（投資＋現金−借入）",
+                                <>
+                                    {flowRow("期初", (_r, i) => prev(i, "balance"))}
+                                    {flowRow("期末（推定）", (r) => r.balance, { tone: "total", fill: "bg-indigo-50 dark:bg-indigo-950/60" })}
+                                    {flowRow("期末（実績）", () => 0, { past: (p) => p.netWorth, blankFuture: true })}
+                                </>
+                            )}
                         </tbody>
                     </table>
                 </div>

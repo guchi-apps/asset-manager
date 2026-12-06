@@ -227,6 +227,8 @@ export interface PremiseValues {
     returnRate: number
     inflationRate: number
     housingCategoryIds: number[] | null
+    annualInvestment: number | null
+    debtRepayment: number
 }
 
 /** 前提（生年・退職年齢・何歳まで・試算の起点・利回り・物価上昇率・住居費とみなすカテゴリ）の編集 */
@@ -255,6 +257,8 @@ export function PremiseDialog({
     const [assets, setAssets] = React.useState("")
     const [returnRate, setReturnRate] = React.useState("")
     const [inflationRate, setInflationRate] = React.useState("")
+    const [investment, setInvestment] = React.useState("")
+    const [debtRepay, setDebtRepay] = React.useState("")
     const [housingIds, setHousingIds] = React.useState<number[] | null>(null)
     const [saving, setSaving] = React.useState(false)
 
@@ -267,6 +271,8 @@ export function PremiseDialog({
         setReturnRate(String(initial.returnRate))
         setInflationRate(String(initial.inflationRate))
         setHousingIds(initial.housingCategoryIds)
+        setInvestment(yenToManInput(initial.annualInvestment))
+        setDebtRepay(initial.debtRepayment > 0 ? yenToManInput(initial.debtRepayment) : "")
     }, [open, initial])
 
     const selectedHousing = new Set(housingIds ?? autoHousingIds)
@@ -295,6 +301,10 @@ export function PremiseDialog({
         if ([ret, infl].some((v) => v < LIFE_PLAN_LIMITS.minRate || v > LIFE_PLAN_LIMITS.maxRate)) {
             return void toast.error(`利回り・物価上昇率は${LIFE_PLAN_LIMITS.minRate}〜${LIFE_PLAN_LIMITS.maxRate}%で入力してください`)
         }
+        const investYen = investment.trim() === "" ? null : manToYen(investment)
+        const debtYen = debtRepay.trim() === "" ? 0 : manToYen(debtRepay)
+        if (investYen != null && investYen < 0) return void toast.error("投資の積立額は0以上で入力してください")
+        if ((investment.trim() !== "" && investYen == null) || debtYen == null || debtYen < 0) return void toast.error("積立額・返済額は0以上の数字で入力してください")
         setSaving(true)
         try {
             const ok = await onSave({
@@ -305,6 +315,8 @@ export function PremiseDialog({
                 returnRate: ret,
                 inflationRate: infl,
                 housingCategoryIds: housingIds,
+                annualInvestment: investYen,
+                debtRepayment: debtYen,
             })
             if (ok) onOpenChange(false)
         } finally {
@@ -346,6 +358,12 @@ export function PremiseDialog({
                     </Field>
                     <Field label="物価上昇率（年）" hint="物価連動の支出・子ども・持ち家の維持費に掛けます">
                         <NumberInput value={inflationRate} onChange={setInflationRate} suffix="%" decimal />
+                    </Field>
+                    <Field label="投資の積立額（年）" hint="空欄なら自動：いまの現金を残し、超えた余剰を毎年投資へ。足りなければ投資を取り崩します">
+                        <NumberInput value={investment} onChange={setInvestment} suffix="万円" decimal placeholder="空欄なら自動" />
+                    </Field>
+                    <Field label="いまの借入の返済（年・元本）" hint="空欄なら残高を据え置きます（負債の実績から自動）">
+                        <NumberInput value={debtRepay} onChange={setDebtRepay} suffix="万円" decimal placeholder="空欄なら据え置き" />
                     </Field>
                 </div>
                 {choices.length > 0 && (
