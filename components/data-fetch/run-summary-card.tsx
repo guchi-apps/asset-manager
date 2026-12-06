@@ -12,6 +12,7 @@ import {
     formatDataFetchTimestamp,
     formatRecordDay,
     groupSkippedItemsByReason,
+    isHandledSkippedItem,
     type DataFetchJobKey,
 } from "@/lib/data-fetch-view"
 import type { DataFetchItemView, DataFetchRunDetail } from "@/lib/data-fetch-log"
@@ -52,7 +53,11 @@ export function RunSummaryCard({
     const isIndexJob = job === "INDEX_VALUE"
     const failedItems = run.items.filter((item) => item.outcome === "FAILED")
     // 積立は見送りを専用の欄（積立の自動登録）で出しているため、ここではZaim取得だけ内訳を出す
-    const skippedGroups = job === "ZAIM_VALUATION" ? groupSkippedItemsByReason(run.items) : []
+    // 画面で片付けた見送りは「確認済み」の件数で出し、内訳（次にすること）からは外す（#1767）
+    const skippedGroups =
+        job === "ZAIM_VALUATION"
+            ? groupSkippedItemsByReason(run.items.filter((item) => !isHandledSkippedItem(item)))
+            : []
 
     return (
         <Card className="relative gap-3 overflow-hidden p-4">
@@ -109,6 +114,7 @@ export function RunSummaryCard({
                         {run.alreadyRecorded > 0 && (
                             <Stat label="記録済み" value={`${run.alreadyRecorded}`} unit="件" tone="ok" />
                         )}
+                        {run.resolved > 0 && <Stat label="確認済み" value={`${run.resolved}`} unit="件" tone="ok" />}
                         <Stat label="見送り" value={`${run.skipped}`} unit="件" tone={run.skipped > 0 ? "warn" : undefined} />
                         <Stat label="未対応" value={`${run.unmatched}`} unit="件" />
                     </>

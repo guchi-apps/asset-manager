@@ -11,8 +11,9 @@
 
 import { prisma } from "@/lib/prisma"
 import {
-    applyAlreadyRecorded,
+    applySettledSkips,
     isAlreadyRecordedItem,
+    isHandledSkippedItem,
     resolveDataFetchStatus,
     resolveDataFetchTrigger,
     type DataFetchJobKey,
@@ -193,6 +194,8 @@ export interface DataFetchRunView {
      * 記録には無い表示用の件数で、Zaim取得以外は常に0
      */
     alreadyRecorded: number
+    /** 見送りのうち、画面の操作で片付けたもの（#1767）。`skipped` からは除いてある。Zaim取得以外は常に0 */
+    resolved: number
 }
 
 export interface DataFetchRunDetail extends DataFetchRunView {
@@ -231,14 +234,18 @@ function toRunView(run: RunRow): DataFetchRunView {
         unmatched: run.unmatched,
         failed: run.failed,
         alreadyRecorded: 0,
+        resolved: 0,
     }
 }
 
-/** 明細つきの実行を画面の形へ。同じ値で記録済みの見送りを数え直す（#1227） */
+/** 明細つきの実行を画面の形へ。同じ値で記録済み・片付け済みの見送りを数え直す（#1227・#1767） */
 function toRunDetail(run: RunRow & { items: Parameters<typeof toItemView>[0][] }): DataFetchRunDetail {
     const items = run.items.map(toItemView)
     return {
-        ...applyAlreadyRecorded(toRunView(run), items.filter(isAlreadyRecordedItem).length),
+        ...applySettledSkips(toRunView(run), {
+            alreadyRecorded: items.filter(isAlreadyRecordedItem).length,
+            resolved: items.filter(isHandledSkippedItem).length,
+        }),
         items,
     }
 }
@@ -344,21 +351,28 @@ export async function getDataFetchRunHistory(
     })
     const zaimViews = runs.map(toRunView).filter((run) => run.job === "ZAIM_VALUATION")
 
-    // 見送りのうち同じ値で記録済みのものを数え直す（#1227）。履歴は明細を持たないので、候補の明細だけ引く
+    // 見送りのうち同じ値で記録済み・片付け済みのものを数え直す（#1227・#1767）。履歴は明細を持たないので、候補の明細だけ引く
     const skippedIds = zaimViews.filter((run) => run.skipped > 0).map((run) => run.id)
-    const existingItems =
+    const settledItems =
         skippedIds.length === 0
             ? []
             : await prisma.dataFetchItem.findMany({
-                  where: { runId: { in: skippedIds }, outcome: "SKIPPED", reason: "existing" },
-                  select: { runId: true, outcome: true, reason: true, amount: true, previousValue: true },
+                  where: {
+                      runId: { in: skippedIds },
+                      outcome: "SKIPPED",
+                      OR: [{ reason: "existing" }, { resolvedAt: { not: null } }],
+                  },
+                  select: { runId: true, outcome: true, reason: true, amount: true, previousValue: true, resolvedAt: true },
               })
     const views = runs.map((row) => {
         const run = toRunView(row)
-        const alreadyRecorded = existingItems.filter(
-            (item) => item.runId === run.id && isAlreadyRecordedItem({ ...item, outcome: item.outcome as DataFetchOutcomeKey })
-        ).length
-        return applyAlreadyRecorded(run, alreadyRecorded)
+        const items = settledItems
+            .filter((item) => item.runId === run.id)
+            .map((item) => ({ ...item, outcome: item.outcome as DataFetchOutcomeKey }))
+        return applySettledSkips(run, {
+            alreadyRecorded: items.filter(isAlreadyRecordedItem).length,
+            resolved: items.filter(isHandledSkippedItem).length,
+        })
     })
 
     // Zaim取得の「未対応」から家計簿で管理中の口座を除く（#1093）。履歴は明細を持たないので、未対応の明細だけ引く

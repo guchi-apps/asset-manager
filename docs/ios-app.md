@@ -69,6 +69,10 @@ Web側へ `viewport-fit=cover` を足すとこの前提が変わり、下部メ�
 iPhoneのロック画面に置ける1×1（`accessoryCircular`）のウィジェット。タップすると `assetmanager://ledger-add` で
 アプリが開き、`/ledger?add=1`（家計簿の「手入力で追加」）を表示する。
 
+- アイコンはアプリアイコン（重なった3枚＋チェック）の単色版（#1765）。`AssetManagerMark` が `public/icon.svg` と同じ座標を
+  `Canvas` で描く。ロック画面は色が出ないため、3枚は濃さ（100%・65%・40%）で分け、境目はすき間を切り抜く。
+  アプリアイコンの図形を変えるときはここも直す
+
 - ウィジェット以外からも `assetmanager://open?path=<URLエンコードしたパス（クエリ含む）>` で任意の画面を開ける（#1212。
   Morrowのメール提案などから渡される）。`path` は `/` 始まりのみ許可し、`//`・`/\` 始まり・制御文字を含むものは拒否する
   （外部サイトへ出さない）。実装は `AppConfig.appPath(forDeepLink:)`

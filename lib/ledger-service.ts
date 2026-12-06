@@ -23,8 +23,7 @@ import {
     type AccountHoldings,
 } from "@/lib/ledger-account-holdings"
 import { normalizeHistoryLimit } from "@/lib/ledger-account-entries"
-import { buildSearchWhere, searchIncomeTotal, type LedgerSearchFilters } from "@/lib/ledger-search"
-import { dayExpenseTotal } from "@/lib/ledger-filters"
+import { buildSearchWhere, countedSearchWhere, searchExpenseTotal, type LedgerSearchFilters } from "@/lib/ledger-search"
 import {
     normalizePeriodMode,
     periodContaining,
@@ -639,17 +638,22 @@ export async function loadLedgerSearch(userId: string, filters: LedgerSearchFilt
     const limit = normalizeHistoryLimit(rawLimit)
     const options = await loadEntryFormOptions(userId)
     const where = buildSearchWhere(userId, filters, options.categories)
-    const [entryRows, totalRows, accountRows, { mode, payday }] = await Promise.all([
+    const expenseWhere = countedSearchWhere(where, "EXPENSE")
+    // 件数と合計は全件ぶんなので、行を読み込まずにDBで数える（#1763）
+    const [entryRows, count, expenseSum, advancedRows, incomeSum, accountRows, { mode, payday }] = await Promise.all([
         prisma.ledgerEntry.findMany({
             where,
             include: ENTRY_INCLUDE,
             orderBy: [{ date: "desc" }, { time: "desc" }, { id: "desc" }],
             take: limit,
         }),
+        prisma.ledgerEntry.count({ where }),
+        prisma.ledgerEntry.aggregate({ where: expenseWhere, _sum: { amount: true } }),
         prisma.ledgerEntry.findMany({
-            where,
-            select: { kind: true, status: true, amount: true, excludeFromTotals: true, advances: { select: { amount: true } } },
+            where: { AND: [expenseWhere, { advances: { some: {} } }] },
+            select: { amount: true, advances: { select: { amount: true } } },
         }),
+        prisma.ledgerEntry.aggregate({ where: countedSearchWhere(where, "INCOME"), _sum: { amount: true } }),
         prisma.ledgerAccount.findMany({ where: { userId } }),
         loadPeriodSettings(userId),
     ])
@@ -664,10 +668,10 @@ export async function loadLedgerSearch(userId: string, filters: LedgerSearchFilt
     return {
         ...options,
         entries: entryRows.map((e) => toEntryView(e, accountsById, categoriesById, debts, subscriptionNames, refundLinks)),
-        count: totalRows.length,
-        expense: dayExpenseTotal(totalRows),
-        income: searchIncomeTotal(totalRows),
-        hasMore: totalRows.length > limit,
+        count,
+        expense: searchExpenseTotal(expenseSum._sum.amount ?? 0, advancedRows),
+        income: incomeSum._sum.amount ?? 0,
+        hasMore: count > limit,
         limit,
         periods: { current, previous: shiftPeriod(current, -1, mode, payday) },
     }

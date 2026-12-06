@@ -31,6 +31,7 @@ function runSummary(run: DataFetchRunDetail): string {
     // 閉じたままでも、反映しなかったものが何件あるかを読めるようにする（#1227）
     const counts = [
         run.alreadyRecorded > 0 ? `記録済み${run.alreadyRecorded}` : null,
+        run.resolved > 0 ? `確認済み${run.resolved}` : null,
         run.skipped > 0 ? `見送り${run.skipped}` : null,
     ].filter(Boolean)
     return counts.length > 0 ? `${base} · ${counts.join("・")}` : base

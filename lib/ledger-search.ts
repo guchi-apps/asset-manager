@@ -5,6 +5,7 @@
 import type { Prisma } from "@prisma/client"
 
 import { parseDay } from "@/lib/date-field"
+import { effectiveAdvanceTotal } from "@/lib/ledger-advances"
 
 /** 種類の絞り込み。`other` は精算と残高調整 */
 export const SEARCH_KINDS = ["expense", "income", "transfer", "other"] as const
@@ -187,7 +188,21 @@ export function buildSearchWhere(
     return and.length > 0 ? { userId, AND: and } : { userId }
 }
 
-/** 検索結果の収入の合計。支出（`dayExpenseTotal`）と同じく、照合待ちと集計に含めないものは数えない */
-export function searchIncomeTotal(entries: readonly { kind: string; status: string; amount: number; excludeFromTotals: boolean }[]): number {
-    return entries.reduce((acc, e) => (e.kind === "INCOME" && e.status !== "MATCH_PENDING" && !e.excludeFromTotals ? acc + e.amount : acc), 0)
+/**
+ * 検索結果のうち、合計に数える支出・収入の where。条件は `dayExpenseTotal`（`lib/ledger-filters.ts`）と同じで、
+ * 照合待ちと集計に含めないものは数えない。合計はDB側で足す（#1763）。
+ */
+export function countedSearchWhere(where: Prisma.LedgerEntryWhereInput, kind: "EXPENSE" | "INCOME"): Prisma.LedgerEntryWhereInput {
+    return { AND: [where, { kind, status: { not: "MATCH_PENDING" }, excludeFromTotals: false }] }
+}
+
+/**
+ * 検索結果の支出の合計。DBで足した金額の合計から、立て替えた分を引く。引く額は取引ごとに金額で頭打ちに
+ * するのでDBでは足せず、立て替えのある支出だけを読んで渡す。
+ */
+export function searchExpenseTotal(amountSum: number, advanced: readonly { amount: number; advances: readonly { amount: number }[] }[]): number {
+    return advanced.reduce(
+        (total, e) => total - effectiveAdvanceTotal(e.amount, e.advances.reduce((acc, a) => acc + a.amount, 0)),
+        amountSum
+    )
 }
