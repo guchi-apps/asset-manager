@@ -816,7 +816,8 @@ function CashflowTable({
 }) {
     const { rows, lines } = sim
     const [openBlocks, setOpenBlocks] = React.useState<Record<string, boolean>>({ investment: true, net: true })
-    const stick = "sticky left-0 z-10 border-r bg-card text-left"
+    // スマホでは項目名の列を狭く固定して折り返す（長い項目名に列が引き伸ばされて、年の列が見えなくなるのを防ぐ）
+    const stick = "sticky left-0 z-10 border-r bg-card text-left max-md:w-24 max-md:min-w-24 max-md:max-w-24 max-md:whitespace-normal max-md:break-words"
     const pastClass = "bg-muted/50 text-muted-foreground"
     /** 過去の実績の列（灰色）。値が無い行は空欄 */
     const pastCells = (render?: (p: LifePlanActualPoint) => number | null) =>
@@ -872,8 +873,8 @@ function CashflowTable({
         <tr key={line.key}>
             <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
                 {editable(line.key) ? (
-                    <button type="button" className="flex w-full items-baseline justify-between gap-2 text-left underline-offset-2 hover:underline" onClick={() => onEditLine(line.key)}>
-                        <span className="max-w-[9rem] truncate">{line.label}</span>
+                    <button type="button" className="flex w-full items-baseline justify-between gap-2 text-left underline-offset-2 hover:underline max-md:flex-col max-md:items-start max-md:gap-0" onClick={() => onEditLine(line.key)}>
+                        <span className="max-w-[9rem] truncate max-md:max-w-none max-md:whitespace-normal max-md:break-words">{line.label}</span>
                         {line.note && <span className="shrink-0 text-[10px] text-muted-foreground">{line.note}</span>}
                     </button>
                 ) : (
