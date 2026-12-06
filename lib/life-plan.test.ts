@@ -1,6 +1,23 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { DEFAULT_LIFE_PLAN, formatManYen, manToYen, normalizeLifePlan, simulateLifePlan, yenToManInput, type LifePlanData } from "./life-plan"
+import {
+    aggregateLedgerActuals,
+    annualLoanPayment,
+    childCostAt,
+    childStageAt,
+    DEFAULT_LIFE_PLAN,
+    firstYearBreakdown,
+    formatManYen,
+    lifePlanCsv,
+    manToYen,
+    normalizeLifePlan,
+    resolveHousingCategoryIds,
+    simulateLifePlan,
+    splitActualExpense,
+    yenToManInput,
+    type LifePlanChild,
+    type LifePlanData,
+} from "./life-plan"
 
 const plan = (overrides: Partial<LifePlanData>): LifePlanData => ({ ...DEFAULT_LIFE_PLAN, returnRate: 0, inflationRate: 0, ...overrides })
 
@@ -24,8 +41,8 @@ test("normalizeLifePlan: 名前の無い行を落とし、年齢の逆転を直�
         events: [{ name: "退職金", age: 60, amount: 15_000_000 }, { name: "車", age: 42, amount: -3_000_000 }],
     })
     assert.deepEqual(p.incomes, [
-        { id: "a", name: "給与", amount: 5_000_000, fromAge: 35, toAge: 60 },
-        { id: "a-2", name: "年金", amount: 0, fromAge: 65, toAge: 95 },
+        { id: "a", name: "給与", amount: 5_000_000, fromAge: 35, toAge: 60, growthRate: 0 },
+        { id: "a-2", name: "年金", amount: 0, fromAge: 65, toAge: 95, growthRate: 0 },
     ])
     assert.deepEqual(
         p.events.map((e) => [e.id, e.amount]),
@@ -42,8 +59,8 @@ test("simulateLifePlan: 収入・支出・イベントを年ごとに積み上�
         plan: plan({
             endAge: 38,
             currentAssets: 1_000_000,
-            incomes: [{ id: "i", name: "給与", amount: 500_000, fromAge: 35, toAge: 36 }],
-            expenses: [{ id: "x", name: "生活費", amount: 300_000, fromAge: 0, toAge: 120 }],
+            incomes: [{ id: "i", name: "給与", amount: 500_000, fromAge: 35, toAge: 36, growthRate: 0 }],
+            expenses: [{ id: "x", name: "生活費", amount: 300_000, fromAge: 0, toAge: 120, inflate: true }],
             events: [
                 { id: "e1", name: "退職金", age: 37, amount: 2_000_000 },
                 { id: "e2", name: "車", age: 37, amount: -500_000 },
@@ -78,8 +95,8 @@ test("simulateLifePlan: 運用益はプラスの残高にだけ付き、物価�
             currentAssets: 100_000,
             returnRate: 10,
             inflationRate: 10,
-            incomes: [{ id: "i", name: "収入", amount: 100_000, fromAge: 30, toAge: 32 }],
-            expenses: [{ id: "x", name: "支出", amount: 200_000, fromAge: 30, toAge: 32 }],
+            incomes: [{ id: "i", name: "収入", amount: 100_000, fromAge: 30, toAge: 32, growthRate: 0 }],
+            expenses: [{ id: "x", name: "支出", amount: 200_000, fromAge: 30, toAge: 32, inflate: true }],
         }),
     })
     // 30歳: 100000 + 10000 + 100000 − 200000 = 10000
@@ -126,4 +143,219 @@ test("formatManYen・manToYen・yenToManInput", () => {
     assert.equal(manToYen("abc"), null)
     assert.equal(yenToManInput(12_345_000), "1234.5")
     assert.equal(yenToManInput(null), "")
+})
+
+test("normalizeLifePlan: #1768 より前の保存データは、支出を物価連動・昇給0として読む", () => {
+    const p = normalizeLifePlan({
+        incomes: [{ id: "i1", name: "給与", amount: 1, fromAge: 30, toAge: 40 }],
+        expenses: [{ id: "x1", name: "生活費", amount: 1, fromAge: 30, toAge: 40 }],
+    })
+    assert.equal(p.incomes[0].growthRate, 0)
+    assert.equal(p.expenses[0].inflate, true)
+    assert.deepEqual([p.housing, p.children, p.housingCategoryIds], [[], [], null])
+})
+
+test("normalizeLifePlan: 生活費の実績指定（null）・住居・子どもを読む", () => {
+    const p = normalizeLifePlan(
+        {
+            endAge: 90,
+            housingCategoryIds: [3, "3", -1, "x", 5],
+            expenses: [{ name: "生活費", amount: null, fromAge: 30, toAge: 90, inflate: false }],
+            housing: [
+                { id: "h2", kind: "own", fromAge: 40, price: 40_000_000, downPayment: 50_000_000, costRate: -3, loanYears: 99, loanRate: 1 },
+                { id: "h1", kind: "rent", fromAge: 30, toAge: 39, monthlyRent: 120_000 },
+            ],
+            children: [{ name: "子1", courses: { high: "private", university: "privateScience" }, overrides: { university: 2_000_000, bad: 1 } }],
+        },
+        2026
+    )
+    assert.equal(p.expenses[0].amount, null)
+    assert.equal(p.expenses[0].inflate, false)
+    assert.deepEqual(p.housingCategoryIds, [3, 5])
+    assert.deepEqual(
+        p.housing.map((h) => [h.id, h.kind, h.fromAge, h.toAge]),
+        [["h1", "rent", 30, 39], ["h2", "own", 40, 90]]
+    )
+    assert.equal(p.housing[1].downPayment, 40_000_000, "頭金は物件価格まで")
+    assert.equal(p.housing[1].costRate, 0)
+    assert.equal(p.housing[1].loanYears, 50)
+    assert.equal(p.children[0].birthYear, 2026)
+    assert.deepEqual(p.children[0].courses, { preschool: "public", elementary: "public", juniorHigh: "public", high: "private", university: "privateScience" })
+    assert.deepEqual(p.children[0].overrides, { university: 2_000_000 })
+})
+
+test("simulateLifePlan: 昇給率は始まった年から、物価上昇は物価連動の支出だけに掛かる", () => {
+    const sim = simulateLifePlan({
+        birthYear: 1990,
+        retirementAge: null,
+        currentYear: 2020,
+        fallbackAssets: 0,
+        actualLiving: 1_000_000,
+        plan: plan({
+            endAge: 32,
+            inflationRate: 10,
+            incomes: [
+                { id: "s", name: "給与", amount: 1_000_000, fromAge: 0, toAge: 120, growthRate: 10 },
+                { id: "p", name: "年金", amount: 500_000, fromAge: 31, toAge: 120, growthRate: 10 },
+            ],
+            expenses: [
+                { id: "l", name: "生活費", amount: null, fromAge: 0, toAge: 120, inflate: true },
+                { id: "f", name: "保険", amount: 100_000, fromAge: 0, toAge: 120, inflate: false },
+            ],
+        }),
+    })
+    assert.deepEqual(
+        sim.rows.map((r) => [r.age, r.values["income:s"], r.values["income:p"], r.values["expense:l"], r.values["expense:f"]]),
+        [
+            [30, 1_000_000, 0, 1_000_000, 100_000],
+            [31, 1_100_000, 500_000, 1_100_000, 100_000],
+            [32, 1_210_000, 550_000, 1_210_000, 100_000],
+        ]
+    )
+    assert.deepEqual(
+        sim.lines.map((l) => [l.key, l.note]),
+        [
+            ["income:s", "昇給10%"],
+            ["income:p", "昇給10%"],
+            ["eventIncome", undefined],
+            ["expense:l", "実績"],
+            ["expense:f", undefined],
+            ["eventExpense", undefined],
+        ]
+    )
+})
+
+test("annualLoanPayment: 元利均等。金利0なら元本を均等に割る", () => {
+    assert.equal(annualLoanPayment(12_000_000, 0, 10), 1_200_000)
+    // 3,500万円・35年・1% の月々の返済は約98,800円
+    assert.equal(Math.round(annualLoanPayment(35_000_000, 1, 35) / 12), 98_800)
+    assert.equal(annualLoanPayment(0, 1, 35), 0)
+})
+
+test("simulateLifePlan: 住居は家賃・購入の年の頭金と諸費用・ローン返済・維持費を住居費の1行にまとめる", () => {
+    const sim = simulateLifePlan({
+        birthYear: 1990,
+        retirementAge: null,
+        currentYear: 2028,
+        fallbackAssets: 0,
+        plan: plan({
+            endAge: 42,
+            housing: [
+                { id: "r", kind: "rent", fromAge: 38, toAge: 39, monthlyRent: 100_000, price: 0, downPayment: 0, costRate: 0, loanYears: 0, loanRate: 0, upkeep: 0 },
+                { id: "o", kind: "own", fromAge: 40, toAge: 41, monthlyRent: 0, price: 30_000_000, downPayment: 6_000_000, costRate: 5, loanYears: 2, loanRate: 0, upkeep: 200_000 },
+            ],
+        }),
+    })
+    assert.deepEqual(
+        sim.rows.map((r) => [r.age, r.values.housing, r.events]),
+        [
+            [38, 1_200_000, []],
+            [39, 1_200_000, []],
+            // 頭金600万＋諸費用150万＋返済1,200万＋維持費20万
+            [40, 19_700_000, ["住宅購入"]],
+            [41, 12_200_000, []],
+            [42, 0, []],
+        ]
+    )
+})
+
+const child = (overrides: Partial<LifePlanChild> = {}): LifePlanChild => ({
+    id: "c",
+    name: "子1",
+    birthYear: 2030,
+    courses: { preschool: "public", elementary: "public", juniorHigh: "public", high: "public", university: "national" },
+    overrides: {},
+    ...overrides,
+})
+
+test("childCostAt: 年齢の段階・進路で年額が変わり、大学の初年度は入学費用を足す", () => {
+    assert.equal(childStageAt(-1), null)
+    assert.equal(childStageAt(2), "infant")
+    assert.equal(childStageAt(21), "university")
+    assert.equal(childStageAt(22), null)
+    const c = child()
+    assert.equal(childCostAt(c, 7), 800_000 + 350_000)
+    assert.equal(childCostAt(child({ courses: { ...c.courses, elementary: "private" } }), 7), 800_000 + 1_670_000)
+    assert.equal(childCostAt(c, 18), 600_000 + 1_040_000 + 670_000)
+    assert.equal(childCostAt(c, 19), 600_000 + 1_040_000)
+    assert.equal(childCostAt(child({ courses: { ...c.courses, university: "none" } }), 18), 0)
+    assert.equal(childCostAt(child({ overrides: { elementary: 1_000_000 } }), 7), 1_000_000)
+    assert.equal(childCostAt(c, 22), 0)
+})
+
+test("simulateLifePlan: 子どもは生まれた年から、物価上昇率を掛けて入る", () => {
+    const sim = simulateLifePlan({
+        birthYear: 1995,
+        retirementAge: null,
+        currentYear: 2029,
+        fallbackAssets: 0,
+        plan: plan({ endAge: 35, inflationRate: 10, children: [child()] }),
+    })
+    assert.deepEqual(
+        sim.rows.map((r) => [r.year, r.childAges, r.values["child:c"], r.events]),
+        [
+            [2029, [null], 0, []],
+            [2030, [0], 660_000, ["子1誕生"]],
+        ]
+    )
+    assert.deepEqual(lifePlanCsv(sim, ["子1"]).split("\n").slice(0, 4), ["年,2029,2030", "本人の年齢,34,35", "子1の年齢,,0", "イベント,,子1誕生"])
+})
+
+test("simulateLifePlan: 起点の資産が未入力なら実績の純資産を使う", () => {
+    const sim = simulateLifePlan({ birthYear: 1990, retirementAge: null, currentYear: 2025, fallbackAssets: -500_000, plan: plan({ endAge: 35 }) })
+    assert.equal(sim.rows[0].balance, -500_000)
+    assert.equal(sim.depletion?.age, 35)
+})
+
+test("住居費の実績: 指定が無ければ名前に「住」を含む大分類を数え、生活費はその残り", () => {
+    const categories = [
+        { id: 1, name: "食費", amount: 600_000 },
+        { id: 2, name: "住まい", amount: 1_440_000 },
+        { id: null, name: "未分類", amount: 10_000 },
+    ]
+    assert.deepEqual(resolveHousingCategoryIds({ housingCategoryIds: null }, categories), [2])
+    assert.deepEqual(resolveHousingCategoryIds({ housingCategoryIds: [] }, categories), [])
+    assert.deepEqual(splitActualExpense(3_000_000, categories, [2]), { housing: 1_440_000, living: 1_560_000 })
+    assert.deepEqual(splitActualExpense(null, categories, [2]), { housing: null, living: null })
+})
+
+test("firstYearBreakdown: 1年目を収入・生活費とその他（子ども含む）・住居費に分ける（イベントは除く）", () => {
+    const sim = simulateLifePlan({
+        birthYear: 1990,
+        retirementAge: null,
+        currentYear: 2030,
+        fallbackAssets: 0,
+        plan: plan({
+            endAge: 41,
+            incomes: [{ id: "s", name: "給与", amount: 5_000_000, fromAge: 0, toAge: 99, growthRate: 0 }],
+            expenses: [{ id: "l", name: "生活費", amount: 2_000_000, fromAge: 0, toAge: 99, inflate: true }],
+            housing: [{ id: "r", kind: "rent", fromAge: 0, toAge: 99, monthlyRent: 100_000, price: 0, downPayment: 0, costRate: 0, loanYears: 0, loanRate: 0, upkeep: 0 }],
+            children: [child({ birthYear: 2025 })],
+            events: [{ id: "e", name: "車", age: 40, amount: -1_000_000 }],
+        }),
+    })
+    assert.deepEqual(firstYearBreakdown(sim), { income: 5_000_000, living: 2_000_000 + 700_000 + 170_000, housing: 1_200_000 })
+})
+
+test("aggregateLedgerActuals: 取引の無い期間を除いて年額にそろえ、特別な支出は支出から外す", () => {
+    const empty = { income: 0, expense: 0, expenseSpecial: 0, expenseByCategory: [] }
+    const month = (income: number, expense: number, special: number, housing: number) => ({
+        income,
+        expense,
+        expenseSpecial: special,
+        expenseByCategory: [
+            { id: 2, name: "住まい", amount: housing },
+            { id: 1, name: "食費", amount: expense - housing },
+        ],
+    })
+    // 4期間のうち2期間だけ使っている → 2倍して4期間ぶんにする
+    const r = aggregateLedgerActuals([empty, empty, month(500_000, 300_000, 50_000, 100_000), month(400_000, 200_000, 0, 100_000)])
+    assert.equal(r.months, 2)
+    assert.equal(r.annualIncome, 1_800_000)
+    assert.equal(r.annualExpense, 900_000)
+    assert.deepEqual(r.expenseByCategory, [
+        { id: 1, name: "食費", amount: 600_000 },
+        { id: 2, name: "住まい", amount: 400_000 },
+    ])
+    assert.deepEqual(aggregateLedgerActuals([empty]), { annualIncome: null, annualExpense: null, expenseByCategory: [], months: 0 })
 })
