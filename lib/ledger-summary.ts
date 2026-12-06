@@ -107,6 +107,32 @@ export const UNCATEGORIZED_LABEL = "未分類"
 /** 大分類に直接付けた品目を、中分類の並びで見せるときの名前 */
 export const DIRECT_LABEL = "（中分類なし）"
 
+/** 品目のカテゴリを、カテゴリ別の集計の大分類のキー（`"<id>"`、未分類・不明は `"none"`）にする（#1757） */
+export function topCategoryKeyOf(categories: ReadonlyMap<number, SummaryCategory>, categoryId: number | null): string {
+    const category = categoryId != null ? categories.get(categoryId) : undefined
+    const parent = category?.parentId != null ? categories.get(category.parentId) : undefined
+    const top = parent ?? category
+    return top ? String(top.id) : "none"
+}
+
+/**
+ * `summarizeLedger` がカテゴリ別の金額に数える品目（#1757）。数えない取引（照合待ち・集計外・振替・調整・精算）は null。
+ * 品目の無い取引は `emptyLine` の1行として、立て替えのある支出は自分の分へ縮めて返す。
+ * カテゴリの詳細（支払い先・最近の取引）を、カテゴリ別の推移と同じ規則で数えるために使う。
+ */
+export function countedLines<L extends SummaryLine>(
+    entry: Omit<SummaryEntry, "lines"> & { lines: readonly L[] },
+    emptyLine: (amount: number) => L
+): L[] | null {
+    if (entry.status === "MATCH_PENDING" || entry.excludeFromTotals) return null
+    if (entry.kind !== "EXPENSE" && entry.kind !== "INCOME") return null
+    const lines: L[] = entry.lines.length > 0 ? [...entry.lines] : [emptyLine(entry.amount)]
+    if (entry.kind === "EXPENSE" && entry.advanceTotal) {
+        return scaleLinesToOwn(lines, entry.amount - effectiveAdvanceTotal(entry.amount, entry.advanceTotal))
+    }
+    return lines
+}
+
 function addToBreakdown(
     breakdown: Map<string, CategoryTotal>,
     categories: Map<number, SummaryCategory>,

@@ -57,12 +57,18 @@ const YEAR_TREND_COUNT = 5
 const MAX_OFFSET = { month: 240, year: 20 } as const
 const LINES_PER_CATEGORY = 30
 
-export async function loadHouseholdAnalysis(
-    userId: string,
-    offset: number,
-    excludeWork = false,
-    unit: AnalysisUnit = "month"
-): Promise<HouseholdAnalysis> {
+/** 分析で見る期間（#1757 で切り出し）。選んだ期間と、それを最後にした推移の期間（古い順） */
+export interface AnalysisPeriods {
+    mode: LedgerPeriodMode
+    today: string
+    safeOffset: number
+    period: LedgerPeriod
+    periods: LedgerPeriod[]
+    ongoing: boolean
+    monthsElapsed: number
+}
+
+export async function loadAnalysisPeriods(userId: string, offset: number, unit: AnalysisUnit = "month"): Promise<AnalysisPeriods> {
     const user = await prisma.user.findUnique({
         where: { id: userId },
         select: { paydayDay: true, paydayHolidayRule: true, ledgerPeriodMode: true },
@@ -84,21 +90,37 @@ export async function loadHouseholdAnalysis(
     }
     const ongoing = period.start <= today && today <= period.end
     const monthsElapsed = unit === "year" ? elapsedMonths(period, today, mode, payday) : 1
+    return { mode, today, safeOffset, period, periods, ongoing, monthsElapsed }
+}
 
+/**
+ * 分析で数える取引を読む（#1757 で切り出し）。按分した支出（#1252）は月ごとに展開し、立て替えの合計（#880）を付けて返す。
+ * カテゴリ別の推移とカテゴリの詳細が同じ取引を数えるよう、どちらもここを通す。
+ */
+export async function loadAnalysisEntries(userId: string, start: string, end: string) {
     const [rawEntries, categories, accounts] = await Promise.all([
         prisma.ledgerEntry.findMany({
-            where: { userId, ...spreadAwareDateWhere(periods[0].start, period.end) },
+            where: { userId, ...spreadAwareDateWhere(start, end) },
             include: { lines: { orderBy: [{ order: "asc" }, { id: "asc" }] }, advances: { select: { amount: true } } },
         }),
         prisma.ledgerCategory.findMany({ where: { userId }, select: { id: true, name: true, parentId: true, order: true, workRelated: true } }),
         prisma.ledgerAccount.findMany({ where: { userId }, select: { id: true, kind: true } }),
     ])
-    const kindById = new Map(accounts.map((a) => [a.id, a.kind]))
-    // 按分した支出（#1252）は月ごとに展開してから数える
     const entries = expandSpread(
         rawEntries.map((e) => ({ ...e, advanceTotal: e.advances.reduce((acc, a) => acc + a.amount, 0) })),
-        { start: periods[0].start, end: period.end }
+        { start, end }
     )
+    return { entries, categories, kindById: new Map(accounts.map((a) => [a.id, a.kind])) }
+}
+
+export async function loadHouseholdAnalysis(
+    userId: string,
+    offset: number,
+    excludeWork = false,
+    unit: AnalysisUnit = "month"
+): Promise<HouseholdAnalysis> {
+    const { mode, safeOffset, period, periods, ongoing, monthsElapsed } = await loadAnalysisPeriods(userId, offset, unit)
+    const { entries, categories, kindById } = await loadAnalysisEntries(userId, periods[0].start, period.end)
 
     const series = summarizeByPeriod(
         periods,

@@ -35,6 +35,8 @@ export function PageTitle() {
                 } else {
                     setTitle("投資資産")
                 }
+            } else if (pathname === "/ledger/search") {
+                setTitle("明細を検索")
             } else if (pathname === "/ledger") {
                 setTitle("家計簿")
             } else if (pathname === "/ledger/review" || pathname === "/ledger/zaim-review" || pathname === "/receipts") {

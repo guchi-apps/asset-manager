@@ -16,17 +16,24 @@ export interface CategoryTrendRow {
     name: string
     /** 期間（古い順）ごとの金額 */
     values: number[]
-    /** 期間の数で割った平均（金額の無い期間も0として数える） */
+    /** 期間の数で割った平均（金額の無い期間も0として数える）。途中の期間を除く指定なら、それを除いた平均 */
     average: number
     children: CategoryTrendRow[]
 }
 
-function average(values: number[]): number {
+function averageOf(values: number[]): number {
     return values.length === 0 ? 0 : Math.round(values.reduce((a, b) => a + b, 0) / values.length)
 }
 
+export interface TrendOptions {
+    /** 最後の期間が途中（今日を含む）なら true。平均から外す（#1757） */
+    partialLast?: boolean
+}
+
 /** 大分類ごとの行を、カテゴリ画面の並び順で返す。1期間にも出てこないカテゴリは含めない */
-export function buildCategoryTrend(series: readonly TrendSeriesPoint[], kind: "expense" | "income"): CategoryTrendRow[] {
+export function buildCategoryTrend(series: readonly TrendSeriesPoint[], kind: "expense" | "income", options: TrendOptions = {}): CategoryTrendRow[] {
+    const completed = options.partialLast && series.length > 1 ? series.length - 1 : series.length
+    const average = (values: number[]) => averageOf(values.slice(0, completed))
     const pick = (p: TrendSeriesPoint) => (kind === "expense" ? p.expenseByCategory : p.incomeByCategory)
     const tops = new Map<string, CategoryTotal>()
     for (const p of series) {
@@ -53,4 +60,60 @@ export function buildCategoryTrend(series: readonly TrendSeriesPoint[], kind: "e
         })
         return { key: topKey, name: top.name, values, average: average(values), children: children.length > 1 || (children.length === 1 && !children[0].key.endsWith("/direct")) ? children : [] }
     })
+}
+
+/** ヒートマップの色の段階（#1757）。0 は金額なし、1〜5 はそのカテゴリの平均と比べた多さ */
+export function heatLevel(value: number, average: number): 0 | 1 | 2 | 3 | 4 | 5 {
+    if (value <= 0) return 0
+    if (average <= 0) return 5
+    const ratio = value / average
+    return ratio < 0.6 ? 1 : ratio < 0.9 ? 2 : ratio < 1.15 ? 3 : ratio < 1.5 ? 4 : 5
+}
+
+export interface UnusualCategory {
+    key: string
+    name: string
+    /** 比べた期間（締まった最新の期間）の金額 */
+    latest: number
+    /** それより前の締まった期間の平均 */
+    usual: number
+    /** (latest - usual) / usual */
+    rate: number
+}
+
+export interface UnusualOptions {
+    /** 最後の期間が途中なら true。その1つ前（締まった最新の期間）を比べる */
+    partialLast?: boolean
+    /** いつもの金額がこれ未満のカテゴリは比べない（少額の振れを拾わないため） */
+    minUsual?: number
+    /** 増減の割合がこれ未満なら出さない */
+    minRate?: number
+    upLimit?: number
+    downLimit?: number
+}
+
+/**
+ * 締まった最新の期間が、それより前の期間の平均から大きく動いたカテゴリ（#1757）。
+ * 途中の期間は比べない（月初に「¥0、平均より100%少ない」と出さないため）。
+ */
+export function findUnusualCategories(
+    rows: readonly CategoryTrendRow[],
+    options: UnusualOptions = {}
+): { index: number; ups: UnusualCategory[]; downs: UnusualCategory[] } {
+    const { partialLast = false, minUsual = 3000, minRate = 0.2, upLimit = 3, downLimit = 2 } = options
+    const length = rows[0]?.values.length ?? 0
+    const index = partialLast ? length - 2 : length - 1
+    if (index < 1) return { index, ups: [], downs: [] }
+    const all = rows
+        .map((row) => {
+            const usual = averageOf(row.values.slice(0, index))
+            const latest = row.values[index] ?? 0
+            return { key: row.key, name: row.name, latest, usual, rate: usual > 0 ? (latest - usual) / usual : 0 }
+        })
+        .filter((c) => c.usual >= minUsual && Math.abs(c.rate) >= minRate)
+    return {
+        index,
+        ups: all.filter((c) => c.rate > 0).sort((a, b) => b.rate - a.rate).slice(0, upLimit),
+        downs: all.filter((c) => c.rate < 0).sort((a, b) => a.rate - b.rate).slice(0, downLimit),
+    }
 }

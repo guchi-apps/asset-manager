@@ -93,6 +93,8 @@ model User {
   ledgerRewardSnapshots        LedgerRewardSnapshot[]
   ledgerMileageSnapshots       LedgerMileageSnapshot[]
   creditCards                  CreditCard[]
+  /// ライフプラン（生涯収支計画。Issue #1758）。生年・退職年齢は上の birthYear / retirementAge を使う
+  lifePlan                     LifePlan?
   /// 家計簿の月の区切り（Issue #815）。"payday"=給料日区切り（paydayDay を使う）| "calendar"=暦月
   ledgerPeriodMode             String                        @default("payday") @db.VarChar(8)
   /// 取り込み元（Zaim）の明細を家計簿へ取り込み始める日（JSTの `YYYY-MM-DD`）。null の間は取り込まない（Issue #817）。
@@ -1920,4 +1922,17 @@ model NativeAuthHandoff {
   createdAt     DateTime  @default(now())
 
   @@index([expiresAt])
+}
+
+/// ライフプラン（生涯収支計画。Issue #1758）。1ユーザー1行。
+/// 前提（何歳まで・現在の資産・利回り・物価上昇率）と収入・支出の計画、ライフイベントを `data` にまとめて持つ。
+/// 形は `lib/life-plan.ts` の `LifePlanData`（読み出し時に `normalizeLifePlan` で揃える）。
+/// 生年・退職年齢は投資プロフィール（#397）と同じ `User.birthYear` / `retirementAge` を使い、ここには持たない。
+model LifePlan {
+  id        Int      @id @default(autoincrement())
+  userId    String   @unique
+  data      Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

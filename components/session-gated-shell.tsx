@@ -9,6 +9,7 @@ import { Separator } from "@/components/ui/separator";
 import { PageTitle } from "@/components/page-title";
 import { HeaderSettingsLink } from "@/components/header-settings-link";
 import { HeaderLedgerAddLink } from "@/components/header-ledger-add-link";
+import { HeaderLedgerSearchLink } from "@/components/header-ledger-search-link";
 import { HeaderZaimReviewLink } from "@/components/header-zaim-review-link";
 import { resolveSettingsHref } from "@/lib/nav-sections";
 import { countUnreviewedZaimEntries } from "@/lib/ledger-zaim-review";
@@ -46,6 +47,7 @@ export async function SessionGatedShell({
                             <RouteLoadingIndicator />
                         </div>
                         <div className="ml-auto flex items-center gap-1">
+                            <HeaderLedgerSearchLink />
                             <HeaderLedgerAddLink />
                             <HeaderZaimReviewLink initialCount={zaimUnreviewed} />
                             <HeaderSettingsLink />

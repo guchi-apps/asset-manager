@@ -6,6 +6,7 @@
  * 読み書きの中身は `lib/ledger-service.ts`、入力の検証は `lib/ledger-input.ts` にあり、ここは認証と再検証だけを担う。
  */
 
+import { parseSearchFilters } from "@/lib/ledger-search"
 import { revalidatePath } from "next/cache"
 import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 
@@ -72,6 +73,8 @@ import {
     loadEntryFormOptions,
     loadLedgerEntryView,
     loadLedgerPage,
+    loadLedgerSearch,
+    type LedgerSearchData,
     loadMergeCandidates,
     mergeAccount,
     mergeEntriesToTransfer,
@@ -120,6 +123,7 @@ import {
 } from "@/lib/ledger-input"
 import { normalizePeriodMode, type LedgerPeriodMode } from "@/lib/ledger-period"
 import { loadLedgerSummary, type LedgerSummaryPageData } from "@/lib/ledger-summary-service"
+import { loadCategoryDetail, type CategoryDetail } from "@/lib/ledger-category-detail-service"
 import { loadHouseholdAnalysis,type AnalysisUnit, type HouseholdAnalysis } from "@/lib/ledger-analysis-service"
 import {
     deleteOffsettingAdjustmentPairs,
@@ -247,6 +251,14 @@ export async function getLedgerPageData(offset = 0): Promise<LedgerPageData | nu
     const userId = await getCurrentUserId()
     if (!userId) return null
     return loadLedgerPage(userId, offset)
+}
+
+/** 取引明細の検索（#1755）。条件はURLのクエリのまま受け取り、ここで解釈する */
+export async function getLedgerSearchData(params: Record<string, string | string[] | undefined>): Promise<LedgerSearchData | null> {
+    const userId = await getCurrentUserId()
+    if (!userId) return null
+    const limit = Number(Array.isArray(params.limit) ? params.limit[0] : params.limit)
+    return loadLedgerSearch(userId, parseSearchFilters(params), limit)
 }
 
 /** 家計簿トップの支出ペース（#876）。ホームでは使わないので `getLedgerPageData` とは別にする */
@@ -1080,6 +1092,14 @@ export async function getHouseholdAnalysis(
     const userId = await getCurrentUserId()
     if (!userId) return null
     return loadHouseholdAnalysis(userId, offset, excludeWork === true, unit)
+}
+
+/** 家計簿「カテゴリ」タブの詳細（#1757）。`topKey` は大分類の id か未分類の "none" */
+export async function getCategoryDetail(topKey: string, kind: "expense" | "income"): Promise<CategoryDetail | null> {
+    const userId = await getCurrentUserId()
+    if (!userId) return null
+    if (typeof topKey !== "string" || !/^(\d+|none)$/.test(topKey)) return null
+    return loadCategoryDetail(userId, topKey, kind === "income" ? "income" : "expense")
 }
 
 /* レシート・メールを家計簿へ（Issue #818） */
