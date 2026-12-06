@@ -6,7 +6,6 @@ import { toast } from "sonner"
 import { estimateChildCost, estimateLivingCost } from "@/app/actions/life-plan-estimate"
 import { AiEstimateBox, useEstimateInputs, useEstimateRequest } from "@/components/life-plan/ai-estimate-box"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -26,7 +25,6 @@ import {
     yenToManInput,
     PAST_NEGATIVE_KEYS,
     type ChildStage,
-    type LedgerCategoryTotal,
     type LifePlanChild,
     type LifePlanEvent,
     type LifePlanExpense,
@@ -226,43 +224,27 @@ export interface PremiseValues {
     birthYear: number | null
     retirementAge: number | null
     endAge: number
-    currentAssets: number | null
     returnRate: number
     inflationRate: number
-    housingCategoryIds: number[] | null
-    annualInvestment: number | null
-    debtRepayment: number
 }
 
-/** 前提（生年・退職年齢・何歳まで・試算の起点・利回り・物価上昇率・住居費とみなすカテゴリ）の編集 */
+/** 前提（生年・退職年齢・何歳まで・利回り・物価上昇率）の編集。起点・積立・借入などの金額はキャッシュフロー表のセルへ直接入れる */
 export function PremiseDialog({
     open,
     onOpenChange,
     initial,
-    actualNetWorth,
-    ledgerCategories,
-    autoHousingIds,
     onSave,
 }: {
     open: boolean
     onOpenChange: (open: boolean) => void
     initial: PremiseValues
-    actualNetWorth: number | null
-    /** 家計簿の支出の大分類（直近12か月に使ったもの） */
-    ledgerCategories: LedgerCategoryTotal[]
-    /** 指定が無いときに住居費とみなす大分類 */
-    autoHousingIds: number[]
     onSave: (values: PremiseValues) => Promise<boolean>
 }) {
     const [birthYear, setBirthYear] = React.useState("")
     const [retirementAge, setRetirementAge] = React.useState("")
     const [endAge, setEndAge] = React.useState("")
-    const [assets, setAssets] = React.useState("")
     const [returnRate, setReturnRate] = React.useState("")
     const [inflationRate, setInflationRate] = React.useState("")
-    const [investment, setInvestment] = React.useState("")
-    const [debtRepay, setDebtRepay] = React.useState("")
-    const [housingIds, setHousingIds] = React.useState<number[] | null>(null)
     const [saving, setSaving] = React.useState(false)
 
     React.useEffect(() => {
@@ -270,24 +252,9 @@ export function PremiseDialog({
         setBirthYear(initial.birthYear != null ? String(initial.birthYear) : "")
         setRetirementAge(initial.retirementAge != null ? String(initial.retirementAge) : "")
         setEndAge(String(initial.endAge))
-        setAssets(yenToManInput(initial.currentAssets))
         setReturnRate(String(initial.returnRate))
         setInflationRate(String(initial.inflationRate))
-        setHousingIds(initial.housingCategoryIds)
-        setInvestment(yenToManInput(initial.annualInvestment))
-        setDebtRepay(initial.debtRepayment > 0 ? yenToManInput(initial.debtRepayment) : "")
     }, [open, initial])
-
-    const selectedHousing = new Set(housingIds ?? autoHousingIds)
-    const choices = ledgerCategories.filter((c): c is LedgerCategoryTotal & { id: number } => c.id != null)
-    const toggleHousing = (id: number, checked: boolean) => {
-        const next = new Set(selectedHousing)
-        if (checked) next.add(id)
-        else next.delete(id)
-        // 直近12か月に支出が無く選択肢に出ていない指定済みのidも、そのまま残す
-        const shown = new Set(choices.map((c) => c.id))
-        setHousingIds([...choices.filter((c) => next.has(c.id)).map((c) => c.id), ...[...next].filter((v) => !shown.has(v))])
-    }
 
     const handleSave = async () => {
         const birth = parseInteger(birthYear)
@@ -295,31 +262,21 @@ export function PremiseDialog({
         const end = parseInteger(endAge)
         const ret = parseRate(returnRate)
         const infl = parseRate(inflationRate)
-        const assetsYen = assets.trim() === "" ? null : manToYen(assets)
         if (birth == null) return void toast.error("生年を入力してください")
         if ([birth, retire, end].some((v) => Number.isNaN(v))) return void toast.error("生年・年齢は整数で入力してください")
         if (end == null || end < 1 || end > LIFE_PLAN_LIMITS.maxAge) return void toast.error(`何歳まで見るかは1〜${LIFE_PLAN_LIMITS.maxAge}で入力してください`)
-        if (assets.trim() !== "" && assetsYen == null) return void toast.error("試算の起点は数字で入力してください")
         if (ret == null || infl == null || Number.isNaN(ret) || Number.isNaN(infl)) return void toast.error("利回り・物価上昇率は数字で入力してください")
         if ([ret, infl].some((v) => v < LIFE_PLAN_LIMITS.minRate || v > LIFE_PLAN_LIMITS.maxRate)) {
             return void toast.error(`利回り・物価上昇率は${LIFE_PLAN_LIMITS.minRate}〜${LIFE_PLAN_LIMITS.maxRate}%で入力してください`)
         }
-        const investYen = investment.trim() === "" ? null : manToYen(investment)
-        const debtYen = debtRepay.trim() === "" ? 0 : manToYen(debtRepay)
-        if (investYen != null && investYen < 0) return void toast.error("投資の積立額は0以上で入力してください")
-        if ((investment.trim() !== "" && investYen == null) || debtYen == null || debtYen < 0) return void toast.error("積立額・返済額は0以上の数字で入力してください")
         setSaving(true)
         try {
             const ok = await onSave({
                 birthYear: birth,
                 retirementAge: retire,
                 endAge: end,
-                currentAssets: assetsYen,
                 returnRate: ret,
                 inflationRate: infl,
-                housingCategoryIds: housingIds,
-                annualInvestment: investYen,
-                debtRepayment: debtYen,
             })
             if (ok) onOpenChange(false)
         } finally {
@@ -344,55 +301,13 @@ export function PremiseDialog({
                     <Field label="何歳まで見るか">
                         <NumberInput value={endAge} onChange={setEndAge} suffix="歳" />
                     </Field>
-                    <Field
-                        label="試算の起点（いまの資産）"
-                        hint={
-                            actualNetWorth != null ? (
-                                <ActualLink label={`純資産の実績: ${formatManYen(actualNetWorth)}`} onUse={() => setAssets(yenToManInput(actualNetWorth))} />
-                            ) : (
-                                "空欄なら純資産の実績を使います"
-                            )
-                        }
-                    >
-                        <NumberInput value={assets} onChange={setAssets} suffix="万円" decimal placeholder="空欄なら実績" />
-                    </Field>
                     <Field label="運用利回り（年）">
                         <NumberInput value={returnRate} onChange={setReturnRate} suffix="%" decimal />
                     </Field>
                     <Field label="物価上昇率（年）" hint="物価連動の支出・子ども・持ち家の維持費に掛けます">
                         <NumberInput value={inflationRate} onChange={setInflationRate} suffix="%" decimal />
                     </Field>
-                    <Field label="投資の積立額（年）" hint="空欄なら自動：いまの現金を残し、超えた余剰を毎年投資へ。足りなければ投資を取り崩します">
-                        <NumberInput value={investment} onChange={setInvestment} suffix="万円" decimal placeholder="空欄なら自動" />
-                    </Field>
-                    <Field label="いまの借入の返済（年・元本）" hint="空欄なら残高を据え置きます（負債の実績から自動）">
-                        <NumberInput value={debtRepay} onChange={setDebtRepay} suffix="万円" decimal placeholder="空欄なら据え置き" />
-                    </Field>
                 </div>
-                {choices.length > 0 && (
-                    <fieldset className="flex min-w-0 flex-col gap-1.5">
-                        <legend className="text-xs text-muted-foreground">住居費とみなす家計簿のカテゴリ</legend>
-                        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                            {choices.map((c) => (
-                                <label key={c.id} className="flex items-center gap-1.5 text-sm">
-                                    <Checkbox checked={selectedHousing.has(c.id)} onCheckedChange={(v) => toggleHousing(c.id, v === true)} />
-                                    {c.name}
-                                </label>
-                            ))}
-                        </div>
-                        <span className="text-[11px] text-muted-foreground">
-                            {housingIds == null ? "未指定のため、名前に「住」を含むカテゴリを数えています。" : ""}住居費を除いた残りを生活費の実績にします
-                            {housingIds != null && (
-                                <>
-                                    {" "}
-                                    <button type="button" className="text-primary underline underline-offset-2" onClick={() => setHousingIds(null)}>
-                                        自動に戻す
-                                    </button>
-                                </>
-                            )}
-                        </span>
-                    </fieldset>
-                )}
                 <DialogFooter>
                     <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
                         キャンセル
