@@ -512,11 +512,11 @@ test("ledgerYearActual: 給与（給与＋賞与）と、それ以外の一時�
 
 test("mergePastActuals: 家計簿の年度集計を自動の値にし、手入力が優先。収入計は給与＋一時収入（家計簿の収入と一致）", () => {
     const ledger = [{ year: 2024, salary: 620, otherIncome: 80, expense: 400 }]
-    const [auto] = mergePastActuals([], {}, 2026, 3, ledger)
+    const [auto] = mergePastActuals([], {}, 2026, 2, ledger)
     assert.deepEqual([auto.salary, auto.otherIncome, auto.income, auto.expense, auto.manual.length], [620, 80, 700, 400, 0])
-    const [manual] = mergePastActuals([], { "2024": { salary: 600 } }, 2026, 3, ledger)
+    const [manual] = mergePastActuals([], { "2024": { salary: 600 } }, 2026, 2, ledger)
     assert.deepEqual([manual.salary, manual.income, manual.manual.join()], [600, 680, "salary"])
-    assert.equal(mergePastActuals([], { "2024": { income: 1 } }, 2026, 3, ledger)[0].income, 1)
+    assert.equal(mergePastActuals([], { "2024": { income: 1 } }, 2026, 2, ledger)[0].income, 1)
 })
 
 test("mergePastActuals: 手入力は自動集計より優先し、記録の無い年も列に出す", () => {
@@ -531,6 +531,12 @@ test("mergePastActuals: 手入力は自動集計より優先し、記録の無�
     )
     // 手入力が無い年は記録の純資産をそのまま使う
     assert.equal(mergePastActuals(auto, {}, 2026)[0].netWorth, 105)
+})
+
+test("mergePastActuals: 記録が無くても今年度の前の2年度を必ず空列で返し、それより古い年度は出さない", () => {
+    assert.deepEqual(mergePastActuals([], {}, 2026).map((p) => [p.year, p.income, p.investment]), [[2024, null, null], [2025, null, null]])
+    const old = [{ year: 2023, investment: 1, cash: 1, loan: 0, netWorth: 2 }]
+    assert.deepEqual(mergePastActuals(old, { "2023": { income: 9 } }, 2026).map((p) => p.year), [2024, 2025])
 })
 
 test("normalizeLifePlan: 過去の実績は整数の年・0以上の金額だけ残す", () => {
