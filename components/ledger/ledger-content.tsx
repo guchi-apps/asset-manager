@@ -298,7 +298,7 @@ function LedgerContentInner({
             </TabsContent>
 
             <TabsContent value="categories" className="flex flex-col gap-4">
-                <CategoryTrend active={tab === "categories"} refreshKey={data.categories} />
+                <CategoryTrend active={tab === "categories"} refreshKey={data.categories} onOpenEntry={openEntryById} />
                 <AccordionSection title="カテゴリの設定" summary="カテゴリの追加・編集・並び替え・AI提案">
                     <CategorySettings categories={data.categories} onChanged={refresh} />
                 </AccordionSection>
