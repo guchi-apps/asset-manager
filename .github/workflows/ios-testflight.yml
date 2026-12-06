@@ -191,8 +191,13 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          # このランナーのキーチェーンにある証明書（＝この実行が作ったもの）だけを失効させる（#1823）
-          security find-certificate -a -c "Created via API" -p > "$RUNNER_TEMP/own-certs.pem" || true
+          # このランナーのキーチェーンにある証明書（＝この実行が作ったもの）だけを失効させる（#1823）。
+          # キーチェーン上の名前では絞らない（名前が想定と違うとPEMが空になり、失効が0件になる #1827）。
+          # 失効の対象は、API作成の Development 証明書（App Store Connect側の displayName）とシリアルが一致するものだけ
+          if ! security find-certificate -a -p > "$RUNNER_TEMP/own-certs.pem"; then
+            echo "::warning::キーチェーンから証明書を取り出せませんでした。署名後の失効は0件になります"
+            : > "$RUNNER_TEMP/own-certs.pem"
+          fi
           node ios/scripts/asc-api.mjs revoke-api-dev-certs --keychain-pem "$RUNNER_TEMP/own-certs.pem"
 
       - name: APIキーを消す

@@ -251,6 +251,13 @@ async function revokeApiDevCerts(client, { dryRun, minAgeMinutes, keychainPemFil
   ].filter(Boolean);
   console.log(`証明書 ${certs.length} 件のうち、API作成の Development 証明書は ${apiCreated.length} 件`);
   console.log(`失効させる対象（${conditions.join("・") || "条件なし"}）は ${targets.length} 件`);
+  // キーチェーンのPEMを渡したのに失効が0件なら、無音で終わらせず警告する（#1827）
+  if (keychainSerials && targets.length === 0 && apiCreated.length > 0) {
+    console.log(
+      `::warning::キーチェーンの証明書（${keychainSerials.size}件）と一致する API作成の Development 証明書がありませんでした。` +
+        "署名後の失効が0件です。キーチェーンの取り出しを確かめてください"
+    );
+  }
   for (const c of targets) {
     if (dryRun) {
       console.log(`  （dry-run）${c.id} を失効させます`);
