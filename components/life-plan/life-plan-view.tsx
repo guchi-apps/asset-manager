@@ -396,7 +396,13 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                   : field.key === "salary" || field.key === "otherIncome" || field.key === "expense"
                     ? (ledger?.[field.key] ?? null)
                     : null
-        setPastTarget({ year, field, label, auto: autoValue, manual: (field.kind === "line" ? entry?.lines?.[field.key] : entry?.[field.key]) ?? null })
+        // その他支出は、家計簿の支出との差額を埋めるための行。他の行の合計から、入れると一致する額を目安に出す
+        let note: string | null = null
+        if (field.kind === "line" && field.key === "eventExpense" && ledger) {
+            const others = Object.entries(entry?.lines ?? {}).filter(([k]) => k !== "eventExpense").reduce((sum, [, v]) => sum + v, 0)
+            note = `家計簿の支出は${formatManYen(ledger.expense)}、他の行の合計は${formatManYen(others)}。その他支出に${formatManYen(Math.max(0, ledger.expense - others))}を入れると一致します`
+        }
+        setPastTarget({ year, field, label, note, auto: autoValue, manual: (field.kind === "line" ? entry?.lines?.[field.key] : entry?.[field.key]) ?? null })
     }
     const savePast = (target: PastTarget, amount: number | null) => {
         const year = String(target.year)
@@ -913,9 +919,10 @@ function CashflowTable({
     const stick = "sticky left-0 z-10 border-r bg-card text-left max-md:w-24 max-md:min-w-24 max-md:max-w-24 max-md:whitespace-normal max-md:break-words"
     const pastClass = "bg-muted/50 text-muted-foreground"
     /** 過去の実績の列（灰色）。値が無い行は空欄 */
-    const pastCells = (rowLabel: string, render?: (p: LifePlanActualPoint) => number | null, field?: PastField) =>
+    const pastCells = (rowLabel: string, render?: (p: LifePlanActualPoint) => number | null, fieldOrFn?: PastField | ((p: LifePlanActualPoint) => PastField | undefined)) =>
         past.map((p) => {
             const v = render ? render(p) : null
+            const field = typeof fieldOrFn === "function" ? fieldOrFn(p) : fieldOrFn
             const manual = field != null && (field.kind === "line" ? p.lines[field.key] != null : p.manual.includes(field.key))
             return (
                 <td key={`past-${p.year}`} className={cn("p-0 text-right", pastClass, v != null && v < 0 && "text-destructive")}>
@@ -989,7 +996,7 @@ function CashflowTable({
             </th>
             {line.key === "eventIncome"
                 ? pastCells(line.label, (p) => p.otherIncome, { kind: "entry", key: "otherIncome" })
-                : line.group === "expense" && line.key !== "eventExpense"
+                : line.group === "expense"
                   ? pastCells(line.label, (p) => p.lines[line.key] ?? null, { kind: "line", key: line.key })
                   : pastCells(line.label)}
             {rows.map((r, i) => {
@@ -1019,7 +1026,8 @@ function CashflowTable({
             <th scope="row" className={cn(stick, "px-2 py-1", tone === "balance" && "bg-indigo-50 dark:bg-indigo-950", tone === "plain" && "font-normal")}>
                 {label}
             </th>
-            {pastCells(label, pastValue, pastKey ? { kind: "entry", key: pastKey } : undefined)}
+            {/* 収入計・支出計は入力した項目の合計。手入力の値が残っている年度だけ押せて、消して合計へ戻せる（#1834） */}
+            {pastCells(label, pastValue, pastKey ? (p) => (p.manual.includes(pastKey) ? { kind: "entry", key: pastKey } : undefined) : undefined)}
             {rows.map((r, i) => {
                 const v = value(r)
                 return (
@@ -1028,6 +1036,28 @@ function CashflowTable({
                     </td>
                 )
             })}
+        </tr>
+    )
+    /** 収入計・支出計の直下に、家計簿の値と差額（入力した合計−家計簿）を参考として出す。未来の列は空欄 */
+    const ledgerRefRow = (label: string, ledger: (p: LifePlanActualPoint) => number | null, total: (p: LifePlanActualPoint) => number | null) => (
+        <tr className="text-[11px] text-muted-foreground">
+            <th scope="row" className={cn(stick, "bg-blue-50 px-2 py-0.5 font-normal dark:bg-blue-950/40")}>
+                └ {label}／差額
+            </th>
+            {past.map((p) => {
+                const l = ledger(p)
+                const t = total(p)
+                const diff = l != null && t != null ? Math.round(t / 10_000) - Math.round(l / 10_000) : null
+                return (
+                    <td key={`past-${p.year}`} className={cn("bg-blue-50 px-2 py-0.5 text-right dark:bg-blue-950/40")}>
+                        {l == null ? "" : manCell(l)}
+                        {diff != null && (diff === 0 ? <span className="ml-1 text-emerald-600 dark:text-emerald-400">✓一致</span> : <span className="ml-1 text-destructive">差 {diff > 0 ? "+" : "−"}{Math.abs(diff).toLocaleString()}</span>)}
+                    </td>
+                )
+            })}
+            {rows.map((r, i) => (
+                <td key={r.age} className={cn("bg-blue-50 dark:bg-blue-950/40", colClass(r.age, i))} />
+            ))}
         </tr>
     )
     const section = (label: string) => (
@@ -1120,9 +1150,11 @@ function CashflowTable({
                             {past.length > 0 && flowRow("給与（実績・給与＋賞与）", () => 0, { past: (p) => p.salary, pastKey: "salary", blankFuture: true })}
                             {lines.filter((l) => l.group === "income").map(lineRow)}
                             {totalRow("収入計", (r) => r.income, "sum", (p) => p.income, "income")}
+                            {ledgerRefRow("家計簿の収入", (p) => p.ledgerIncome, (p) => p.income)}
                             {section("支出")}
                             {lines.filter((l) => l.group === "expense").map(lineRow)}
                             {totalRow("支出計", (r) => r.expense, "sum", (p) => p.expense, "expense")}
+                            {ledgerRefRow("家計簿の支出", (p) => p.ledgerExpense, (p) => p.expense)}
                             {totalRow("年間収支", (r) => r.income - r.expense, "sum", (p) => (p.income != null && p.expense != null ? p.income - p.expense : null))}
                             {block(
                                 "loan",

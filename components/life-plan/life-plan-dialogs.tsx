@@ -1160,6 +1160,8 @@ export interface PastTarget {
     auto: number | null
     /** 手入力済みの値（円）。無ければ null */
     manual: number | null
+    /** ダイアログに添える目安（家計簿との差額など）。無ければ null */
+    note?: string | null
 }
 
 /** 実績列のセルを押して、その年度のその項目だけの実績（万円）を入れる。空で保存すると自動集計に戻る */
@@ -1194,6 +1196,7 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
                     </DialogTitle>
                     <DialogDescription>
                         {target?.year}年4月〜{target ? target.year + 1 : ""}年3月の実績だけを入れます。空にして保存すると{back}に戻ります
+                        {target?.note && <span className="mt-1 block">{target.note}</span>}
                     </DialogDescription>
                 </DialogHeader>
                 <Field label="金額" hint={target?.field.kind === "entry" && target.field.key === "loan" ? "プラスの金額で入れます" : undefined}>

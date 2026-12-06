@@ -519,6 +519,22 @@ test("mergePastActuals: 家計簿の年度集計を自動の値にし、手入�
     assert.equal(mergePastActuals([], { "2024": { income: 1 } }, 2026, 2, ledger)[0].income, 1)
 })
 
+test("mergePastActuals: 支出計は入力した行（その他支出を含む）の合計で、家計簿の値は参考として別に持つ（#1834）", () => {
+    const ledger = [{ year: 2024, salary: 620, otherIncome: 80, expense: 400 }]
+    const [none] = mergePastActuals([], {}, 2026, 2, ledger)
+    assert.deepEqual([none.expense, none.ledgerExpense, none.ledgerIncome], [400, 400, 700])
+    const [only] = mergePastActuals([], { "2024": { lines: { eventExpense: 50 } } }, 2026, 2, ledger)
+    assert.deepEqual([only.expense, only.ledgerExpense], [50, 400])
+    const [sum] = mergePastActuals([], { "2024": { lines: { housing: 100, eventExpense: 30 } } }, 2026, 2, ledger)
+    assert.equal(sum.expense, 130)
+    assert.equal(mergePastActuals([], {}, 2026, 2, [])[0].ledgerExpense, null)
+})
+
+test("normalizeLifePlan: 実績列のその他支出（eventExpense）は保存しても消えない（#1834）", () => {
+    const plan = normalizeLifePlan({ pastEntries: { "2024": { lines: { eventExpense: 500000, "expense:ghost": 1 } } } })
+    assert.deepEqual(plan.pastEntries["2024"], { lines: { eventExpense: 500000 } })
+})
+
 test("mergePastActuals: 手入力は自動集計より優先し、記録の無い年も列に出す", () => {
     const auto = [{ year: 2024, investment: 100, cash: 10, loan: 5, netWorth: 105 }]
     const merged = mergePastActuals(auto, { "2024": { investment: 200, income: 400 }, "2025": { income: 500, expense: 300 }, "2026": { income: 1 } }, 2026)
