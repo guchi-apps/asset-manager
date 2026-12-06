@@ -371,6 +371,17 @@ describe("parseAccountInput", () => {
         assert.equal(r.value.openingBalance, -12000)
         assert.equal(r.value.hasStatementFeed, false)
     })
+    it("カード特典の起点日は1〜28日で、省略は1日（#1794）", () => {
+        const base = { name: "ANA JCB", kind: "CARD", rewardEnabled: true, rewardStartMonth: 12 }
+        const ok = parseAccountInput({ ...base, rewardStartDay: "16" })
+        assert.ok(ok.ok)
+        assert.equal(ok.value.rewardStartDay, 16)
+        const omitted = parseAccountInput(base)
+        assert.ok(omitted.ok)
+        assert.equal(omitted.value.rewardStartDay, 1)
+        assert.equal(parseAccountInput({ ...base, rewardStartDay: 29 }).ok, false)
+        assert.equal(parseAccountInput({ ...base, rewardStartDay: 0 }).ok, false)
+    })
     it("カード特典の内容は集計するカードだけが持ち、30字まで（#1783）", () => {
         const base = { name: "ANA JCB", kind: "CARD", rewardEnabled: true, rewardStartMonth: 2 }
         const ok = parseAccountInput({ ...base, rewardBenefit: " 5,000マイル " })

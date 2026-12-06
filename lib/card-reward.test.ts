@@ -11,6 +11,22 @@ import {
     type RewardEntry,
 } from "@/lib/card-reward"
 
+describe("rewardPeriod の起点日（ANA JCBカードの12月16日起点。Issue #1794）", () => {
+    it("起点日の前日までは前の年度、起点日からは新しい年度", () => {
+        assert.deepEqual(rewardPeriod(12, "2026-12-06", 16), { start: "2025-12-16", end: "2026-12-15" })
+        assert.deepEqual(rewardPeriod(12, "2026-12-15", 16), { start: "2025-12-16", end: "2026-12-15" })
+        assert.deepEqual(rewardPeriod(12, "2026-12-16", 16), { start: "2026-12-16", end: "2027-12-15" })
+        assert.deepEqual(rewardPeriod(12, "2027-03-01", 16), { start: "2026-12-16", end: "2027-12-15" })
+    })
+    it("起点日を省略すると月初（従来どおり）", () => {
+        assert.deepEqual(rewardPeriod(7, "2026-11-21"), rewardPeriod(7, "2026-11-21", 1))
+    })
+    it("2月起点でも年をまたいで正しい終わりになる", () => {
+        assert.deepEqual(rewardPeriod(2, "2026-03-01", 28), { start: "2026-02-28", end: "2027-02-27" })
+        assert.deepEqual(rewardPeriod(1, "2026-06-01", 16), { start: "2026-01-16", end: "2027-01-15" })
+    })
+})
+
 describe("rewardPeriod（カード年度。Issue #1532）", () => {
     it("起点月の1日から12か月。今日が起点月以降なら同じ年から始まる", () => {
         assert.deepEqual(rewardPeriod(7, "2026-11-21"), { start: "2026-07-01", end: "2027-06-30" })

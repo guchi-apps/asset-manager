@@ -100,6 +100,7 @@ export interface LedgerAccountView {
     /** カード特典の集計の設定（#1532）。カード以外は常に false */
     rewardEnabled: boolean
     rewardStartMonth: number | null
+    rewardStartDay: number
     rewardTarget: number
     /** 達成でもらえる特典の内容（#1783）。未入力は null */
     rewardBenefit: string | null
@@ -425,6 +426,7 @@ function toAccountView(
         withdrawalAccountId: a.withdrawalAccountId,
         rewardEnabled: a.rewardEnabled,
         rewardStartMonth: a.rewardStartMonth,
+        rewardStartDay: a.rewardStartDay,
         rewardTarget: a.rewardTarget,
         rewardBenefit: a.rewardBenefit,
         reward: rewards.get(a.id) ?? null,

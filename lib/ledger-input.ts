@@ -7,7 +7,7 @@ import { isRefundAmount } from "@/lib/ledger-refund"
 import { SPREAD_INTERVAL_MAX, SPREAD_MONTHS_MAX, SPREAD_SPAN_MAX, isSpreadSpanValid, normalizeSpreadMonths } from "@/lib/ledger-spread"
 import { formatTime, parseTime } from "@/lib/date-field"
 import { isAccountPurpose, type AccountPurpose } from "@/lib/account-purpose"
-import { REWARD_BENEFIT_MAX_LENGTH, REWARD_DEFAULT_TARGET, REWARD_TARGET_MAX, isRewardStartMonth } from "@/lib/card-reward"
+import { REWARD_BENEFIT_MAX_LENGTH, REWARD_DEFAULT_START_DAY, REWARD_DEFAULT_TARGET, REWARD_TARGET_MAX, isRewardStartDay, isRewardStartMonth } from "@/lib/card-reward"
 import {
     POINT_DEFAULT_BASE_LAG_DAYS,
     POINT_DEFAULT_BONUS_LAG_DAYS,
@@ -483,6 +483,7 @@ export interface AccountInput {
     assetCategoryIds?: unknown
     rewardEnabled?: unknown
     rewardStartMonth?: unknown
+    rewardStartDay?: unknown
     rewardTarget?: unknown
     rewardBenefit?: unknown
     /** ポイントの自動計算（種類がポイントの口座だけ） */
@@ -512,6 +513,7 @@ export interface ParsedAccount {
     /** カード特典の集計（#1532）。カード以外は常に false・null・既定の目標額 */
     rewardEnabled: boolean
     rewardStartMonth: number | null
+    rewardStartDay: number
     rewardTarget: number
     /** 達成でもらえる特典の内容（#1783）。未入力・集計しない口座は null */
     rewardBenefit: string | null
@@ -585,6 +587,9 @@ export function parseAccountInput(input: AccountInput): ParseResult<ParsedAccoun
             ? null
             : Number(input.rewardStartMonth)
     if (wantsReward && !isRewardStartMonth(rewardStartMonth)) return { ok: false, error: "特典の年度の起点月は1〜12月から選んでください" }
+    const rewardStartDay =
+        input.rewardStartDay === undefined || input.rewardStartDay === null || input.rewardStartDay === "" ? REWARD_DEFAULT_START_DAY : Number(input.rewardStartDay)
+    if (wantsReward && !isRewardStartDay(rewardStartDay)) return { ok: false, error: "特典の年度の起点日は1〜28日から選んでください" }
     const rewardTarget =
         input.rewardTarget === undefined || input.rewardTarget === null || input.rewardTarget === "" ? REWARD_DEFAULT_TARGET : parseYen(input.rewardTarget)
     if (wantsReward && (rewardTarget === null || rewardTarget < 1 || rewardTarget > REWARD_TARGET_MAX)) {
@@ -595,8 +600,8 @@ export function parseAccountInput(input: AccountInput): ParseResult<ParsedAccoun
         return { ok: false, error: `特典の内容は${REWARD_BENEFIT_MAX_LENGTH}字以内で入力してください` }
     }
     const reward = wantsReward
-        ? { rewardEnabled: true, rewardStartMonth: rewardStartMonth as number, rewardTarget: rewardTarget as number, rewardBenefit: rewardBenefit || null }
-        : { rewardEnabled: false, rewardStartMonth: null, rewardTarget: REWARD_DEFAULT_TARGET, rewardBenefit: null }
+        ? { rewardEnabled: true, rewardStartMonth: rewardStartMonth as number, rewardStartDay, rewardTarget: rewardTarget as number, rewardBenefit: rewardBenefit || null }
+        : { rewardEnabled: false, rewardStartMonth: null, rewardStartDay: REWARD_DEFAULT_START_DAY, rewardTarget: REWARD_DEFAULT_TARGET, rewardBenefit: null }
     const point = parsePointAccrual(input)
     if (!point.ok) return point
     return {
