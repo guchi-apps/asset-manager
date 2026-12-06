@@ -337,6 +337,27 @@ test("firstYearBreakdown: 1年目を収入・生活費とその他（子ども�
     assert.deepEqual(firstYearBreakdown(sim), { income: 5_000_000, living: 2_000_000 + 700_000 + 170_000, housing: 1_200_000 })
 })
 
+test("aggregateLedgerActuals: 大分類別の額からも特別な支出を除く（住居費の特別な支出を二重に引かない）", () => {
+    const period = {
+        income: 400_000,
+        expense: 300_000,
+        expenseSpecial: 100_000,
+        expenseByCategory: [
+            { id: 2, name: "住まい", amount: 150_000 },
+            { id: 1, name: "食費", amount: 150_000 },
+        ],
+        expenseSpecialByCategory: [{ id: 2, name: "住まい", amount: 100_000 }],
+    }
+    const r = aggregateLedgerActuals([period])
+    assert.equal(r.annualExpense, 200_000)
+    assert.deepEqual(r.expenseByCategory, [
+        { id: 1, name: "食費", amount: 150_000 },
+        { id: 2, name: "住まい", amount: 50_000 },
+    ])
+    const split = splitActualExpense(r.annualExpense, r.expenseByCategory, [2])
+    assert.deepEqual(split, { housing: 50_000, living: 150_000 })
+})
+
 test("aggregateLedgerActuals: 取引の無い期間を除いて年額にそろえ、特別な支出は支出から外す", () => {
     const empty = { income: 0, expense: 0, expenseSpecial: 0, expenseByCategory: [] }
     const month = (income: number, expense: number, special: number, housing: number) => ({

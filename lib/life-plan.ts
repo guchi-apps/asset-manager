@@ -596,6 +596,8 @@ export interface LedgerPeriodTotals {
     /** 特別な支出（実績の支出からは除く） */
     expenseSpecial: number
     expenseByCategory: readonly LedgerCategoryTotal[]
+    /** `expenseByCategory` のうち特別な支出の分（実績の大分類別の額からも除く） */
+    expenseSpecialByCategory?: readonly LedgerCategoryTotal[]
 }
 
 /**
@@ -619,6 +621,13 @@ export function aggregateLedgerActuals(periods: readonly LedgerPeriodTotals[]): 
             const key = c.id == null ? "none" : String(c.id)
             const current = byCategory.get(key) ?? { id: c.id, name: c.name, amount: 0 }
             current.amount += c.amount
+            byCategory.set(key, current)
+        }
+        // 総額（expense）は特別な支出を除いているので、大分類別も同じ基準にそろえる
+        for (const c of p.expenseSpecialByCategory ?? []) {
+            const key = c.id == null ? "none" : String(c.id)
+            const current = byCategory.get(key) ?? { id: c.id, name: c.name, amount: 0 }
+            current.amount -= c.amount
             byCategory.set(key, current)
         }
     }

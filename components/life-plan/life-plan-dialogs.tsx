@@ -152,6 +152,7 @@ function EditDialog({
     onSave,
     onDelete,
     className,
+    saveDisabled = false,
     children,
 }: {
     open: boolean
@@ -165,6 +166,8 @@ function EditDialog({
     onSave: () => Promise<boolean>
     onDelete: () => Promise<boolean>
     className?: string
+    /** AIの見積もり中など、保存を待たせたいとき（サーバーアクションは順番に実行されるため、見積もりの応答まで保存が待たされる） */
+    saveDisabled?: boolean
     children: React.ReactNode
 }) {
     const [saving, setSaving] = React.useState(false)
@@ -195,8 +198,8 @@ function EditDialog({
                         <Button variant="outline" onClick={onClose} disabled={saving}>
                             キャンセル
                         </Button>
-                        <Button onClick={handleSave} disabled={saving}>
-                            {saving ? "保存中…" : "保存"}
+                        <Button onClick={handleSave} disabled={saving || saveDisabled}>
+                            {saving ? "保存中…" : saveDisabled ? "見積もり中…" : "保存"}
                         </Button>
                     </DialogFooter>
                 </DialogContent>
@@ -272,7 +275,9 @@ export function PremiseDialog({
         const next = new Set(selectedHousing)
         if (checked) next.add(id)
         else next.delete(id)
-        setHousingIds(choices.filter((c) => next.has(c.id)).map((c) => c.id))
+        // 直近12か月に支出が無く選択肢に出ていない指定済みのidも、そのまま残す
+        const shown = new Set(choices.map((c) => c.id))
+        setHousingIds([...choices.filter((c) => next.has(c.id)).map((c) => c.id), ...[...next].filter((v) => !shown.has(v))])
     }
 
     const handleSave = async () => {
@@ -546,6 +551,7 @@ export function ExpenseDialog({
             deleteDescription={`「${target?.name ?? ""}」を計画から外します。`}
             onSave={save}
             onDelete={() => (target ? onDelete(target.id) : Promise.resolve(false))}
+            saveDisabled={estimation.pending}
         >
             <div className="grid grid-cols-2 gap-3">
                 <Field label="名前" className="col-span-2">
@@ -641,9 +647,11 @@ export function HousingDialog({
         setRent(target ? yenToManInput(target.monthlyRent) : "")
         setPrice(target ? yenToManInput(target.price) : "")
         setDown(target ? yenToManInput(target.downPayment) : "")
-        setCostRate(String(target?.costRate ?? 7))
-        setLoanYears(String(target?.loanYears ?? 35))
-        setLoanRate(String(target?.loanRate ?? 1))
+        // 賃貸の行は購入用の項目を0で持つので、購入へ切り替えたときは新規と同じ初期値にする
+        const hasLoan = target != null && target.kind === "own"
+        setCostRate(String(hasLoan ? target.costRate : 7))
+        setLoanYears(String(hasLoan ? target.loanYears : 35))
+        setLoanRate(String(hasLoan ? target.loanRate : 1))
         setUpkeep(target ? yenToManInput(target.upkeep) : "")
     }, [target, defaultFromAge, endAge])
 
@@ -847,6 +855,7 @@ export function ChildDialog({
             onSave={save}
             onDelete={() => (target ? onDelete(target.id) : Promise.resolve(false))}
             className="sm:max-w-lg"
+            saveDisabled={estimation.pending}
         >
             <div className="grid grid-cols-2 gap-3">
                 <Field label="名前">
