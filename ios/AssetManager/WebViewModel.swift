@@ -23,6 +23,7 @@ final class WebViewModel: NSObject, ObservableObject {
     private var lastRequestedURL: URL?
     /// 起動前（コールドスタート）にウィジェットから渡されたパス。`startIfNeeded` が最初に開く
     private var pendingPath: String?
+    private let widgetSync = WidgetSync()
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -79,6 +80,11 @@ final class WebViewModel: NSObject, ObservableObject {
         } else {
             pendingPath = path
         }
+    }
+
+    /// ウィジェット「資産」の集計を取り直す（#1791）。前面へ戻ったとき・画面の読み込み完了時に呼ぶ
+    func syncWidget() {
+        Task { await widgetSync.sync(using: webView) }
     }
 
     func retry() {
@@ -285,6 +291,7 @@ extension WebViewModel: WKNavigationDelegate {
         isRetrying = false
         isLoading = false
         failure = nil
+        syncWidget()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

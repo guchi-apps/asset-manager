@@ -15,6 +15,7 @@ interface RewardAccountRow {
     id: number
     rewardEnabled: boolean
     rewardStartMonth: number | null
+    rewardStartDay: number
     rewardTarget: number
 }
 
@@ -23,7 +24,7 @@ export async function loadRewardProgress(userId: string, accounts: readonly Rewa
     const enabled = accounts.filter((a) => a.rewardEnabled && isRewardStartMonth(a.rewardStartMonth))
     const result = new Map<number, RewardProgress>()
     if (enabled.length === 0) return result
-    const periods = enabled.map((a) => rewardPeriod(a.rewardStartMonth as number, today))
+    const periods = enabled.map((a) => rewardPeriod(a.rewardStartMonth as number, today, a.rewardStartDay))
     const ids = enabled.map((a) => a.id)
     const snapshotRows = await prisma.ledgerRewardSnapshot.findMany({
         where: { userId, accountId: { in: ids } },
@@ -85,7 +86,7 @@ export async function loadRewardProgress(userId: string, accounts: readonly Rewa
             computeRewardProgress(
                 a.id,
                 entries,
-                { startMonth: a.rewardStartMonth as number, target: a.rewardTarget },
+                { startMonth: a.rewardStartMonth as number, startDay: a.rewardStartDay, target: a.rewardTarget },
                 today,
                 snapshotsByAccount.get(a.id) ?? []
             )

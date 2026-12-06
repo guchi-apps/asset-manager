@@ -21,6 +21,9 @@ export const LIFE_PLAN_LIMITS = {
     maxChildren: 10,
     maxNameLength: 40,
     maxAge: 120,
+    /** 手入力するセルの年（西暦）の範囲 */
+    minYear: 1900,
+    maxYear: 2300,
     /** 金額（円）の絶対値の上限。1000億円 */
     maxAmount: 100_000_000_000,
     minRate: -10,
@@ -126,6 +129,11 @@ export interface LifePlanData {
     housing: LifePlanHousing[]
     children: LifePlanChild[]
     events: LifePlanEvent[]
+    /**
+     * キャッシュフロー表のセルを手で入れた金額（円）。`項目キー（LifePlanLine.key）→ 西暦年 → 円`。
+     * 計算値の代わりにその年・項目の値として使う（昇給・物価連動は掛けない）。年は西暦で持ち、生年を変えても動かさない
+     */
+    cellOverrides: Record<string, Record<string, number>>
 }
 
 export const DEFAULT_LIFE_PLAN: LifePlanData = {
@@ -141,6 +149,7 @@ export const DEFAULT_LIFE_PLAN: LifePlanData = {
     housing: [],
     children: [],
     events: [],
+    cellOverrides: {},
 }
 
 /* ---------------- 子どもの費用の目安 ---------------- */
@@ -418,10 +427,38 @@ function normalizeCategoryIds(value: unknown): number[] | null {
  * DBのJSON・画面からの入力を、試算できる形へ揃える。読めない値は既定値に倒す。
  * #1768 より前の保存データ（昇給率・物価連動・住居・子どもが無い）もこのまま読める。
  */
+/** 手入力したセルのうち、いまある項目（収入・支出・住居費・子ども）の、整数の西暦年のものだけ残す */
+function normalizeCellOverrides(value: unknown, plan: Pick<LifePlanData, "incomes" | "expenses" | "housing" | "children">): Record<string, Record<string, number>> {
+    if (!isRecord(value)) return {}
+    const keys = new Set<string>([
+        ...plan.incomes.map((s) => `income:${s.id}`),
+        ...plan.expenses.map((s) => `expense:${s.id}`),
+        ...(plan.housing.length > 0 ? ["housing"] : []),
+        ...plan.children.map((c) => `child:${c.id}`),
+    ])
+    const result: Record<string, Record<string, number>> = {}
+    for (const [key, years] of Object.entries(value)) {
+        if (!keys.has(key) || !isRecord(years)) continue
+        const kept: Record<string, number> = {}
+        for (const [year, amount] of Object.entries(years)) {
+            const y = Number(year)
+            const n = toNumber(amount)
+            if (!Number.isInteger(y) || y < LIFE_PLAN_LIMITS.minYear || y > LIFE_PLAN_LIMITS.maxYear || n == null) continue
+            kept[String(y)] = normalizeAmount(n, false)
+        }
+        if (Object.keys(kept).length > 0) result[key] = kept
+    }
+    return result
+}
+
 export function normalizeLifePlan(value: unknown, currentYear: number = new Date().getFullYear()): LifePlanData {
     if (!isRecord(value)) return { ...DEFAULT_LIFE_PLAN }
     const assets = value.currentAssets == null || value.currentAssets === "" ? null : toNumber(value.currentAssets)
     const endAge = clamp(normalizeAge(value.endAge, DEFAULT_LIFE_PLAN.endAge), 1, LIFE_PLAN_LIMITS.maxAge)
+    const incomes = normalizeIncomes(value.incomes)
+    const expenses = normalizeExpenses(value.expenses)
+    const housing = normalizeHousing(value.housing, endAge)
+    const children = normalizeChildren(value.children, currentYear)
     return {
         endAge,
         currentAssets: assets == null ? null : normalizeAmount(assets, true),
@@ -430,11 +467,12 @@ export function normalizeLifePlan(value: unknown, currentYear: number = new Date
         housingCategoryIds: normalizeCategoryIds(value.housingCategoryIds),
         annualInvestment: value.annualInvestment == null || value.annualInvestment === "" ? null : normalizeAmount(toNumber(value.annualInvestment), false),
         debtRepayment: normalizeAmount(toNumber(value.debtRepayment), false),
-        incomes: normalizeIncomes(value.incomes),
-        expenses: normalizeExpenses(value.expenses),
-        housing: normalizeHousing(value.housing, endAge),
-        children: normalizeChildren(value.children, currentYear),
+        incomes,
+        expenses,
+        housing,
+        children,
         events: normalizeEvents(value.events),
+        cellOverrides: normalizeCellOverrides(value.cellOverrides, { incomes, expenses, housing, children }),
     }
 }
 
@@ -639,6 +677,11 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
         values.eventIncome = events.filter((e) => e.amount > 0).reduce((sum, e) => sum + e.amount, 0)
         values.eventExpense = events.filter((e) => e.amount < 0).reduce((sum, e) => sum - e.amount, 0)
 
+        // 手入力したセルは計算値の代わりに使う（丸めと合計の前に差し込む。住宅ローンの元本返済・残高は計算値のまま）
+        for (const [key, years] of Object.entries(plan.cellOverrides)) {
+            const manual = years[String(year)]
+            if (manual != null && key in values) values[key] = manual
+        }
         for (const key of Object.keys(values)) values[key] = Math.round(values[key])
         const income = lines.filter((l) => l.group === "income").reduce((sum, l) => sum + (values[l.key] ?? 0), 0)
         const expense = lines.filter((l) => l.group === "expense").reduce((sum, l) => sum + (values[l.key] ?? 0), 0)

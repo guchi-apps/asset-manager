@@ -43,9 +43,56 @@ struct LedgerAddWidget: Widget {
     }
 }
 
+/// ホーム画面ウィジェット「資産」（#1791）。ホームの資産カードの要約。
+/// データはアプリが共有領域（App Group）へ保存した値で、更新はアプリを開いたとき（`WidgetSync.swift`）。
+/// タップ先は `assetmanager://open?path=%2F`（アプリのホーム）。
+struct AssetSummaryEntry: TimelineEntry {
+    let date: Date
+    let summary: AssetSummary?
+}
+
+struct AssetSummaryProvider: TimelineProvider {
+    func placeholder(in context: Context) -> AssetSummaryEntry {
+        AssetSummaryEntry(date: .now, summary: .sample)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (AssetSummaryEntry) -> Void) {
+        completion(AssetSummaryEntry(date: .now, summary: context.isPreview ? .sample : AssetSummaryShared.load()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<AssetSummaryEntry>) -> Void) {
+        let entry = AssetSummaryEntry(date: .now, summary: AssetSummaryShared.load())
+        // アプリが保存し直すと `reloadTimelines` で更新される。取得時刻の橙色（24時間）の切り替えのため、1時間ごとにも読み直す
+        completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(60 * 60))))
+    }
+}
+
+struct AssetSummaryWidgetEntryView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: AssetSummaryEntry
+
+    var body: some View {
+        AssetSummaryWidgetView(family: family, summary: entry.summary, now: entry.date)
+    }
+}
+
+struct AssetSummaryWidget: Widget {
+    let kind = "AssetSummaryWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: AssetSummaryProvider()) { entry in
+            AssetSummaryWidgetEntryView(entry: entry)
+        }
+        .configurationDisplayName("資産")
+        .description("純資産・総資産・負債と損益の値動きを表示します。アプリを開いたときに更新されます。")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
 @main
 struct AssetManagerWidgetBundle: WidgetBundle {
     var body: some Widget {
         LedgerAddWidget()
+        AssetSummaryWidget()
     }
 }

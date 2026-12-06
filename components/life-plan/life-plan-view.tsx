@@ -9,12 +9,14 @@ import { saveLifePlan } from "@/app/actions/life-plan"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
+    CellDialog,
     ChildDialog,
     EventDialog,
     ExpenseDialog,
     HousingDialog,
     IncomeDialog,
     PremiseDialog,
+    type CellTarget,
     type PremiseValues,
 } from "@/components/life-plan/life-plan-dialogs"
 import {
@@ -245,6 +247,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const [housingTarget, setHousingTarget] = React.useState<LifePlanHousing | null | undefined>(undefined)
     const [childTarget, setChildTarget] = React.useState<LifePlanChild | null | undefined>(undefined)
     const [eventTarget, setEventTarget] = React.useState<LifePlanEvent | null | undefined>(undefined)
+    const [cellTarget, setCellTarget] = React.useState<CellTarget | null>(null)
 
     const persist = async (next: { birthYear?: number | null; retirementAge?: number | null; plan?: LifePlanData }): Promise<boolean> => {
         const input = {
@@ -280,6 +283,14 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, plan })
                 : null,
         [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, plan]
+    )
+    // 手入力を除いた計算値（セルの「計算値に戻す」・空欄保存で戻る値の表示用）
+    const computedSim = React.useMemo(
+        () =>
+            birthYear != null && Object.keys(plan.cellOverrides).length > 0
+                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, plan: { ...plan, cellOverrides: {} } })
+                : sim,
+        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, plan, sim]
     )
     const chartData: ChartPoint[] = React.useMemo(
         () => (sim?.rows ?? []).map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events })),
@@ -337,6 +348,28 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
             setInputTab("housing")
             document.getElementById("life-plan-housing")?.scrollIntoView({ behavior: "smooth", block: "start" })
         }
+    }
+
+    /** キャッシュフロー表のセルを押して、その年だけの金額を入れる */
+    const editCell = (lineKey: string, label: string, rowIndex: number) => {
+        const row = sim?.rows[rowIndex]
+        if (!row) return
+        setCellTarget({
+            lineKey,
+            label,
+            year: row.year,
+            age: row.age,
+            computed: computedSim?.rows[rowIndex]?.values[lineKey] ?? 0,
+            manual: plan.cellOverrides[lineKey]?.[String(row.year)] ?? null,
+        })
+    }
+    const saveCell = (target: CellTarget, amount: number | null) => {
+        const years = { ...plan.cellOverrides[target.lineKey] }
+        if (amount == null) delete years[String(target.year)]
+        else years[String(target.year)] = amount
+        const cellOverrides = { ...plan.cellOverrides, [target.lineKey]: years }
+        if (Object.keys(years).length === 0) delete cellOverrides[target.lineKey]
+        return persist({ plan: { ...plan, cellOverrides } })
     }
 
     const downloadCsv = () => {
@@ -454,7 +487,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 />
             </div>
 
-            {sim && <CashflowTable sim={sim} past={birthYear != null ? data.pastActuals : []} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onDownload={downloadCsv} />}
+            {sim && <CashflowTable sim={sim} past={birthYear != null ? data.pastActuals : []} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onEditCell={editCell} overrides={plan.cellOverrides} onDownload={downloadCsv} />}
 
             <div className={cn("flex gap-1.5 overflow-x-auto pb-0.5 text-xs md:hidden", panelHidden("input"))} role="group" aria-label="入力する項目">
                 {INPUT_TABS.map((t) => (
@@ -649,6 +682,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 </SectionCard>
             </div>
 
+            <CellDialog target={cellTarget} onClose={() => setCellTarget(null)} onSave={saveCell} />
+
             <PremiseDialog
                 open={premiseOpen}
                 onOpenChange={setPremiseOpen}
@@ -803,6 +838,8 @@ function CashflowTable({
     retirementAge,
     className,
     onEditLine,
+    onEditCell,
+    overrides,
     onDownload,
 }: {
     sim: LifePlanSimulation
@@ -812,11 +849,16 @@ function CashflowTable({
     retirementAge: number | null
     className?: string
     onEditLine: (key: string) => void
+    /** セルを押したとき（項目キー・項目名・行の位置） */
+    onEditCell: (key: string, label: string, rowIndex: number) => void
+    /** 手入力したセル（項目キー → 西暦年 → 円） */
+    overrides: LifePlanData["cellOverrides"]
     onDownload: () => void
 }) {
     const { rows, lines } = sim
     const [openBlocks, setOpenBlocks] = React.useState<Record<string, boolean>>({ investment: true, net: true })
-    const stick = "sticky left-0 z-10 border-r bg-card text-left"
+    // スマホでは項目名の列を狭く固定して折り返す（長い項目名に列が引き伸ばされて、年の列が見えなくなるのを防ぐ）
+    const stick = "sticky left-0 z-10 border-r bg-card text-left max-md:w-24 max-md:min-w-24 max-md:max-w-24 max-md:whitespace-normal max-md:break-words"
     const pastClass = "bg-muted/50 text-muted-foreground"
     /** 過去の実績の列（灰色）。値が無い行は空欄 */
     const pastCells = (render?: (p: LifePlanActualPoint) => number | null) =>
@@ -868,12 +910,13 @@ function CashflowTable({
     )
     const colClass = (age: number, i: number) => cn(i === 0 && "bg-amber-50 dark:bg-amber-950/30", retirementAge === age && "border-l-2 border-l-muted-foreground/40")
     const editable = (key: string) => key !== "eventIncome" && key !== "eventExpense"
+    const cellEditable = editable
     const lineRow = (line: (typeof lines)[number]) => (
         <tr key={line.key}>
             <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
                 {editable(line.key) ? (
-                    <button type="button" className="flex w-full items-baseline justify-between gap-2 text-left underline-offset-2 hover:underline" onClick={() => onEditLine(line.key)}>
-                        <span className="max-w-[9rem] truncate">{line.label}</span>
+                    <button type="button" className="flex w-full items-baseline justify-between gap-2 text-left underline-offset-2 hover:underline max-md:flex-col max-md:items-start max-md:gap-0" onClick={() => onEditLine(line.key)}>
+                        <span className="max-w-[9rem] truncate max-md:max-w-none max-md:whitespace-normal max-md:break-words">{line.label}</span>
                         {line.note && <span className="shrink-0 text-[10px] text-muted-foreground">{line.note}</span>}
                     </button>
                 ) : (
@@ -883,9 +926,21 @@ function CashflowTable({
             {pastCells()}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
+                const manual = overrides[line.key]?.[String(r.year)] != null
                 return (
-                    <td key={r.age} className={cn("px-2 py-1 text-right", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
-                        {manCell(v)}
+                    <td key={r.age} className={cn("p-0 text-right", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
+                        {cellEditable(line.key) ? (
+                            <button
+                                type="button"
+                                className={cn("w-full px-2 py-1 text-right hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
+                                aria-label={`${line.label} ${r.year}年の金額を入力${manual ? "（手入力済み）" : ""}`}
+                                onClick={() => onEditCell(line.key, line.label, i)}
+                            >
+                                {manCell(v)}
+                            </button>
+                        ) : (
+                            <span className="block px-2 py-1">{manCell(v)}</span>
+                        )}
                     </td>
                 )
             })}
@@ -918,7 +973,7 @@ function CashflowTable({
     return (
         <SectionCard
             title="キャッシュフロー表"
-            description="単位：万円。項目名を押すと編集が開きます。左右にスクロールすると最後の年まで続きます"
+            description="単位：万円。項目名を押すと項目の編集、数値を押すとその年だけの金額を変えられます（手入力した値はオレンジ色）。左右にスクロールすると最後の年まで続きます"
             className={className}
             action={
                 <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs max-md:hidden" onClick={onDownload}>

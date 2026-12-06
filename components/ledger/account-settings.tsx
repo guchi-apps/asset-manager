@@ -99,7 +99,7 @@ import {
 } from "@/lib/ledger-points"
 import { POINT_DEFAULT_BASE_LAG_DAYS, POINT_DEFAULT_BONUS_LAG_DAYS, POINT_DEFAULT_RATE_BP } from "@/lib/point-accrual"
 import type { ZaimPoint } from "@/lib/zaim-aide"
-import { REWARD_BENEFIT_MAX_LENGTH, REWARD_DEFAULT_TARGET } from "@/lib/card-reward"
+import { REWARD_BENEFIT_MAX_LENGTH, REWARD_DEFAULT_TARGET, REWARD_START_DAY_MAX } from "@/lib/card-reward"
 import { MileagePointCard } from "@/components/ledger/mileage-progress"
 import { RewardProgressBar } from "@/components/ledger/reward-progress"
 import { cn } from "@/lib/utils"
@@ -1090,6 +1090,7 @@ function AccountFormDialog({
     const [assetCategoryIds, setAssetCategoryIds] = React.useState<number[]>([])
     const [rewardEnabled, setRewardEnabled] = React.useState(false)
     const [rewardStartMonth, setRewardStartMonth] = React.useState<string>(NONE)
+    const [rewardStartDay, setRewardStartDay] = React.useState("1")
     const [rewardTarget, setRewardTarget] = React.useState(String(REWARD_DEFAULT_TARGET))
     const [rewardBenefit, setRewardBenefit] = React.useState("")
     const [pointSourceId, setPointSourceId] = React.useState<string>(NONE)
@@ -1115,6 +1116,7 @@ function AccountFormDialog({
         setAssetCategoryIds(account?.assetCategoryIds ?? [])
         setRewardEnabled(account?.rewardEnabled ?? false)
         setRewardStartMonth(account?.rewardStartMonth != null ? String(account.rewardStartMonth) : NONE)
+        setRewardStartDay(String(account?.rewardStartDay ?? 1))
         setRewardTarget(String(account?.rewardTarget ?? REWARD_DEFAULT_TARGET))
         setRewardBenefit(account?.rewardBenefit ?? "")
         setPointSourceId(account?.pointSourceAccountId != null ? String(account.pointSourceAccountId) : NONE)
@@ -1168,6 +1170,7 @@ function AccountFormDialog({
             assetCategoryIds,
             rewardEnabled: kind === "CARD" && rewardEnabled,
             rewardStartMonth: rewardStartMonth === NONE ? null : rewardStartMonth,
+            rewardStartDay,
             rewardTarget,
             rewardBenefit,
             pointSourceAccountId: kind === "POINT" && pointSourceId !== NONE ? pointSourceId : null,
@@ -1302,10 +1305,12 @@ function AccountFormDialog({
                         <CardRewardFields
                             enabled={rewardEnabled}
                             startMonth={rewardStartMonth}
+                            startDay={rewardStartDay}
                             target={rewardTarget}
                             benefit={rewardBenefit}
                             onEnabled={setRewardEnabled}
                             onStartMonth={setRewardStartMonth}
+                            onStartDay={setRewardStartDay}
                             onTarget={setRewardTarget}
                             onBenefit={setRewardBenefit}
                         />
@@ -1862,24 +1867,28 @@ function AccountColorField({
 function CardRewardFields({
     enabled,
     startMonth,
+    startDay,
     target,
     benefit,
     onEnabled,
     onStartMonth,
+    onStartDay,
     onTarget,
     onBenefit,
 }: {
     enabled: boolean
     startMonth: string
+    startDay: string
     target: string
     benefit: string
     onEnabled: (value: boolean) => void
     onStartMonth: (value: string) => void
+    onStartDay: (value: string) => void
     onTarget: (value: string) => void
     onBenefit: (value: string) => void
 }) {
     return (
-        <FormAccordion title="カード特典の集計" summary={enabled && startMonth !== NONE ? `${startMonth}月起点・目標${formatYen(Number(target) || 0)}` : undefined}>
+        <FormAccordion title="カード特典の集計" summary={enabled && startMonth !== NONE ? `${startMonth}月${startDay}日起点・目標${formatYen(Number(target) || 0)}` : undefined}>
             <div className="flex items-center gap-2">
                 <Checkbox
                     id="account-reward-enabled"
@@ -1894,19 +1903,33 @@ function CardRewardFields({
             {enabled && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex min-w-0 flex-col gap-1.5">
-                        <Label htmlFor="account-reward-start">年度の起点月（カード加入月）</Label>
-                        <Select value={startMonth} onValueChange={onStartMonth}>
-                            <SelectTrigger id="account-reward-start" className="w-full">
-                                <SelectValue placeholder="選んでください" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                                    <SelectItem key={m} value={String(m)}>
-                                        {m}月
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <Label htmlFor="account-reward-start">年度の起点（カード加入月・起点日）</Label>
+                        <div className="grid grid-cols-2 gap-2">
+                            <Select value={startMonth} onValueChange={onStartMonth}>
+                                <SelectTrigger id="account-reward-start" className="w-full">
+                                    <SelectValue placeholder="選んでください" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                                        <SelectItem key={m} value={String(m)}>
+                                            {m}月
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <Select value={startDay} onValueChange={onStartDay}>
+                                <SelectTrigger aria-label="年度の起点日" className="w-full">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {Array.from({ length: REWARD_START_DAY_MAX }, (_, i) => i + 1).map((d) => (
+                                        <SelectItem key={d} value={String(d)}>
+                                            {d}日
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
                     </div>
                     <div className="flex min-w-0 flex-col gap-1.5">
                         <Label htmlFor="account-reward-target">目標額</Label>
@@ -1919,7 +1942,7 @@ function CardRewardFields({
                 </div>
             )}
             <span className="text-xs text-muted-foreground">
-                起点月の1日から12か月を1年度として、確定した支出の合計を数えます。電子マネーへのチャージ・年会費・つみたて投資などは、店名・品目・カテゴリから自動で対象外にします（取引ごとに手で切り替えられます）。条件はカードの種類で変わることがあります
+                起点月・起点日から12か月を1年度として（ANA JCBカードは12月16日〜翌12月15日）、確定した支出の合計を数えます。電子マネーへのチャージ・年会費・つみたて投資などは、店名・品目・カテゴリから自動で対象外にします（取引ごとに手で切り替えられます）。条件はカードの種類で変わることがあります
             </span>
         </FormAccordion>
     )

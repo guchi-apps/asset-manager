@@ -1,7 +1,7 @@
 /**
  * カード特典（三井住友カードの「年間100万円で1万ポイント」など）の利用額の集計（Issue #1532）。DBに触らない純粋な関数だけを置く。
  *
- * - 集計期間は暦年ではなく、カード加入月を起点とする12か月（起点月の1日から11か月後の月末まで）
+ * - 集計期間は暦年ではなく、カード加入月を起点とする12か月（起点月の起点日から翌年の起点日の前日まで。起点日の既定は1日。ANA JCBカードは12月16日〜翌12月15日）
  * - 集計の対象は、その口座で確定した（`CONFIRMED`）支出と、その口座から出る振替（ETC利用など。#1559）。反映待ち・照合待ちは確定していないので含めない
  * - 対象外の利用（電子マネー・プリペイドへのチャージ、年会費、つみたて投資など）は、店名・品目・カテゴリのキーワードで自動判定して除く
  * - 取引ごとの手動の上書き（`rewardOverride`）が自動判定より優先する。家計簿の「集計に含めない」（`excludeFromTotals`）は見ない
@@ -19,9 +19,15 @@ export const REWARD_BENEFIT_MAX_LENGTH = 30
 /** 目標額の上限（円）。入力の打ち間違いを弾く */
 export const REWARD_TARGET_MAX = 100_000_000
 
+/** 年度の起点日の既定（月初）と、選べる最大の日（どの月にもある28日まで） */
+export const REWARD_DEFAULT_START_DAY = 1
+export const REWARD_START_DAY_MAX = 28
+
 export interface RewardSettings {
     /** 年度の起点月（1〜12） */
     startMonth: number
+    /** 年度の起点日（1〜28。省略は1日。ANA JCBカードは12月16日起点。#1794） */
+    startDay?: number
     /** 目標額（円） */
     target: number
 }
@@ -42,19 +48,28 @@ export function isRewardStartMonth(value: unknown): value is number {
     return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 12
 }
 
+/** 起点日（1〜28）として読める整数か */
+export function isRewardStartDay(value: unknown): value is number {
+    return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= REWARD_START_DAY_MAX
+}
+
 /**
- * `today`（JSTの `YYYY-MM-DD`）を含む年度の期間。起点月の1日から12か月ぶん。
- * 例: 起点月7月・今日が2026-11-21 → 2026-07-01〜2027-06-30。今日が2026-03-05 → 2025-07-01〜2026-06-30
+ * `today`（JSTの `YYYY-MM-DD`）を含む年度の期間。起点月・起点日から12か月ぶん（終わりは翌年の起点日の前日）。
+ * 例: 起点7月1日・今日が2026-11-21 → 2026-07-01〜2027-06-30。今日が2026-03-05 → 2025-07-01〜2026-06-30
+ * 例: 起点12月16日・今日が2026-12-06 → 2025-12-16〜2026-12-15。今日が2026-12-16 → 2026-12-16〜2027-12-15
  */
-export function rewardPeriod(startMonth: number, today: string): RewardPeriod {
+export function rewardPeriod(startMonth: number, today: string, startDay: number = REWARD_DEFAULT_START_DAY): RewardPeriod {
     const year = Number(today.slice(0, 4))
     const month = Number(today.slice(5, 7))
-    const startYear = month >= startMonth ? year : year - 1
-    // 終わりは起点月の前月の末日（起点月が1月なら同じ年の12月末）
-    const endMonth = startMonth === 1 ? 12 : startMonth - 1
-    const endYear = startMonth === 1 ? startYear : startYear + 1
-    const lastDay = new Date(Date.UTC(endYear, endMonth, 0)).getUTCDate()
-    return { start: `${pad(startYear, 4)}-${pad(startMonth)}-01`, end: `${pad(endYear, 4)}-${pad(endMonth)}-${pad(lastDay)}` }
+    const day = Number(today.slice(8, 10))
+    const started = month > startMonth || (month === startMonth && day >= startDay)
+    const startYear = started ? year : year - 1
+    // 終わりは翌年の起点日の前日（Dateが月またぎ・年またぎを解く）
+    const endDate = new Date(Date.UTC(startYear + 1, startMonth - 1, startDay - 1))
+    return {
+        start: `${pad(startYear, 4)}-${pad(startMonth)}-${pad(startDay)}`,
+        end: `${pad(endDate.getUTCFullYear(), 4)}-${pad(endDate.getUTCMonth() + 1)}-${pad(endDate.getUTCDate())}`,
+    }
 }
 
 /* ───────────── 対象外の自動判定 ───────────── */
@@ -273,7 +288,7 @@ export function computeRewardProgress(
     today: string,
     snapshots: readonly RewardSnapshot[] = []
 ): RewardProgress {
-    const period = rewardPeriod(settings.startMonth, today)
+    const period = rewardPeriod(settings.startMonth, today, settings.startDay)
     let appUsed = 0
     let excluded = 0
     let countedCount = 0
