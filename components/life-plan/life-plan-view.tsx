@@ -287,21 +287,27 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         [actuals.balance]
     )
 
+    // 金額を空にした収入項目と今年度のその他収入に使う、家計簿の収入の実績（#1830）
+    const ledgerIncome = React.useMemo(
+        () => ({ previousYearSalary: past.find((p) => p.year === currentYear - 1)?.salary ?? null, months: data.ledgerMonths }),
+        [past, currentYear, data.ledgerMonths]
+    )
+
     const currentAge = birthYear != null ? currentYear - birthYear : null
     const sim = React.useMemo(
         () =>
             birthYear != null
-                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, plan })
+                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, ledgerIncome, plan })
                 : null,
-        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, plan]
+        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, ledgerIncome, plan]
     )
     // 手入力を除いた計算値（セルの「計算値に戻す」・空欄保存で戻る値の表示用）
     const computedSim = React.useMemo(
         () =>
             birthYear != null && Object.keys(plan.cellOverrides).length > 0
-                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, plan: { ...plan, cellOverrides: {} } })
+                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, ledgerIncome, plan: { ...plan, cellOverrides: {} } })
                 : sim,
-        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, plan, sim]
+        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, ledgerIncome, plan, sim]
     )
     const chartData: ChartPoint[] = React.useMemo(
         () => (sim?.rows ?? []).map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events })),
@@ -573,7 +579,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                             key: s.id,
                             label: s.name,
                             onEdit: () => setIncomeTarget(s),
-                            cells: [s.name, formatManYen(s.amount), `${s.fromAge}〜${s.toAge}歳`, `${s.growthRate}%`],
+                            cells: [s.name, s.amount == null ? "実績から" : formatManYen(s.amount), `${s.fromAge}〜${s.toAge}歳`, `${s.growthRate}%`],
                         }))}
                     />
                     {actuals.annualIncome != null && (
@@ -829,7 +835,7 @@ function ActualCard({
         ...(actuals.annualSalary != null
             ? [
                   { label: "給与（賞与込み）", actual: actuals.annualSalary, planned: first?.income ?? null },
-                  { label: "一時収入", actual: (actuals.annualIncome ?? 0) - actuals.annualSalary, planned: first?.otherIncome ?? null },
+                  { label: "その他収入", actual: (actuals.annualIncome ?? 0) - actuals.annualSalary, planned: first?.otherIncome ?? null },
               ]
             : [{ label: "収入", actual: actuals.annualIncome, planned: (first?.income ?? 0) + (first?.otherIncome ?? 0) }]),
         { label: "生活費・その他（子ども含む）", actual: actualSplit.living, planned: first?.living ?? null },
@@ -991,6 +997,9 @@ function CashflowTable({
         </tr>
     )
     const colClass = (age: number, i: number) => cn(i === 0 && "bg-amber-50 dark:bg-amber-950/30", retirementAge === age && "border-l-2 border-l-muted-foreground/40")
+    // 収入の行は、給与（先頭の収入項目）に過去の実績を並べて1行にする。収入項目が無いときは過去列だけの「給与」行を出す（#1830）
+    const salaryLineKey = lines.find((l) => l.group === "income" && l.key.startsWith("income:"))?.key
+    const forecastClass = "bg-sky-50 dark:bg-sky-950/40"
     const editable = (key: string) => key !== "eventIncome" && key !== "eventExpense"
     const cellEditable = editable
     const lineRow = (line: (typeof lines)[number]) => (
@@ -1007,14 +1016,16 @@ function CashflowTable({
             </th>
             {line.key === "eventIncome"
                 ? pastCells(line.label, (p) => p.otherIncome, { kind: "entry", key: "otherIncome" })
-                : line.group === "expense" && line.key !== "eventExpense"
+                : line.key === salaryLineKey
+                  ? pastCells(line.label, (p) => p.salary, { kind: "entry", key: "salary" })
+                  : line.group === "expense" && line.key !== "eventExpense"
                   ? pastCells(line.label, (p) => p.lines[line.key] ?? null, { kind: "line", key: line.key })
                   : pastCells(line.label)}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
                 const manual = overrides[line.key]?.[String(r.year)] != null
                 return (
-                    <td key={r.age} className={cn("p-0 text-right", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
+                    <td key={r.age} className={cn("p-0 text-right", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i), line.group === "income" && forecastClass)}>
                         {cellEditable(line.key) ? (
                             <button
                                 type="button"
@@ -1135,7 +1146,7 @@ function CashflowTable({
                         </thead>
                         <tbody>
                             {section("収入")}
-                            {past.length > 0 && flowRow("給与（実績・給与＋賞与）", () => 0, { past: (p) => p.salary, pastKey: "salary", blankFuture: true })}
+                            {past.length > 0 && salaryLineKey == null && flowRow("給与", () => 0, { past: (p) => p.salary, pastKey: "salary", blankFuture: true })}
                             {lines.filter((l) => l.group === "income").map(lineRow)}
                             {totalRow("収入計", (r) => r.income, "sum", (p) => p.income, "income")}
                             {section("支出")}

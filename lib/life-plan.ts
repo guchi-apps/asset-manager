@@ -37,8 +37,11 @@ export const LIFE_PLAN_LIMITS = {
 export interface LifePlanIncome {
     id: string
     name: string
-    /** 年額（円）。始まった年（今年より前なら今年）の額。0以上 */
-    amount: number
+    /**
+     * 年額（円）。始まった年（今年より前なら今年）の額。0以上。
+     * null なら家計簿の給与の実績から求める（今年度は見込み、来年度以降は前年×(1+昇給率)。#1830）
+     */
+    amount: number | null
     fromAge: number
     toAge: number
     /** 昇給率（年・%）。毎年この割合で増える */
@@ -341,7 +344,7 @@ function normalizeIncomes(value: unknown): LifePlanIncome[] {
         .map((raw, index) => ({
             id: normalizeId(raw.id, index, "i"),
             name: normalizeName(raw.name),
-            amount: normalizeAmount(raw.amount, false),
+            amount: raw.amount === null ? null : normalizeAmount(raw.amount, false),
             ...ageRange(raw),
             growthRate: normalizeRate(raw.growthRate, 0),
         }))
@@ -594,6 +597,11 @@ export interface SimulateInput {
     startActual?: LifePlanStart | null
     /** 支出の年額が null の項目に使う値（家計簿の生活費の実績） */
     actualLiving?: number | null
+    /**
+     * 家計簿の収入の実績（#1830）。金額を空にした収入項目の基準と、今年度のその他収入の実績ぶんに使う。
+     * `previousYearSalary` は去年度の給与（手入力を重ねた値）、`months` は今年度・去年度の期間ごとの収入
+     */
+    ledgerIncome?: { previousYearSalary: number | null; months: readonly LedgerMonthIncome[] }
     plan: LifePlanData
 }
 
@@ -648,7 +656,7 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
 
     const lines: LifePlanLine[] = [
         ...plan.incomes.map((s) => ({ key: `income:${s.id}`, label: s.name, group: "income" as const, note: s.growthRate !== 0 ? `昇給${pct(s.growthRate)}` : undefined })),
-        { key: "eventIncome", label: "一時収入", group: "income" },
+        { key: "eventIncome", label: "その他収入", group: "income" },
         ...plan.expenses.map((s) => ({
             key: `expense:${s.id}`,
             label: s.name,
@@ -668,6 +676,12 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
         const inRange = (s: { fromAge: number; toAge: number }) => s.fromAge <= age && age <= s.toAge
 
         for (const s of plan.incomes) {
+            if (s.amount == null) {
+                // 実績から求める（#1830）: 今年度は見込み、来年度以降は前年×(1+昇給率)
+                const base = forecastCurrentSalary(input.ledgerIncome?.months ?? [], currentYear, input.ledgerIncome?.previousYearSalary ?? null, s.growthRate)
+                values[`income:${s.id}`] = inRange(s) ? base * Math.pow(1 + s.growthRate / 100, age - startAge) : 0
+                continue
+            }
             values[`income:${s.id}`] = inRange(s) ? s.amount * Math.pow(1 + s.growthRate / 100, age - Math.max(s.fromAge, startAge)) : 0
         }
         for (const s of plan.expenses) {
@@ -715,7 +729,9 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
             values[`child:${c.id}`] = childAge == null ? 0 : childCostAt(c, childAge) * priceFactor
             if (childAge === 0) eventNames.push(`${c.name}誕生`)
         })
-        values.eventIncome = events.filter((e) => e.amount > 0).reduce((sum, e) => sum + e.amount, 0)
+        // その他収入: 今年度は家計簿の給与・賞与以外の実績にイベントの収入を足し、来年度以降はイベントの収入だけ（#1830）
+        values.eventIncome =
+            events.filter((e) => e.amount > 0).reduce((sum, e) => sum + e.amount, 0) + (age === startAge ? currentYearOtherIncome(input.ledgerIncome?.months ?? [], currentYear) : 0)
         values.eventExpense = events.filter((e) => e.amount < 0).reduce((sum, e) => sum - e.amount, 0)
 
         // 手入力したセルは計算値の代わりに使う（丸めと合計の前に差し込む。住宅ローンの元本返済・残高は計算値のまま）
@@ -812,6 +828,40 @@ export interface LedgerYearActual {
     otherIncome: number
     /** 支出（特別な支出を含む） */
     expense: number
+}
+
+/** 家計簿の期間（月）ごとの収入。今年度の見込みを出すのに使う（#1830） */
+export interface LedgerMonthIncome {
+    /** 期間の終了日 `YYYY-MM-DD`。年度と年度内の何番目かはこの日で決める */
+    end: string
+    salary: number
+    otherIncome: number
+}
+
+/** 年度の初めから数えた月の位置（4月=0〜3月=11） */
+function fiscalMonthIndex(day: string): number {
+    return (Number(day.slice(5, 7)) - FISCAL_START_MONTH + 12) % 12
+}
+
+/**
+ * 今年度の給与の見込み（円）。今年度の実績（来ている期間まで）に、去年度のまだ来ていない期間の実績×(1+昇給率)を足す。
+ * 今年度の実績が無ければ去年度の給与×(1+昇給率)、それも無ければ0。
+ */
+export function forecastCurrentSalary(months: readonly LedgerMonthIncome[], currentYear: number, previousYearSalary: number | null, growthRate: number): number {
+    const factor = 1 + growthRate / 100
+    const current = months.filter((m) => fiscalYearOfDay(m.end) === currentYear)
+    const previous = months.filter((m) => fiscalYearOfDay(m.end) === currentYear - 1)
+    if (current.length === 0 || previous.length === 0) {
+        return current.length > 0 ? current.reduce((sum, m) => sum + m.salary, 0) : (previousYearSalary ?? 0) * factor
+    }
+    const done = new Set(current.map((m) => fiscalMonthIndex(m.end)))
+    const rest = previous.filter((m) => !done.has(fiscalMonthIndex(m.end))).reduce((sum, m) => sum + m.salary, 0)
+    return current.reduce((sum, m) => sum + m.salary, 0) + rest * factor
+}
+
+/** 今年度の家計簿の収入のうち、給与・賞与以外の実績 */
+export function currentYearOtherIncome(months: readonly LedgerMonthIncome[], currentYear: number): number {
+    return months.filter((m) => fiscalYearOfDay(m.end) === currentYear).reduce((sum, m) => sum + m.otherIncome, 0)
 }
 
 /** 家計簿の年度の集計から、給与（給与＋賞与の大分類）・一時収入（それ以外）・支出に分ける */
