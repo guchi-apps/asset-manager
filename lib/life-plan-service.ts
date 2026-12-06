@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { loadHouseholdAnalysis } from "@/lib/ledger-analysis-service"
 import { computeAssetBreakdown, type BreakdownCategory } from "@/lib/asset-breakdown"
-import { aggregateLedgerActuals, normalizeLifePlan, type LedgerCategoryTotal, type LifePlanActualPoint, type LifePlanData } from "@/lib/life-plan"
+import { aggregateLedgerActuals, normalizeLifePlan, type LedgerCategoryTotal, type AutoActualPoint, type LifePlanData } from "@/lib/life-plan"
 
 /** いまの資産・負債（ホームの内訳と同じ数え方。`computeAssetBreakdown`） */
 export interface LifePlanBalanceSheet {
@@ -44,8 +44,8 @@ export interface LifePlanPageData {
     retirementAge: number | null
     plan: LifePlanData
     actuals: LifePlanActuals
-    /** 今年より前の各年の年末の投資・現金・借入（資産の記録）。古い順・最大3年 */
-    pastActuals: LifePlanActualPoint[]
+    /** 今年より前の各年の年末の投資・現金・借入（資産の記録）。古い順（手入力を重ねるのは画面側） */
+    pastActuals: AutoActualPoint[]
     currentYear: number
 }
 

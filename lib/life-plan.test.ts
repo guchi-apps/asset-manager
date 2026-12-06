@@ -9,6 +9,7 @@ import {
     firstYearBreakdown,
     formatManYen,
     lifePlanCsv,
+    mergePastActuals,
     manToYen,
     normalizeLifePlan,
     resolveHousingCategoryIds,
@@ -482,6 +483,25 @@ test("yearEndActuals: 今年より前の各年の最後の期間の値を、古�
         yearEndActuals(points, 2025).map((p) => [p.year, p.investment, p.cash, p.loan, p.netWorth]),
         [[2022, 3, 10, 5, 8], [2023, 4, 10, 5, 9], [2024, 5, 10, 5, 10]]
     )
+})
+
+test("mergePastActuals: 手入力は自動集計より優先し、記録の無い年も列に出す", () => {
+    const auto = [{ year: 2024, investment: 100, cash: 10, loan: 5, netWorth: 105 }]
+    const merged = mergePastActuals(auto, { "2024": { investment: 200, income: 400 }, "2025": { income: 500, expense: 300 }, "2026": { income: 1 } }, 2026)
+    assert.deepEqual(
+        merged.map((p) => [p.year, p.investment, p.cash, p.loan, p.netWorth, p.income, p.expense, p.manual.join()]),
+        [
+            [2024, 200, 10, 5, 205, 400, null, "income,investment"],
+            [2025, null, null, null, null, 500, 300, "income,expense"],
+        ]
+    )
+    // 手入力が無い年は記録の純資産をそのまま使う
+    assert.equal(mergePastActuals(auto, {}, 2026)[0].netWorth, 105)
+})
+
+test("normalizeLifePlan: 過去の実績は整数の年・0以上の金額だけ残す", () => {
+    const p = normalizeLifePlan({ pastEntries: { "2025": { income: 5_000_000, cash: "x", loan: -1 }, abc: { income: 1 }, "2024": {} } })
+    assert.deepEqual(p.pastEntries, { "2025": { income: 5_000_000, loan: 0 } })
 })
 
 test("simulateLifePlan: 手入力したセルはその年・項目だけ計算値の代わりになり、合計と資産へ反映される", () => {
