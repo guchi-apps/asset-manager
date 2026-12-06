@@ -77,7 +77,7 @@ iPhoneのロック画面に置ける1×1（`accessoryCircular`）のウィジェ
   Morrowのメール提案などから渡される）。`path` は `/` 始まりのみ許可し、`//`・`/\` 始まり・制御文字を含むものは拒否する
   （外部サイトへ出さない）。実装は `AppConfig.appPath(forDeepLink:)`
 - 拡張ターゲット `AssetManagerWidget`（`ios/AssetManagerWidget/`、Bundle ID `com.gucchii.assetmanager.widget`）。
-  データは持たない静的表示で、アプリとのデータ共有（App Group）は使わない
+  「明細入力」は持たない静的表示。データを受け渡すのは下の「ホーム画面ウィジェット「資産」」だけ
 - アプリ側は `onOpenURL` → `WebViewModel.openDeepLink`。起動前に渡されたURLは `pendingPath` に持ち、
   `startIfNeeded` が最初に開く（コールドスタートでも家計簿の入力が出る）。URLスキームは認証の戻り先と共通
 - `NSExtension` は `GENERATE_INFOPLIST_FILE` では書けないため `ios/Info-Widget.plist` に置く（同期グループの外）
@@ -89,6 +89,26 @@ iPhoneのロック画面に置ける1×1（`accessoryCircular`）のウィジェ
 
 同じ「取引を追加」ダイアログ（`components/ledger/entry-form-dialog.tsx`）の新規追加時には、下部タブと同じ
 「レシートから読み込む」ボタンもある（管理者アカウントのみ。押すとダイアログを閉じてカメラ画面→`/receipts/<id>`）。
+
+## ホーム画面ウィジェット「資産」（#1791）
+
+ホームの資産カードの赤枠（純資産・総資産・負債・損益1日/7日/30日前比・割合の帯2本）を、ホーム画面に置ける小（systemSmall）・
+中（systemMedium）のウィジェットにした。小は純資産・損益1日/7日前比・帯、中は赤枠の全内容と取得時刻。
+マイナスは赤字、プラスの損益は緑。タップで `assetmanager://open?path=%2F`（アプリのホーム）。
+
+- **データの渡し方**: ログインのCookieは WKWebView の中にしか無く、ウィジェット（別プロセス）は叩けない。
+  そこでアプリが WebView 内で `fetch('/api/widget/asset-summary')` を実行し（`WidgetSync.swift`）、JSON のまま
+  App Group `group.com.gucchii.assetmanager` の UserDefaults（キー `assetSummary`）へ保存して `reloadTimelines` する。
+  ウィジェットは `AssetSummaryShared.load()` で読む。**更新はアプリを開いたとき**（画面の読み込み完了・前面復帰。前回の試行から5分以内は取り直さない）
+- **取れなかったとき**: 未ログイン・307・503・通信不達では保存済みの値を消さない。ウィジェットの「取得 12/06 14:20」は
+  評価額の取得時刻で、24時間以上古いと橙色（Web版 `isStale` と同じ）
+- **サーバー**: `lib/widget-asset-summary.ts` がホームと同じ入力（`homeBreakdownItems`：トップレベル＋中身の無い口座）から
+  `computeAssetBreakdown`・`computePortfolioPerformanceFromHistory` で組み立てる。`DashboardContent` と同じ関数を使い、数がずれない
+- キー名・保存先・APIパスは `ios/scripts/check-consistency.mjs` が照合する
+- **App Group を足したので、初回のクラウド署名（`-allowProvisioningUpdates`）で本体・拡張の両方のApp IDにApp Groupが付く想定**。
+  付かなければ Developer サイトの Identifiers で両方に App Group `group.com.gucchii.assetmanager` を登録する
+- 確認: ホーム画面を長押し → ＋ → 「Asset Manager」→「資産」を追加。アプリを一度開いてログインしたあとホームへ戻ると値が出る
+  （未取得のあいだは「アプリを開くと資産を表示します」）
 
 ## ログインの引き継ぎ
 

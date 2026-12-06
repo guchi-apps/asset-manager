@@ -5,7 +5,8 @@ import { HomeAssetHeading, WholePictureCard } from "@/components/dashboard/summa
 import { Category, HistoryPoint } from "@/types/asset"
 import { computePortfolioPerformanceFromHistory } from "@/lib/summary-from-history"
 import { breakdownAccounts, computeAssetBreakdown } from "@/lib/asset-breakdown"
-import { unlinkedAccountBreakdownItems, type UnlinkedAccountInput } from "@/lib/account-purpose"
+import type { UnlinkedAccountInput } from "@/lib/account-purpose"
+import { homeBreakdownItems } from "@/lib/widget-asset-summary"
 import { ValuationAlertBanner } from "@/components/dashboard/valuation-alert-banner"
 import {
     DEFAULT_VALUATION_ALERT_THRESHOLDS,
@@ -31,10 +32,9 @@ interface DashboardContentProps {
  * アセット別の金額・グラフ・損益の内訳は投資資産の画面（`components/assets/investment-summary.tsx`・`investment-analysis.tsx`）へ移した。
  */
 export function DashboardContent({ categories, history: historyData, accounts = [], fetchedAt = null }: DashboardContentProps) {
-    const topLevelCategories = categories.filter(c => !c.parentId)
     // 投資・現金・負債の集計。負債は総資産から外し、純資産としてだけ差し引く（#344）
     // 中身の資産カテゴリが無い口座（カードなど）は家計簿の残高で数える（#1015）
-    const breakdownItems = [...topLevelCategories, ...unlinkedAccountBreakdownItems(accounts)]
+    const breakdownItems = homeBreakdownItems(categories, accounts)
     const breakdown = computeAssetBreakdown(breakdownItems)
     // 種別をタップしたときに開く、口座別の金額（#1049）
     const accountsByKind = breakdownAccounts(breakdownItems)
