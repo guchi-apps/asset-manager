@@ -24,6 +24,7 @@ import {
     SCHOOL_COURSE_LABELS,
     UNIVERSITY_COURSE_LABELS,
     yenToManInput,
+    PAST_NEGATIVE_KEYS,
     type ChildStage,
     type LedgerCategoryTotal,
     type LifePlanChild,
@@ -1204,7 +1205,8 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
     const submit = () => {
         if (value.trim() === "") return void save(null)
         const yen = manToYen(value)
-        if (yen == null || yen < 0) return void fail("金額は0以上の数字（万円）で入力してください")
+        const allowNegative = target?.field.kind === "entry" && PAST_NEGATIVE_KEYS.has(target.field.key)
+        if (yen == null || (yen < 0 && !allowNegative)) return void fail(allowNegative ? "金額は数字（万円）で入力してください" : "金額は0以上の数字（万円）で入力してください")
         void save(yen)
     }
     const back = target?.auto != null ? `自動集計（${formatManYen(target.auto)}）` : "空欄"

@@ -719,3 +719,20 @@ test("normalizeLifePlan: 借入・投資・現金の行の手入力は残し、�
     const p = normalizeLifePlan({ cellOverrides: { "flow:gain": { "2030": -5 }, "flow:repaid": { "2030": -5 }, "flow:bogus": { "2030": 1 } } })
     assert.deepEqual(p.cellOverrides, { "flow:gain": { "2030": -5 }, "flow:repaid": { "2030": 0 } })
 })
+
+test("mergePastActuals: 過去年度の積立・運用益を手入力でき、年度末評価額は前年度末＋積立＋運用益で出す（#1854）", () => {
+    const auto = [{ year: 2024, investment: 1_000_000, cash: 500_000, loan: 0, netWorth: 1_500_000 }]
+    const entries = { "2025": { invested: 200_000, gain: -50_000, borrowed: 300_000, repaid: 100_000 } }
+    const [, y2025] = mergePastActuals(auto, entries, 2026, 2)
+    assert.equal(y2025.investment, 1_150_000)
+    assert.equal(y2025.invested, 200_000)
+    assert.equal(y2025.gain, -50_000)
+    assert.equal(y2025.borrowed, 300_000)
+    assert.equal(y2025.repaid, 100_000)
+    // 年度末評価額の手入力が優先
+    const [, manual] = mergePastActuals(auto, { "2025": { ...entries["2025"], investment: 2_000_000 } }, 2026, 2)
+    assert.equal(manual.investment, 2_000_000)
+    // 前年度末が無ければ導出しない
+    const [first] = mergePastActuals([], { "2024": { gain: 10_000 } }, 2026, 2)
+    assert.equal(first.investment, null)
+})
