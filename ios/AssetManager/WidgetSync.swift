@@ -15,27 +15,51 @@ final class WidgetSync {
     static let summaryKey = "assetSummary"
     static let widgetKind = "AssetSummaryWidget"
     static let endpoint = "/api/widget/asset-summary"
-    /// 前回の取得からこの間隔より短いときは取得しない
+    /// 前回の取得に**成功**してからこの間隔より短いときは取得しない
     static let minimumInterval: TimeInterval = 5 * 60
 
-    private var lastAttempt: Date?
+    /// 最後に保存できた時刻。失敗した試行では進めない（#1808）
+    private var lastSuccess: Date?
     private var isRunning = false
+    /// 実行中に来た依頼。実行中の取得が失敗したら、これを見て1回だけ取り直す
+    private var isRequestedWhileRunning = false
 
-    /// `force` が false のときは、前回の試行から `minimumInterval` 以内なら何もしない
+    /// `force` が false のときは、前回の成功から `minimumInterval` 以内なら何もしない
+    ///
+    /// ウィジェットのタップで前面へ戻ると、前面復帰の取得と、ディープリンクで開き直す画面の読み込みが重なる。
+    /// 取得中にページが切り替わると `fetch` は `TypeError: Load failed` で中断されるため、
+    /// 失敗した試行で間隔を空けたり、実行中に来た読み込み完了時の依頼を捨てたりすると、取得が1度も成功しない（#1808）
     func sync(using webView: WKWebView, force: Bool = false) async {
         // ログイン画面が表示されたら（ログアウト・セッション失効）、共有領域の集計を消す。
         // 残すと、別のアカウントでログインし直すまで、前のアカウントの資産がウィジェットに出続ける
         if let url = webView.url, AppConfig.isAppURL(url), url.path == "/login" {
             clear()
+            // ログインし直した直後に取り直せるよう、間隔の起点も戻す
+            lastSuccess = nil
             return
         }
-        guard !isRunning else { return }
-        if !force, let lastAttempt, Date().timeIntervalSince(lastAttempt) < Self.minimumInterval { return }
-        // ログイン前の画面（/login など）では叩かない
-        guard let url = webView.url, AppConfig.isAppURL(url), url.path != "/login" else { return }
+        guard !isRunning else {
+            isRequestedWhileRunning = true
+            return
+        }
+        if !force, let lastSuccess, Date().timeIntervalSince(lastSuccess) < Self.minimumInterval { return }
         isRunning = true
-        defer { isRunning = false }
-        lastAttempt = Date()
+        isRequestedWhileRunning = false
+        var saved = await fetchAndSave(using: webView)
+        // 実行中に画面の読み込みが終わっていたら、切り替わった後の画面でもう一度だけ取る
+        if !saved, isRequestedWhileRunning {
+            isRequestedWhileRunning = false
+            saved = await fetchAndSave(using: webView)
+        }
+        isRunning = false
+        isRequestedWhileRunning = false
+        if saved { lastSuccess = Date() }
+    }
+
+    /// WebView内で集計を取得し、共有領域へ保存する。保存できたら true
+    private func fetchAndSave(using webView: WKWebView) async -> Bool {
+        // ログイン前の画面（/login など）では叩かない
+        guard let url = webView.url, AppConfig.isAppURL(url), url.path != "/login" else { return false }
 
         let script = """
         const response = await fetch(path, { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
@@ -52,11 +76,13 @@ final class WidgetSync {
             dictionary["status"] as? Int == 200,
             let body = dictionary["body"] as? String,
             let data = body.data(using: .utf8),
-            Self.isSummary(data)
-        else { return }
+            Self.isSummary(data),
+            let defaults = UserDefaults(suiteName: Self.appGroup)
+        else { return false }
 
-        UserDefaults(suiteName: Self.appGroup)?.set(data, forKey: Self.summaryKey)
+        defaults.set(data, forKey: Self.summaryKey)
         WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
+        return true
     }
 
     /// 保存済みの集計を消してウィジェットを更新する。消す対象がないときは何もしない

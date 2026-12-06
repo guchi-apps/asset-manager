@@ -1154,25 +1154,31 @@ export interface PastTarget {
     year: number
     /** 資産の記録から集計した年末の値（円）。記録が無い年は null */
     auto: { investment: number | null; cash: number | null; loan: number | null } | null
+    /** 家計簿から自動集計した年度の収入（給与＋賞与・一時収入）・支出（円）。取引が無い年度は null */
+    ledger: { salary: number; otherIncome: number; expense: number } | null
     /** 手入力済みの値 */
     entry: LifePlanPastEntry
 }
 
 const PAST_FIELDS: readonly { key: PastEntryKey; label: string; hint?: string }[] = [
-    { key: "income", label: "収入（年間）" },
-    { key: "expense", label: "支出（年間）" },
-    { key: "investment", label: "投資の期末評価額" },
-    { key: "cash", label: "現金の期末残高" },
-    { key: "loan", label: "借入の期末残高", hint: "プラスの金額で入れます" },
+    { key: "salary", label: "給与（給与＋賞与）", hint: "家計簿の収入のうち「給与」「賞与」" },
+    { key: "otherIncome", label: "一時収入", hint: "給与・賞与以外の収入" },
+    { key: "income", label: "収入計（直接入れる）", hint: "入れると給与＋一時収入の合計より優先します" },
+    { key: "expense", label: "支出（年間）", hint: "家計簿の支出（特別な支出を含む）" },
+    { key: "investment", label: "投資の年度末評価額" },
+    { key: "cash", label: "現金の年度末残高" },
+    { key: "loan", label: "借入の年度末残高", hint: "プラスの金額で入れます" },
 ]
 
 /** 過去の年の実績（万円）を入れる。空欄の項目は資産の記録の自動集計を使い、記録が無ければ空欄のまま */
 export function PastActualDialog({ target, onClose, onSave }: { target: PastTarget | null; onClose: () => void; onSave: (year: number, entry: LifePlanPastEntry) => Promise<boolean> }) {
-    const [values, setValues] = React.useState<Record<PastEntryKey, string>>({ income: "", expense: "", investment: "", cash: "", loan: "" })
+    const [values, setValues] = React.useState<Record<PastEntryKey, string>>({ salary: "", otherIncome: "", income: "", expense: "", investment: "", cash: "", loan: "" })
     const [saving, setSaving] = React.useState(false)
     React.useEffect(() => {
         if (!target) return
         setValues({
+            salary: yenToManInput(target.entry.salary ?? null),
+            otherIncome: yenToManInput(target.entry.otherIncome ?? null),
             income: yenToManInput(target.entry.income ?? null),
             expense: yenToManInput(target.entry.expense ?? null),
             investment: yenToManInput(target.entry.investment ?? null),
@@ -1200,14 +1206,14 @@ export function PastActualDialog({ target, onClose, onSave }: { target: PastTarg
         void save(entry)
     }
     const autoText = (key: PastEntryKey): string | undefined => {
-        const v = key === "investment" || key === "cash" || key === "loan" ? target?.auto?.[key] : null
+        const v = key === "investment" || key === "cash" || key === "loan" ? target?.auto?.[key] : key === "salary" || key === "otherIncome" || key === "expense" ? target?.ledger?.[key] : null
         return v == null ? undefined : `自動集計: ${formatManYen(v)}`
     }
     return (
         <Dialog open={target != null} onOpenChange={(next) => !next && onClose()}>
             <DialogContent className="sm:max-w-sm">
                 <DialogHeader>
-                    <DialogTitle>{target?.year}年の実績を入力</DialogTitle>
+                    <DialogTitle>{target?.year}年度（{target?.year}年4月〜{target ? target.year + 1 : ""}年3月）の実績を入力</DialogTitle>
                     <DialogDescription>単位は万円です。入れた項目は資産の記録・家計簿の自動集計より優先します。空欄の項目は自動集計のままです</DialogDescription>
                 </DialogHeader>
                 <div className="grid grid-cols-1 gap-3">
