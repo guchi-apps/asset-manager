@@ -5,8 +5,9 @@ import {
     EMPTY_SEARCH_FILTERS,
     buildSearchWhere,
     countConditions,
+    countedSearchWhere,
     parseSearchFilters,
-    searchIncomeTotal,
+    searchExpenseTotal,
     searchQueryString,
 } from "./ledger-search"
 
@@ -55,10 +56,21 @@ test("キーワードは語ごとにすべてを含むものにする", () => {
     assert.equal((where.AND as unknown[]).length, 2)
 })
 
-test("収入の合計は照合待ちと集計外を数えない", () => {
-    const base = { kind: "INCOME", status: "CONFIRMED", amount: 100, excludeFromTotals: false }
-    assert.equal(
-        searchIncomeTotal([base, { ...base, status: "MATCH_PENDING" }, { ...base, excludeFromTotals: true }, { ...base, kind: "EXPENSE" }]),
-        100
-    )
+test("合計は照合待ちと集計外を数えず、検索条件を保ったまま絞る", () => {
+    const where = { userId: "u1" }
+    assert.deepEqual(countedSearchWhere(where, "INCOME"), {
+        AND: [where, { kind: "INCOME", status: { not: "MATCH_PENDING" }, excludeFromTotals: false }],
+    })
+})
+
+test("支出の合計は立て替えた分を取引の金額まで引く", () => {
+    const advanced = [
+        { amount: 1000, advances: [{ amount: 300 }, { amount: 200 }] },
+        // 金額を超える立て替えは金額まで
+        { amount: 100, advances: [{ amount: 500 }] },
+        // 返金（マイナス）からは引かない
+        { amount: -200, advances: [{ amount: 50 }] },
+    ]
+    assert.equal(searchExpenseTotal(2000, advanced), 1400)
+    assert.equal(searchExpenseTotal(0, []), 0)
 })
