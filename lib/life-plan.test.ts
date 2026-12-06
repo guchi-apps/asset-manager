@@ -13,6 +13,8 @@ import {
     normalizeLifePlan,
     resolveHousingCategoryIds,
     simulateLifePlan,
+    resolveStart,
+    yearEndActuals,
     splitActualExpense,
     yenToManInput,
     type LifePlanChild,
@@ -232,7 +234,7 @@ test("annualLoanPayment: 元利均等。金利0なら元本を均等に割る", 
     assert.equal(annualLoanPayment(0, 1, 35), 0)
 })
 
-test("simulateLifePlan: 住居は家賃・購入の年の頭金と諸費用・ローン返済・維持費を住居費の1行にまとめる", () => {
+test("simulateLifePlan: 住居は家賃・購入の年の頭金と諸費用・ローンの利息・維持費を住居費の1行にまとめる（元本は借入の返済）", () => {
     const sim = simulateLifePlan({
         birthYear: 1990,
         retirementAge: null,
@@ -251,9 +253,9 @@ test("simulateLifePlan: 住居は家賃・購入の年の頭金と諸費用・�
         [
             [38, 1_200_000, []],
             [39, 1_200_000, []],
-            // 頭金600万＋諸費用150万＋返済1,200万＋維持費20万
-            [40, 19_700_000, ["住宅購入"]],
-            [41, 12_200_000, []],
+            // 頭金600万＋諸費用150万＋維持費20万（ローンの元本は支出に入れない）
+            [40, 7_700_000, ["住宅購入"]],
+            [41, 200_000, []],
             [42, 0, []],
         ]
     )
@@ -379,4 +381,105 @@ test("aggregateLedgerActuals: 取引の無い期間を除いて年額にそろ�
         { id: 2, name: "住まい", amount: 400_000 },
     ])
     assert.deepEqual(aggregateLedgerActuals([empty]), { annualIncome: null, annualExpense: null, expenseByCategory: [], months: 0 })
+})
+
+test("simulateLifePlan: 住宅ローンの元本は支出に入れず、借入の残高と返済に出る（純資産は購入年に元本ぶん下がり、返済では動かない）", () => {
+    const sim = simulateLifePlan({
+        birthYear: 1990,
+        retirementAge: null,
+        currentYear: 2028,
+        fallbackAssets: 20_000_000,
+        plan: plan({
+            endAge: 40,
+            returnRate: 0,
+            housing: [{ id: "o", kind: "own", fromAge: 38, toAge: 40, monthlyRent: 0, price: 30_000_000, downPayment: 6_000_000, costRate: 0, loanYears: 2, loanRate: 0, upkeep: 0 }],
+        }),
+    })
+    const [y38, y39, y40] = sim.rows
+    assert.equal(y38.borrowed, 24_000_000)
+    assert.equal(y38.repaid, 12_000_000)
+    assert.equal(y38.loan, 12_000_000)
+    assert.equal(y38.values.housing, 6_000_000)
+    // 純資産は購入年に「頭金600万＋借入2,400万」ぶん下がる（家は資産に載せない）。その後の返済は現金と借入が同額減るので動かない
+    assert.equal(y38.balance, 20_000_000 - 6_000_000 - 24_000_000)
+    assert.equal(y39.loan, 0)
+    assert.equal(y39.balance, y38.balance)
+    assert.equal(y40.loan, 0)
+})
+
+test("simulateLifePlan: 運用益は投資にだけ付き、自動のときは現金を下限に残して余剰を投資へ回す", () => {
+    const sim = simulateLifePlan({
+        birthYear: 2000,
+        retirementAge: null,
+        currentYear: 2030,
+        fallbackAssets: null,
+        startActual: { investment: 1_000_000, cash: 500_000, loan: 0 },
+        plan: plan({
+            endAge: 31,
+            returnRate: 10,
+            incomes: [{ id: "i", name: "収入", amount: 300_000, fromAge: 30, toAge: 31, growthRate: 0 }],
+        }),
+    })
+    // 30歳: 運用益10万。余剰30万は投資へ（現金は50万のまま）
+    assert.deepEqual(
+        sim.rows.map((r) => [r.gain, r.invested, r.investment, r.cash, r.balance]),
+        [
+            [100_000, 300_000, 1_400_000, 500_000, 1_900_000],
+            [140_000, 300_000, 1_840_000, 500_000, 2_340_000],
+        ]
+    )
+})
+
+test("simulateLifePlan: 積立額を決めると、足りない分は投資を取り崩して現金を0に戻す", () => {
+    const sim = simulateLifePlan({
+        birthYear: 2000,
+        retirementAge: null,
+        currentYear: 2030,
+        fallbackAssets: null,
+        startActual: { investment: 1_000_000, cash: 100_000, loan: 0 },
+        plan: plan({
+            endAge: 30,
+            returnRate: 0,
+            annualInvestment: 400_000,
+            incomes: [{ id: "i", name: "収入", amount: 300_000, fromAge: 30, toAge: 30, growthRate: 0 }],
+        }),
+    })
+    // 現金: 10万 + 30万 − 積立40万 = 0（ちょうど）。投資 100万 + 40万
+    assert.deepEqual([sim.rows[0].cash, sim.rows[0].investment, sim.rows[0].invested], [0, 1_400_000, 400_000])
+    const short = simulateLifePlan({
+        birthYear: 2000,
+        retirementAge: null,
+        currentYear: 2030,
+        fallbackAssets: null,
+        startActual: { investment: 1_000_000, cash: 0, loan: 0 },
+        plan: plan({ endAge: 30, returnRate: 0, annualInvestment: 400_000, incomes: [{ id: "i", name: "収入", amount: 300_000, fromAge: 30, toAge: 30, growthRate: 0 }] }),
+    })
+    // 現金は30万 − 40万 = −10万 → 投資から10万を戻し、積立の実額は30万
+    assert.deepEqual([short.rows[0].cash, short.rows[0].investment, short.rows[0].invested], [0, 1_300_000, 300_000])
+})
+
+test("simulateLifePlan: 現在の借入は据え置き、年間返済額を決めると元本が現金から減る", () => {
+    const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, startActual: { investment: 0, cash: 1_000_000, loan: 500_000 } }
+    const hold = simulateLifePlan({ ...base, plan: plan({ endAge: 31, returnRate: 0 }) })
+    assert.deepEqual(hold.rows.map((r) => [r.loan, r.balance]), [[500_000, 500_000], [500_000, 500_000]])
+    const pay = simulateLifePlan({ ...base, plan: plan({ endAge: 32, returnRate: 0, debtRepayment: 300_000 }) })
+    assert.deepEqual(pay.rows.map((r) => [r.loan, r.repaid, r.balance]), [[200_000, 300_000, 500_000], [0, 200_000, 500_000], [0, 0, 500_000]])
+})
+
+test("resolveStart: 実績はそのまま、入力した純資産は実績の投資:現金の比率で按分し、借入は実績のまま", () => {
+    const actual = { investment: 3_000_000, cash: 1_000_000, loan: 500_000 }
+    assert.deepEqual(resolveStart({ currentAssets: null }, 0, actual), actual)
+    assert.deepEqual(resolveStart({ currentAssets: 7_500_000 }, 0, actual), { investment: 6_000_000, cash: 2_000_000, loan: 500_000 })
+    assert.deepEqual(resolveStart({ currentAssets: 1_000_000 }, null, null), { investment: 1_000_000, cash: 0, loan: 0 })
+    assert.deepEqual(resolveStart({ currentAssets: null }, 800_000, null), { investment: 800_000, cash: 0, loan: 0 })
+})
+
+test("yearEndActuals: 今年より前の各年の最後の期間の値を、古い順に最大3年ぶん返す", () => {
+    const v = (investment: number, cash: number, loan: number) => ({ investment, emergency: cash, savings: 0, living: 0, liability: loan, creditCard: 0 })
+    const pt = (year: number, isCurrent: boolean, investment: number) => ({ year, isCurrent, values: v(investment, 10, 5), netWorth: investment + 5 })
+    const points = [pt(2021, false, 1), pt(2022, false, 2), pt(2022, false, 3), pt(2023, false, 4), pt(2024, false, 5), pt(2025, false, 6), pt(2025, true, 7)]
+    assert.deepEqual(
+        yearEndActuals(points, 2025).map((p) => [p.year, p.investment, p.cash, p.loan, p.netWorth]),
+        [[2022, 3, 10, 5, 8], [2023, 4, 10, 5, 9], [2024, 5, 10, 5, 10]]
+    )
 })
