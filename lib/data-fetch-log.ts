@@ -35,9 +35,9 @@ export const DATA_FETCH_HISTORY_LIMIT = 80
 
 export interface DataFetchItemInput {
     outcome: DataFetchOutcomeKey
-    /** 反映先の名前（カテゴリ名・指数名） */
+    /** 反映先の名前（カテゴリ名） */
     label: string
-    /** 反映元の名前（Zaimの表示名・指数のシンボル） */
+    /** 反映元の名前（Zaimの表示名） */
     source?: string | null
     amount?: number | null
     previousValue?: number | null
@@ -169,7 +169,7 @@ export interface DataFetchItemView {
     recordDay: string | null
     reason: string | null
     detail: string | null
-    /** 対象のカテゴリ。#1724 より前の記録・指数は null */
+    /** 対象のカテゴリ。#1724 より前の記録は null */
     categoryId: number | null
     /** 画面から記録・後始末した時刻（ISO8601）。未対応なら null */
     resolvedAt: string | null
@@ -259,7 +259,7 @@ function toRunDetail(run: RunRow & { items: Parameters<typeof toItemView>[0][] }
  * 画面はそのとき `trigger` のバッジで理由を出す。
  */
 export async function getLatestDataFetchRuns(userId: string): Promise<DataFetchRunDetail[]> {
-    const jobs: DataFetchJobKey[] = ["ZAIM_VALUATION", "INDEX_VALUE", "RECURRING_DEPOSIT"]
+    const jobs: DataFetchJobKey[] = ["ZAIM_VALUATION", "RECURRING_DEPOSIT"]
 
     const runs = await Promise.all(
         jobs.map(async (job) => {
@@ -345,7 +345,8 @@ export async function getDataFetchRunHistory(
     limit = DATA_FETCH_HISTORY_LIMIT
 ): Promise<DataFetchRunView[]> {
     const runs = await prisma.dataFetchRun.findMany({
-        where: { userId },
+        // 廃止した指数の取得（#1770）の過去の記録は出さない。残りは保持期間を過ぎれば消える
+        where: { userId, job: { not: "INDEX_VALUE" } },
         orderBy: { startedAt: "desc" },
         take: limit,
     })

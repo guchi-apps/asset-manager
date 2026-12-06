@@ -88,8 +88,8 @@ describe("excludeLedgerManagedUnmatched", () => {
         assert.equal(result.status, "PARTIAL")
     })
     it("Zaim取得以外・取得元が古くて見送った実行は変えない", () => {
-        const index = { ...run, job: "INDEX_VALUE" }
-        assert.equal(excludeLedgerManagedUnmatched(index, ["現金"], accounts), index)
+        const other = { ...run, job: "RECURRING_DEPOSIT" }
+        assert.equal(excludeLedgerManagedUnmatched(other, ["現金"], accounts), other)
         const skipped = excludeLedgerManagedUnmatched({ ...run, status: "SKIPPED" }, ["現金", "PayPay", "三井住友銀行"], accounts)
         assert.equal(skipped.status, "SKIPPED")
     })

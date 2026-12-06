@@ -34,9 +34,10 @@ test("既存URLが対応する親メニューへ解決される", () => {
         ["/household", "analysis"],
         // 資産の月次推移は分析のタブから外した（Issue #1613）
         ["/monthly", null],
-        ["/base-date", "analysis"],
+        // 基準日比較・指数は削除した（Issue #1770）
+        ["/base-date", null],
         ["/rebalance", "analysis"],
-        ["/indices", "analysis"],
+        ["/indices", null],
         // ライフプラン（Issue #1758）
         ["/life-plan", "analysis"],
         ["/ledger/settings", "ledger"],

@@ -38,9 +38,7 @@ export const MAIN_MENU: { key: MainMenuKey; title: string; url: string }[] = [
 /** 分析の共通タブ。先頭が初期表示 */
 export const ANALYSIS_TABS: SectionTab[] = [
     { title: "家計", url: "/household" },
-    { title: "基準日比較", url: "/base-date" },
     { title: "リバランス", url: "/rebalance" },
-    { title: "指数", url: "/indices" },
     // 生涯の収入・支出と資産残高の試算（Issue #1758）
     { title: "ライフプラン", url: "/life-plan" },
 ]

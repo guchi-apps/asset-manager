@@ -426,8 +426,7 @@ Webhook URLは全リポジトリ共通の1本で、1Password `op://apps/Notify/a
 Issue #269 で、実行のたびに結果を `DataFetchRun` / `DataFetchItem` へ記録し、
 サイドバーの「データ取得状況」（`/data-fetch`）から日ごとに確認できるようにしている。
 
-- 記録するのは `scripts/zaim-sync.ts`（Zaim評価額）と `scripts/fetch-index-values.ts`（指数）。
-  どちらも `recordDataFetchRun`（`lib/data-fetch-log.ts`）を呼ぶ
+- Zaim評価額を記録するのは `scripts/zaim-sync.ts` で、`recordDataFetchRun`（`lib/data-fetch-log.ts`）を呼ぶ
 - **記録は表示のためだけのもので、取得・保存の成否を左右しない。** `recordDataFetchRun` は
   例外を投げず、失敗してもログに出すだけで呼び出し元を止めない（ログの書き込み失敗で
   毎晩の定期実行を落とさないため）

@@ -94,9 +94,7 @@ export function RunHistory({ history }: { history: DataFetchRunView[] }) {
                                 )}
                             </span>
                             <span className="col-span-2 text-xs tabular-nums text-muted-foreground md:order-3 md:col-span-1 md:text-right">
-                                {run.job === "INDEX_VALUE"
-                                    ? `取得 ${run.reflected} / 失敗 ${run.failed}`
-                                    : `反映 ${run.reflected}${run.alreadyRecorded > 0 ? ` / 記録済み ${run.alreadyRecorded}` : ""}${run.resolved > 0 ? ` / 確認済み ${run.resolved}` : ""} / 見送り ${run.skipped} / 未対応 ${run.unmatched}`}
+                                {`反映 ${run.reflected}${run.alreadyRecorded > 0 ? ` / 記録済み ${run.alreadyRecorded}` : ""}${run.resolved > 0 ? ` / 確認済み ${run.resolved}` : ""} / 見送り ${run.skipped} / 未対応 ${run.unmatched}`}
                             </span>
                             <ChevronDown
                                 className={cn(
@@ -134,9 +132,7 @@ export function RunHistory({ history }: { history: DataFetchRunView[] }) {
                                                     <span className="font-medium">{item.label}</span>
                                                     {item.amount !== null && (
                                                         <span className="tabular-nums text-muted-foreground">
-                                                            {run.job === "INDEX_VALUE"
-                                                                ? `${item.amount}件`
-                                                                : `¥${item.amount.toLocaleString()}`}
+                                                            ¥{item.amount.toLocaleString()}
                                                         </span>
                                                     )}
                                                     {item.recordDay && (

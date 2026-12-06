@@ -43,21 +43,7 @@ module.exports = {
       // 約260MB（ローカル実測）を使っていた。`node --import tsx` なら1プロセス・約110MB。
       // node は実行ファイルなので interpreter: "none" を付ける（付けないとPM2が node で node を起動する）。
       // 本番は `npm ci --omit=dev` のため、tsx は dependencies に置いている。
-      name: "asset-manager-fetch-index-values",
-      script: "node",
-      interpreter: "none",
-      args: "--import tsx scripts/fetch-index-values.ts",
-      cwd: __dirname,
-      instances: 1,
-      exec_mode: "fork",
-      autorestart: false,
-      cron_restart: "0 18 * * *",
-      watch: false,
-      env_production: {
-        NODE_ENV: "production",
-      },
-    },
-    {
+      //
       // 評価額のZaim自動取得。1日5回（1・7・13・19・23時）、AIDEが巡回し終えたキャッシュを読んで保存する。
       // 確認する人がいないため、スクリプト側の既定で「当日の評価額があれば上書きしない」
       // 「直近から±50%を超える値は保存しない」で動く。詳細は docs/zaim-auto-sync.md。

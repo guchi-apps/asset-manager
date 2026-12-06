@@ -9,7 +9,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import {
     describeDataFetchReason,
-    formatDataFetchTimestamp,
     formatRecordDay,
     groupSkippedItemsByReason,
     resolveSkippedReasonKey,
@@ -496,52 +495,6 @@ function SourceTable({ title, rows }: { title: string; rows: ZaimSourceRow[] }) 
                     </div>
                 ))
             )}
-        </Card>
-    )
-}
-
-/** 指数の取得結果。指数ごとに何件取れたか・どれが失敗したかを並べる。 */
-export function IndexRunDetail({ run }: { run: DataFetchRunDetail | null }) {
-    if (!run || run.items.length === 0) return null
-
-    return (
-        <Card className="gap-0 overflow-hidden py-0">
-            <div className="flex items-baseline justify-between border-b px-4 py-2.5">
-                <h4 className="text-sm font-semibold">指数の取得結果</h4>
-                <span className="text-xs tabular-nums text-muted-foreground">
-                    {formatDataFetchTimestamp(run.startedAt)}
-                </span>
-            </div>
-            {run.items.map((item) => {
-                const failed = item.outcome === "FAILED"
-                return (
-                    <div
-                        key={item.id}
-                        className={cn(ROW_GRID, "md:items-center", SOURCE_COLUMNS)}
-                    >
-                        <span className="truncate text-sm font-medium md:order-1">
-                            <span
-                                className={cn(
-                                    "mr-2 inline-block size-1.5 rounded-[2px] align-middle",
-                                    failed ? TONE_MARKER_CLASS.bad : TONE_MARKER_CLASS.ok
-                                )}
-                            />
-                            {item.label}
-                        </span>
-                        <span
-                            className={cn(
-                                "text-right text-sm tabular-nums md:order-3",
-                                failed ? TONE_TEXT_CLASS.bad : "font-medium"
-                            )}
-                        >
-                            {failed ? "取得できず" : `${item.amount ?? 0}件`}
-                        </span>
-                        <span className="col-span-2 truncate text-xs text-muted-foreground md:order-2 md:col-span-1">
-                            {failed ? (item.detail ?? "取得に失敗しました") : item.source}
-                        </span>
-                    </div>
-                )
-            })}
         </Card>
     )
 }
