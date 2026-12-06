@@ -41,6 +41,8 @@ export const ANALYSIS_TABS: SectionTab[] = [
     { title: "基準日比較", url: "/base-date" },
     { title: "リバランス", url: "/rebalance" },
     { title: "指数", url: "/indices" },
+    // 生涯の収入・支出と資産残高の試算（Issue #1758）
+    { title: "ライフプラン", url: "/life-plan" },
 ]
 
 /** 外部連携の切り替え（Issue #1462）。URLと画面は従来のまま、入口だけをまとめた。先頭が初期表示 */
