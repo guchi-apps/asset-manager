@@ -1053,11 +1053,11 @@ function CashflowTable({
             {rows.length === 0 ? (
                 <p className="text-xs text-muted-foreground">試算する年がありません</p>
             ) : (
-                <div className="overflow-x-auto rounded-md border">
+                <div className="isolate overflow-x-auto rounded-md border">
                     <table className="border-separate border-spacing-0 whitespace-nowrap text-xs tabular-nums [&_td]:border-b [&_th]:border-b">
                         <thead className="text-muted-foreground">
                             <tr>
-                                <th scope="col" className={cn(stick, "bg-muted/60 px-2 py-1 font-normal")}>
+                                <th scope="col" className={cn(stick, "bg-muted px-2 py-1 font-normal")}>
                                     年度（4月〜3月）
                                 </th>
                                 {past.map((p) => (
