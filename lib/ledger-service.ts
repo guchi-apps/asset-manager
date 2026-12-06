@@ -317,6 +317,25 @@ export async function loadAccountBalanceSeries(userId: string, today: string) {
     }))
 }
 
+/**
+ * 全口座の現在残高（ライフプランの純資産 #1768）。残高と中身の資産カテゴリの数え方は
+ * `loadAccountBalanceSeries` と同じで、ホームの内訳と一致させる（系列は作らない）。
+ */
+export async function loadAccountBalances(userId: string) {
+    const [accounts, balanceRows, categories] = await Promise.all([
+        prisma.ledgerAccount.findMany({ where: { userId } }),
+        prisma.ledgerEntry.findMany({ where: { userId }, select: BALANCE_SELECT }),
+        prisma.category.findMany({ where: { userId, ledgerAccountId: { not: null } }, select: { id: true, ledgerAccountId: true } }),
+    ])
+    return accounts.map((a) => ({
+        name: a.name,
+        purpose: a.purpose,
+        hidden: a.hidden,
+        balance: computeBalance(a, balanceRows),
+        assetCategoryIds: categories.filter((c) => c.ledgerAccountId === a.id).map((c) => c.id),
+    }))
+}
+
 /** その口座を出金元・入金先・分けた支払いの口座のどれかに持つ取引（#944） */
 function touchesAccount(e: BalanceRow, accountId: number): boolean {
     return e.fromAccountId === accountId || e.toAccountId === accountId || e.payments.some((p) => p.accountId === accountId)

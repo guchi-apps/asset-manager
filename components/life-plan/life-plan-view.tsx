@@ -1,16 +1,40 @@
 "use client"
 
 import * as React from "react"
-import { Plus } from "lucide-react"
+import { Download, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 import { saveLifePlan } from "@/app/actions/life-plan"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { EventDialog, PremiseDialog, StreamDialog, type PremiseValues, type StreamKind } from "@/components/life-plan/life-plan-dialogs"
-import { formatManYen, simulateLifePlan, type LifePlanData, type LifePlanEvent, type LifePlanRow, type LifePlanStream } from "@/lib/life-plan"
-import type { LifePlanPageData } from "@/lib/life-plan-service"
+import {
+    ChildDialog,
+    EventDialog,
+    ExpenseDialog,
+    HousingDialog,
+    IncomeDialog,
+    PremiseDialog,
+    type PremiseValues,
+} from "@/components/life-plan/life-plan-dialogs"
+import {
+    annualLoanPayment,
+    describeCourses,
+    firstYearBreakdown,
+    formatManYen,
+    lifePlanCsv,
+    resolveHousingCategoryIds,
+    simulateLifePlan,
+    splitActualExpense,
+    type LifePlanChild,
+    type LifePlanData,
+    type LifePlanEvent,
+    type LifePlanExpense,
+    type LifePlanHousing,
+    type LifePlanIncome,
+    type LifePlanSimulation,
+} from "@/lib/life-plan"
+import type { LifePlanActuals, LifePlanPageData } from "@/lib/life-plan-service"
 import { cn } from "@/lib/utils"
 
 const INCOME_COLOR = "#16a34a"
@@ -24,13 +48,42 @@ function axisLabel(yen: number): string {
     return `${man.toLocaleString("ja-JP")}万`
 }
 
-type MobilePanel = "table" | "premise" | "plans" | "events"
+/** 表の金額（万円の数字だけ）。0は「–」 */
+function manCell(yen: number): string {
+    const man = Math.round(yen / 10_000)
+    return man === 0 ? "–" : man.toLocaleString("ja-JP")
+}
+
+/** 「548万」「−12万」 */
+function manShort(yen: number): string {
+    const man = Math.round(yen / 10_000)
+    return `${man < 0 ? "−" : ""}${Math.abs(man).toLocaleString("ja-JP")}万`
+}
+
+/** 「+28万」「−4万」「±0」 */
+function diffMan(yen: number): string {
+    const man = Math.round(yen / 10_000)
+    if (man === 0) return "±0"
+    return `${man > 0 ? "+" : "−"}${Math.abs(man).toLocaleString("ja-JP")}万`
+}
+
+type MobilePanel = "table" | "actual" | "input"
 
 const MOBILE_PANELS: { value: MobilePanel; label: string }[] = [
     { value: "table", label: "年ごと" },
-    { value: "premise", label: "前提" },
-    { value: "plans", label: "収入・支出" },
+    { value: "actual", label: "現状" },
+    { value: "input", label: "入力" },
+]
+
+type InputTab = "incomes" | "expenses" | "housing" | "children" | "events" | "premise"
+
+const INPUT_TABS: { value: InputTab; label: string }[] = [
+    { value: "incomes", label: "収入" },
+    { value: "expenses", label: "生活費" },
+    { value: "housing", label: "住まい" },
+    { value: "children", label: "子ども" },
     { value: "events", label: "イベント" },
+    { value: "premise", label: "前提" },
 ]
 
 interface ChartPoint {
@@ -93,7 +146,7 @@ function SectionCard({
     children: React.ReactNode
 }) {
     return (
-        <Card className={cn("gap-2 py-4", className)}>
+        <Card className={cn("min-w-0 gap-2 py-4", className)}>
             <CardHeader className="flex flex-row items-start justify-between gap-2 px-4">
                 <div className="flex min-w-0 flex-col gap-1">
                     <CardTitle className="text-sm">{title}</CardTitle>
@@ -101,41 +154,95 @@ function SectionCard({
                 </div>
                 {action}
             </CardHeader>
-            <CardContent className="px-4">{children}</CardContent>
+            <CardContent className="min-w-0 px-4">{children}</CardContent>
         </Card>
     )
 }
 
-function AddButton({ onClick }: { onClick: () => void }) {
+function AddButton({ onClick, label }: { onClick: () => void; label: string }) {
     return (
-        <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={onClick}>
+        <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={onClick} aria-label={`${label}を追加`}>
             <Plus className="size-3.5" />
             追加
         </Button>
     )
 }
 
-function ListRow({ name, sub, amount, positive, onClick }: { name: string; sub: string; amount: string; positive?: boolean; onClick: () => void }) {
+function Chip({ children, tone = "muted" }: { children: React.ReactNode; tone?: "muted" | "actual" }) {
     return (
-        <button type="button" onClick={onClick} className="flex w-full items-center justify-between gap-2 border-t py-2 text-left first:border-t-0 hover:bg-muted/40">
-            <span className="flex min-w-0 flex-col">
-                <span className="truncate text-sm">{name}</span>
-                <span className="text-[11px] text-muted-foreground">{sub}</span>
-            </span>
-            <span className={cn("shrink-0 text-sm tabular-nums", positive && "text-emerald-700 dark:text-emerald-400")}>{amount}</span>
-        </button>
+        <span
+            className={cn(
+                "ml-1 inline-block rounded-full px-1.5 text-[10px] font-normal",
+                tone === "actual" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "bg-muted text-muted-foreground"
+            )}
+        >
+            {children}
+        </span>
     )
 }
 
-/** ライフプラン（生涯収支計画。Issue #1758） */
+/** 入力の一覧の表。行を押すと編集が開く */
+function InputTable({ head, rows, empty }: { head: string[]; rows: { key: string; cells: React.ReactNode[]; label: string; onEdit: () => void }[]; empty: string }) {
+    if (rows.length === 0) return <p className="text-xs text-muted-foreground">{empty}</p>
+    return (
+        <table className="w-full text-xs tabular-nums">
+            <thead>
+                <tr className="text-muted-foreground">
+                    {head.map((h, i) => (
+                        <th key={h} className={cn("py-1 font-normal", i === 0 ? "text-left" : "text-right")}>
+                            {h}
+                        </th>
+                    ))}
+                </tr>
+            </thead>
+            <tbody>
+                {rows.map((r) => (
+                    <tr key={r.key} className="cursor-pointer border-t align-top hover:bg-muted/40" onClick={r.onEdit}>
+                        {r.cells.map((c, i) =>
+                            i === 0 ? (
+                                <td key={i} className="py-1.5 pr-2 text-left">
+                                    <button
+                                        type="button"
+                                        className="text-left text-[13px] underline-offset-2 hover:underline"
+                                        aria-label={`${r.label}を編集`}
+                                        onClick={(e) => {
+                                            e.stopPropagation()
+                                            r.onEdit()
+                                        }}
+                                    >
+                                        {c}
+                                    </button>
+                                </td>
+                            ) : (
+                                <td key={i} className="py-1.5 pl-1 text-right">
+                                    {c}
+                                </td>
+                            )
+                        )}
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    )
+}
+
+function Sub({ children }: { children: React.ReactNode }) {
+    return <span className="block text-[10.5px] text-muted-foreground">{children}</span>
+}
+
+/** ライフプラン（生涯収支計画。Issue #1758・#1768） */
 export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const { actuals, currentYear } = data
     const [birthYear, setBirthYear] = React.useState(data.birthYear)
     const [retirementAge, setRetirementAge] = React.useState(data.retirementAge)
     const [plan, setPlan] = React.useState<LifePlanData>(data.plan)
     const [panel, setPanel] = React.useState<MobilePanel>("table")
+    const [inputTab, setInputTab] = React.useState<InputTab>("incomes")
     const [premiseOpen, setPremiseOpen] = React.useState(false)
-    const [streamEdit, setStreamEdit] = React.useState<{ kind: StreamKind; target: LifePlanStream | null } | null>(null)
+    const [incomeTarget, setIncomeTarget] = React.useState<LifePlanIncome | null | undefined>(undefined)
+    const [expenseTarget, setExpenseTarget] = React.useState<LifePlanExpense | null | undefined>(undefined)
+    const [housingTarget, setHousingTarget] = React.useState<LifePlanHousing | null | undefined>(undefined)
+    const [childTarget, setChildTarget] = React.useState<LifePlanChild | null | undefined>(undefined)
     const [eventTarget, setEventTarget] = React.useState<LifePlanEvent | null | undefined>(undefined)
 
     const persist = async (next: { birthYear?: number | null; retirementAge?: number | null; plan?: LifePlanData }): Promise<boolean> => {
@@ -156,10 +263,18 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         return true
     }
 
+    const autoHousingIds = React.useMemo(() => resolveHousingCategoryIds({ housingCategoryIds: null }, actuals.expenseByCategory), [actuals.expenseByCategory])
+    const housingIds = plan.housingCategoryIds ?? autoHousingIds
+    const actualSplit = React.useMemo(() => splitActualExpense(actuals.annualExpense, actuals.expenseByCategory, housingIds), [actuals, housingIds])
+    const netWorth = actuals.balance?.netWorth ?? null
+
     const currentAge = birthYear != null ? currentYear - birthYear : null
     const sim = React.useMemo(
-        () => (birthYear != null ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: actuals.assets, plan }) : null),
-        [birthYear, retirementAge, currentYear, actuals.assets, plan]
+        () =>
+            birthYear != null
+                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, actualLiving: actualSplit.living, plan })
+                : null,
+        [birthYear, retirementAge, currentYear, netWorth, actualSplit.living, plan]
     )
     const chartData: ChartPoint[] = React.useMemo(
         () => (sim?.rows ?? []).map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events })),
@@ -174,6 +289,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
             currentAssets: plan.currentAssets,
             returnRate: plan.returnRate,
             inflationRate: plan.inflationRate,
+            housingCategoryIds: plan.housingCategoryIds,
         }),
         [birthYear, retirementAge, plan]
     )
@@ -182,26 +298,56 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         persist({
             birthYear: values.birthYear,
             retirementAge: values.retirementAge,
-            plan: { ...plan, endAge: values.endAge, currentAssets: values.currentAssets, returnRate: values.returnRate, inflationRate: values.inflationRate },
+            plan: {
+                ...plan,
+                endAge: values.endAge,
+                currentAssets: values.currentAssets,
+                returnRate: values.returnRate,
+                inflationRate: values.inflationRate,
+                housingCategoryIds: values.housingCategoryIds,
+            },
         })
 
-    const saveStream = (kind: StreamKind, stream: LifePlanStream) => {
-        const list = plan[kind]
-        const next = list.some((s) => s.id === stream.id) ? list.map((s) => (s.id === stream.id ? stream : s)) : [...list, stream]
-        return persist({ plan: { ...plan, [kind]: next } })
+    /** id で置き換え、無ければ末尾に足す */
+    const upsert = <K extends "incomes" | "expenses" | "housing" | "children" | "events">(key: K, item: LifePlanData[K][number]) => {
+        const list = plan[key] as { id: string }[]
+        const next = list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]
+        return persist({ plan: { ...plan, [key]: next } })
     }
-    const deleteStream = (kind: StreamKind, id: string) => persist({ plan: { ...plan, [kind]: plan[kind].filter((s) => s.id !== id) } })
+    const remove = (key: "incomes" | "expenses" | "housing" | "children" | "events", id: string) =>
+        persist({ plan: { ...plan, [key]: (plan[key] as { id: string }[]).filter((x) => x.id !== id) } })
 
-    const saveEvent = (event: LifePlanEvent) => {
-        const next = plan.events.some((e) => e.id === event.id) ? plan.events.map((e) => (e.id === event.id ? event : e)) : [...plan.events, event]
-        return persist({ plan: { ...plan, events: next } })
+    /** キャッシュフロー表の項目名から、その項目の編集を開く */
+    const editLine = (key: string) => {
+        const [kind, id] = key.split(":")
+        if (kind === "income") setIncomeTarget(plan.incomes.find((s) => s.id === id))
+        else if (kind === "expense") setExpenseTarget(plan.expenses.find((s) => s.id === id))
+        else if (kind === "child") setChildTarget(plan.children.find((c) => c.id === id))
+        else if (kind === "housing") {
+            setPanel("input")
+            setInputTab("housing")
+            document.getElementById("life-plan-housing")?.scrollIntoView({ behavior: "smooth", block: "start" })
+        }
     }
-    const deleteEvent = (id: string) => persist({ plan: { ...plan, events: plan.events.filter((e) => e.id !== id) } })
 
-    const hidden = (p: MobilePanel) => panel !== p && "max-md:hidden"
+    const downloadCsv = () => {
+        if (!sim) return
+        // Excel で文字化けしないよう BOM を付ける
+        const blob = new Blob(["﻿" + lifePlanCsv(sim, plan.children.map((c) => c.name))], { type: "text/csv;charset=utf-8" })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement("a")
+        a.href = url
+        a.download = `life-plan-${currentYear}.csv`
+        a.click()
+        URL.revokeObjectURL(url)
+    }
+
+    const panelHidden = (p: MobilePanel) => panel !== p && "max-md:hidden"
+    const inputHidden = (t: InputTab) => cn(panelHidden("input"), inputTab !== t && "max-md:hidden")
     const sortedEvents = React.useMemo(() => [...plan.events].sort((a, b) => a.age - b.age), [plan.events])
-    const assetsSource = plan.currentAssets != null ? "入力した値" : actuals.assets != null ? "投資資産・口座の残高" : "未入力（0円）"
     const actualMonths = actuals.months < 12 && actuals.months > 0 ? `（${actuals.months}か月分を年額に換算）` : ""
+    const childDefaultName = `子${plan.children.length + 1}`
+    const housingCategoryNames = actuals.expenseByCategory.filter((c) => c.id != null && housingIds.includes(c.id)).map((c) => c.name)
 
     return (
         <div className="flex flex-col gap-4 px-1 py-2 md:px-2 md:py-4">
@@ -213,24 +359,16 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                         sub={sim.atRetirement ? `${sim.atRetirement.year}年末` : retirementAge == null ? "退職年齢が未設定です" : "試算の範囲外です"}
                         warn={(sim.atRetirement?.balance ?? 0) < 0}
                     />
-                    <Kpi
-                        label="資産のピーク"
-                        value={sim.peak ? formatManYen(sim.peak.balance) : "—"}
-                        sub={sim.peak ? `${sim.peak.age}歳（${sim.peak.year}年）` : undefined}
-                    />
+                    <Kpi label="資産のピーク" value={sim.peak ? formatManYen(sim.peak.balance) : "—"} sub={sim.peak ? `${sim.peak.age}歳（${sim.peak.year}年）` : undefined} />
                     {sim.depletion ? (
                         <Kpi label="資産が尽きる年齢" value={`${sim.depletion.age}歳`} sub={`${sim.depletion.year}年に残高がマイナス`} warn />
                     ) : (
-                        <Kpi
-                            label={`${plan.endAge}歳時点の資産`}
-                            value={sim.last ? formatManYen(sim.last.balance) : "—"}
-                            sub={sim.last ? "最後まで尽きません" : undefined}
-                        />
+                        <Kpi label={`${plan.endAge}歳時点の資産`} value={sim.last ? formatManYen(sim.last.balance) : "—"} sub={sim.last ? "最後まで尽きません" : undefined} />
                     )}
                     <Kpi
                         label="前提"
                         value={`利回り ${plan.returnRate}%・物価 ${plan.inflationRate}%`}
-                        sub={`${currentAge}歳〜${plan.endAge}歳・1年単位`}
+                        sub={`${currentAge}歳〜${plan.endAge}歳・起点は${plan.currentAssets != null ? "入力した値" : "純資産"}`}
                     />
                 </div>
             ) : (
@@ -244,206 +382,549 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 </Card>
             )}
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
-                <div className="flex min-w-0 flex-col gap-4">
-                    {sim && (
-                        <SectionCard title="生涯の収支と資産残高" description="棒は年ごとの収入・支出（イベント込み）、線は年末の金融資産。● はイベントのある年">
-                            {chartData.length > 0 ? (
-                                <div className="h-64 md:h-80">
-                                    <ResponsiveContainer width="100%" height="100%">
-                                        <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                                            <CartesianGrid vertical={false} strokeOpacity={0.3} />
-                                            <XAxis dataKey="age" tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v}歳`} interval="preserveStartEnd" minTickGap={16} />
-                                            <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
-                                            <Tooltip
-                                                cursor={{ fill: "currentColor", fillOpacity: 0.08 }}
-                                                content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: ChartPoint }[] | undefined} />}
-                                            />
-                                            <Legend wrapperStyle={{ fontSize: 12 }} />
-                                            {retirementAge != null && (
-                                                <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" label={{ value: "退職", fontSize: 10, position: "insideTopRight" }} />
-                                            )}
-                                            <ReferenceLine y={0} stroke="currentColor" strokeOpacity={0.4} />
-                                            <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85} />
-                                            <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85} />
-                                            <Line dataKey="資産残高" type="monotone" isAnimationActive={false} stroke={BALANCE_COLOR} strokeWidth={2.2} dot={false} />
-                                            {chartData
-                                                .filter((p) => p.events.length > 0)
-                                                .map((p) => (
-                                                    <ReferenceDot key={p.age} x={p.age} y={0} r={3} fill={BALANCE_COLOR} stroke="none" />
-                                                ))}
-                                        </ComposedChart>
-                                    </ResponsiveContainer>
-                                </div>
-                            ) : (
-                                <p className="py-6 text-center text-sm text-muted-foreground">何歳まで見るかが今の年齢より前です。前提を直してください</p>
-                            )}
-                        </SectionCard>
-                    )}
-
-                    <div className="flex h-9 w-full rounded-lg bg-muted p-[3px] text-xs md:hidden" role="group" aria-label="表示の切り替え">
-                        {MOBILE_PANELS.map((p) => (
-                            <button
-                                key={p.value}
-                                type="button"
-                                aria-pressed={panel === p.value}
-                                onClick={() => setPanel(p.value)}
-                                className={cn(
-                                    "flex-1 rounded-md px-1 font-medium",
-                                    panel === p.value ? "bg-background text-foreground shadow-sm dark:bg-input/30" : "text-foreground/60"
-                                )}
-                            >
-                                {p.label}
-                            </button>
-                        ))}
-                    </div>
-
-                    {sim && <YearTable rows={sim.rows} className={cn(hidden("table"))} />}
-                </div>
-
-                <div className="flex min-w-0 flex-col gap-4">
-                    <SectionCard
-                        title="前提"
-                        className={cn(hidden("premise"))}
-                        action={
-                            <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => setPremiseOpen(true)}>
-                                編集
-                            </Button>
-                        }
+            <div className="flex h-9 w-full rounded-lg bg-muted p-[3px] text-xs md:hidden" role="group" aria-label="表示の切り替え">
+                {MOBILE_PANELS.map((p) => (
+                    <button
+                        key={p.value}
+                        type="button"
+                        aria-pressed={panel === p.value}
+                        onClick={() => setPanel(p.value)}
+                        className={cn("flex-1 rounded-md px-1 font-medium", panel === p.value ? "bg-background text-foreground shadow-sm dark:bg-input/30" : "text-foreground/60")}
                     >
-                        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                            {(
-                                [
-                                    ["生年", birthYear != null ? `${birthYear}年（${currentAge}歳）` : "未設定"],
-                                    ["退職年齢", retirementAge != null ? `${retirementAge}歳` : "未設定"],
-                                    ["何歳まで見るか", `${plan.endAge}歳`],
-                                    ["現在の金融資産", formatManYen(plan.currentAssets ?? actuals.assets ?? 0)],
-                                    ["運用利回り（年）", `${plan.returnRate}%`],
-                                    ["物価上昇率（年）", `${plan.inflationRate}%`],
-                                ] as const
-                            ).map(([label, value]) => (
-                                <div key={label} className="flex min-w-0 flex-col">
-                                    <dt className="text-[11px] text-muted-foreground">{label}</dt>
-                                    <dd className="tabular-nums">{value}</dd>
-                                </div>
-                            ))}
-                        </dl>
-                        <p className="mt-2 text-[11px] text-muted-foreground">現在の金融資産: {assetsSource}。生年・退職年齢はリバランスの投資プロフィールと共通です</p>
-                    </SectionCard>
-
-                    {(["incomes", "expenses"] as const).map((kind) => (
-                        <SectionCard
-                            key={kind}
-                            title={kind === "incomes" ? "収入の計画" : "支出の計画"}
-                            className={cn(hidden("plans"))}
-                            action={<AddButton onClick={() => setStreamEdit({ kind, target: null })} />}
-                        >
-                            {plan[kind].length === 0 ? (
-                                <p className="text-xs text-muted-foreground">
-                                    {kind === "incomes" ? "給与（手取り）・再雇用・年金などを、年額と年齢の範囲で入れます" : "生活費・住居費・教育費などを、年額と年齢の範囲で入れます"}
-                                </p>
-                            ) : (
-                                <div className="flex flex-col">
-                                    {plan[kind].map((s) => (
-                                        <ListRow
-                                            key={s.id}
-                                            name={s.name}
-                                            sub={`${s.fromAge}〜${s.toAge}歳`}
-                                            amount={`${formatManYen(s.amount)}/年`}
-                                            positive={kind === "incomes"}
-                                            onClick={() => setStreamEdit({ kind, target: s })}
-                                        />
-                                    ))}
-                                </div>
-                            )}
-                            {(kind === "incomes" ? actuals.annualIncome : actuals.annualExpense) != null && (
-                                <p className="mt-2 text-[11px] text-muted-foreground">
-                                    {kind === "incomes" ? "直近12か月の家計簿の収入" : "直近12か月の家計簿の支出（特別な支出を除く）"}: 年{" "}
-                                    {formatManYen((kind === "incomes" ? actuals.annualIncome : actuals.annualExpense) ?? 0)}
-                                    {actualMonths}
-                                </p>
-                            )}
-                        </SectionCard>
-                    ))}
-
-                    <SectionCard title="ライフイベント" className={cn(hidden("events"))} action={<AddButton onClick={() => setEventTarget(null)} />}>
-                        {sortedEvents.length === 0 ? (
-                            <p className="text-xs text-muted-foreground">住宅購入・車の買い替え・退職金など、その年だけの出入りを入れます</p>
-                        ) : (
-                            <div className="flex flex-col">
-                                {sortedEvents.map((e) => (
-                                    <ListRow
-                                        key={e.id}
-                                        name={e.name}
-                                        sub={`${e.age}歳${birthYear != null ? `（${birthYear + e.age}年）` : ""}`}
-                                        amount={`${e.amount > 0 ? "+" : ""}${formatManYen(e.amount)}`}
-                                        positive={e.amount > 0}
-                                        onClick={() => setEventTarget(e)}
-                                    />
-                                ))}
-                            </div>
-                        )}
-                    </SectionCard>
-                </div>
+                        {p.label}
+                    </button>
+                ))}
             </div>
 
-            <PremiseDialog open={premiseOpen} onOpenChange={setPremiseOpen} initial={premise} actualAssets={actuals.assets} onSave={savePremise} />
-            <StreamDialog
-                kind={streamEdit?.kind ?? "incomes"}
-                target={streamEdit ? streamEdit.target : undefined}
-                onClose={() => setStreamEdit(null)}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+                {sim ? (
+                    <SectionCard title="生涯の収支と資産残高" description="棒は年ごとの収入・支出（イベント込み）、線は年末の資産。● はイベントのある年" className={cn(panelHidden("table"))}>
+                        {chartData.length > 0 ? (
+                            <div className="h-64 md:h-80">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                                        <CartesianGrid vertical={false} strokeOpacity={0.3} />
+                                        <XAxis dataKey="age" tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v}歳`} interval="preserveStartEnd" minTickGap={16} />
+                                        <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
+                                        <Tooltip
+                                            cursor={{ fill: "currentColor", fillOpacity: 0.08 }}
+                                            content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: ChartPoint }[] | undefined} />}
+                                        />
+                                        <Legend wrapperStyle={{ fontSize: 12 }} />
+                                        {retirementAge != null && (
+                                            <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" label={{ value: "退職", fontSize: 10, position: "insideTopRight" }} />
+                                        )}
+                                        <ReferenceLine y={0} stroke="currentColor" strokeOpacity={0.4} />
+                                        <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85} />
+                                        <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85} />
+                                        <Line dataKey="資産残高" type="monotone" isAnimationActive={false} stroke={BALANCE_COLOR} strokeWidth={2.2} dot={false} />
+                                        {chartData
+                                            .filter((p) => p.events.length > 0)
+                                            .map((p) => (
+                                                <ReferenceDot key={p.age} x={p.age} y={0} r={3} fill={BALANCE_COLOR} stroke="none" />
+                                            ))}
+                                    </ComposedChart>
+                                </ResponsiveContainer>
+                            </div>
+                        ) : (
+                            <p className="py-6 text-center text-sm text-muted-foreground">何歳まで見るかが今の年齢より前です。前提を直してください</p>
+                        )}
+                    </SectionCard>
+                ) : (
+                    <div className="max-lg:hidden" />
+                )}
+                <ActualCard
+                    className={cn(panelHidden("actual"))}
+                    actuals={actuals}
+                    actualSplit={actualSplit}
+                    housingCategoryNames={housingCategoryNames}
+                    sim={sim}
+                    currentYear={currentYear}
+                    actualMonths={actualMonths}
+                    onEditPremise={() => setPremiseOpen(true)}
+                />
+            </div>
+
+            {sim && <CashflowTable sim={sim} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onDownload={downloadCsv} />}
+
+            <div className={cn("flex gap-1.5 overflow-x-auto pb-0.5 text-xs md:hidden", panelHidden("input"))} role="group" aria-label="入力する項目">
+                {INPUT_TABS.map((t) => (
+                    <button
+                        key={t.value}
+                        type="button"
+                        aria-pressed={inputTab === t.value}
+                        onClick={() => setInputTab(t.value)}
+                        className={cn("shrink-0 rounded-full border px-3 py-1", inputTab === t.value ? "border-foreground bg-foreground text-background" : "bg-background")}
+                    >
+                        {t.label}
+                    </button>
+                ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 lg:items-start">
+                <SectionCard title="収入" description="手取りの年額。給与は昇給率で毎年増えます" className={inputHidden("incomes")} action={<AddButton label="収入" onClick={() => setIncomeTarget(null)} />}>
+                    <InputTable
+                        head={["項目", "年額", "期間", "昇給率"]}
+                        empty="給与（手取り）・再雇用・年金などを、年額と年齢の範囲で入れます"
+                        rows={plan.incomes.map((s) => ({
+                            key: s.id,
+                            label: s.name,
+                            onEdit: () => setIncomeTarget(s),
+                            cells: [s.name, formatManYen(s.amount), `${s.fromAge}〜${s.toAge}歳`, `${s.growthRate}%`],
+                        }))}
+                    />
+                    {actuals.annualIncome != null && (
+                        <p className="mt-2 text-[11px] text-muted-foreground">
+                            直近12か月の家計簿の収入: 年 {formatManYen(actuals.annualIncome)}
+                            {actualMonths}
+                        </p>
+                    )}
+                </SectionCard>
+
+                <SectionCard
+                    title="生活費・その他の支出"
+                    description="物価連動の項目は物価上昇率で毎年増えます"
+                    className={inputHidden("expenses")}
+                    action={<AddButton label="支出" onClick={() => setExpenseTarget(null)} />}
+                >
+                    <InputTable
+                        head={["項目", "年額", "期間", "上昇"]}
+                        empty="基本生活費・保険・車などを入れます。生活費は家計簿の実績をそのまま使えます"
+                        rows={plan.expenses.map((s) => ({
+                            key: s.id,
+                            label: s.name,
+                            onEdit: () => setExpenseTarget(s),
+                            cells: [
+                                <>
+                                    {s.name}
+                                    {s.amount == null && <Chip tone="actual">実績</Chip>}
+                                </>,
+                                s.amount == null ? (actualSplit.living != null ? formatManYen(actualSplit.living) : "実績なし") : formatManYen(s.amount),
+                                `${s.fromAge}〜${s.toAge}歳`,
+                                s.inflate ? "物価" : "なし",
+                            ],
+                        }))}
+                    />
+                </SectionCard>
+
+                <SectionCard
+                    title="住まい"
+                    description="賃貸の期間と家賃、購入とローンを順に並べます"
+                    className={cn("scroll-mt-4", inputHidden("housing"))}
+                    action={<AddButton label="住まい" onClick={() => setHousingTarget(null)} />}
+                >
+                    <div id="life-plan-housing" />
+                    <InputTable
+                        head={["期間", "内容", "年額"]}
+                        empty="今の家賃と住む期間、家を買う予定があれば価格・頭金・ローンを入れます"
+                        rows={plan.housing.map((h) => ({
+                            key: h.id,
+                            label: h.kind === "rent" ? "賃貸" : "購入",
+                            onEdit: () => setHousingTarget(h),
+                            cells:
+                                h.kind === "rent"
+                                    ? [
+                                          <>
+                                              {h.fromAge}〜{h.toAge}歳<Sub>賃貸</Sub>
+                                          </>,
+                                          `家賃 月${formatManYen(h.monthlyRent)}`,
+                                          formatManYen(h.monthlyRent * 12),
+                                      ]
+                                    : [
+                                          <>
+                                              {h.fromAge}歳〜<Sub>購入</Sub>
+                                          </>,
+                                          <>
+                                              {formatManYen(h.price)}・頭金{formatManYen(h.downPayment)}
+                                              <Sub>{h.loanYears > 0 ? `${h.loanYears}年・金利${h.loanRate}%・諸費用${h.costRate}%` : `ローンなし・諸費用${h.costRate}%`}</Sub>
+                                          </>,
+                                          <>
+                                              {h.loanYears > 0 ? `返済${formatManYen(annualLoanPayment(h.price - h.downPayment, h.loanRate, h.loanYears))}` : "—"}
+                                              {h.upkeep > 0 && <Sub>＋維持費{formatManYen(h.upkeep)}</Sub>}
+                                          </>,
+                                      ],
+                        }))}
+                    />
+                    {actualSplit.housing != null && (
+                        <p className="mt-2 text-[11px] text-muted-foreground">
+                            直近12か月の家計簿の住居費: 年 {formatManYen(actualSplit.housing)}
+                            {housingCategoryNames.length > 0 ? `（${housingCategoryNames.join("・")}）` : "（住居費のカテゴリが見つかりません。前提で選べます）"}
+                        </p>
+                    )}
+                </SectionCard>
+
+                <SectionCard
+                    title="子ども"
+                    description="生年と進路から、年齢ごとの生活費・教育費を自動で入れます"
+                    className={inputHidden("children")}
+                    action={<AddButton label="子ども" onClick={() => setChildTarget(null)} />}
+                >
+                    <InputTable
+                        head={["名前", "生年", "進路"]}
+                        empty="子ども（予定を含む）の生年と進路を入れると、0〜21歳の費用が毎年の支出に入ります"
+                        rows={plan.children.map((c) => {
+                            const age = currentYear - c.birthYear
+                            return {
+                                key: c.id,
+                                label: c.name,
+                                onEdit: () => setChildTarget(c),
+                                cells: [
+                                    <>
+                                        {c.name}
+                                        {Object.keys(c.overrides).length > 0 && <Chip>金額を調整</Chip>}
+                                        <Sub>{age >= 0 ? `いま${age}歳` : `${c.birthYear}年生まれ予定`}</Sub>
+                                    </>,
+                                    `${c.birthYear}年`,
+                                    describeCourses(c.courses),
+                                ],
+                            }
+                        })}
+                    />
+                </SectionCard>
+
+                <SectionCard
+                    title="ライフイベント"
+                    description="その年だけの出入り（住宅の購入は「住まい」へ）"
+                    className={inputHidden("events")}
+                    action={<AddButton label="ライフイベント" onClick={() => setEventTarget(null)} />}
+                >
+                    <InputTable
+                        head={["項目", "年齢", "金額"]}
+                        empty="車の買い替え・退職金・旅行など、その年だけの出入りを入れます"
+                        rows={sortedEvents.map((e) => ({
+                            key: e.id,
+                            label: e.name,
+                            onEdit: () => setEventTarget(e),
+                            cells: [
+                                e.name,
+                                <>
+                                    {e.age}歳{birthYear != null && <Sub>{birthYear + e.age}年</Sub>}
+                                </>,
+                                <span key="a" className={cn(e.amount > 0 && "text-emerald-700 dark:text-emerald-400")}>
+                                    {e.amount > 0 ? "+" : ""}
+                                    {formatManYen(e.amount)}
+                                </span>,
+                            ],
+                        }))}
+                    />
+                </SectionCard>
+
+                <SectionCard
+                    title="前提"
+                    className={inputHidden("premise")}
+                    action={
+                        <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => setPremiseOpen(true)}>
+                            編集
+                        </Button>
+                    }
+                >
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+                        {(
+                            [
+                                ["生年", birthYear != null ? `${birthYear}年（${currentAge}歳）` : "未設定"],
+                                ["退職年齢", retirementAge != null ? `${retirementAge}歳` : "未設定"],
+                                ["何歳まで見るか", `${plan.endAge}歳`],
+                                ["試算の起点", `${formatManYen(plan.currentAssets ?? netWorth ?? 0)}${plan.currentAssets != null ? "（入力）" : netWorth != null ? "（純資産）" : ""}`],
+                                ["運用利回り（年）", `${plan.returnRate}%`],
+                                ["物価上昇率（年）", `${plan.inflationRate}%`],
+                                ["住居費のカテゴリ", housingCategoryNames.length > 0 ? housingCategoryNames.join("・") : "なし"],
+                            ] as const
+                        ).map(([label, value]) => (
+                            <div key={label} className="flex min-w-0 flex-col">
+                                <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                                <dd className="tabular-nums">{value}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                    <p className="mt-2 text-[11px] text-muted-foreground">生年・退職年齢はリバランスの投資プロフィールと共通です</p>
+                </SectionCard>
+            </div>
+
+            <PremiseDialog
+                open={premiseOpen}
+                onOpenChange={setPremiseOpen}
+                initial={premise}
+                actualNetWorth={netWorth}
+                ledgerCategories={actuals.expenseByCategory}
+                autoHousingIds={autoHousingIds}
+                onSave={savePremise}
+            />
+            <IncomeDialog
+                target={incomeTarget}
+                onClose={() => setIncomeTarget(undefined)}
                 defaultFromAge={currentAge ?? 0}
-                defaultToAge={streamEdit?.kind === "incomes" && retirementAge != null ? Math.max(retirementAge - 1, currentAge ?? 0) : plan.endAge}
-                actualAnnual={streamEdit?.kind === "expenses" ? actuals.annualExpense : actuals.annualIncome}
-                actualLabel={streamEdit?.kind === "expenses" ? "直近12か月の家計簿の支出" : "直近12か月の家計簿の収入"}
-                onSave={(stream) => saveStream(streamEdit?.kind ?? "incomes", stream)}
-                onDelete={(id) => deleteStream(streamEdit?.kind ?? "incomes", id)}
+                defaultToAge={retirementAge != null ? Math.max(retirementAge - 1, currentAge ?? 0) : plan.endAge}
+                actualAnnual={actuals.annualIncome}
+                onSave={(s) => upsert("incomes", s)}
+                onDelete={(id) => remove("incomes", id)}
+            />
+            <ExpenseDialog
+                target={expenseTarget}
+                onClose={() => setExpenseTarget(undefined)}
+                defaultFromAge={currentAge ?? 0}
+                defaultToAge={plan.endAge}
+                actualLiving={actualSplit.living}
+                onSave={(s) => upsert("expenses", s)}
+                onDelete={(id) => remove("expenses", id)}
+            />
+            <HousingDialog
+                target={housingTarget}
+                onClose={() => setHousingTarget(undefined)}
+                defaultFromAge={currentAge ?? 0}
+                endAge={plan.endAge}
+                birthYear={birthYear}
+                onSave={(h) => upsert("housing", h)}
+                onDelete={(id) => remove("housing", id)}
+            />
+            <ChildDialog
+                target={childTarget}
+                onClose={() => setChildTarget(undefined)}
+                defaultName={childDefaultName}
+                currentYear={currentYear}
+                onSave={(c) => upsert("children", c)}
+                onDelete={(id) => remove("children", id)}
             />
             <EventDialog
                 target={eventTarget}
                 onClose={() => setEventTarget(undefined)}
                 defaultAge={currentAge ?? 0}
                 birthYear={birthYear}
-                onSave={saveEvent}
-                onDelete={deleteEvent}
+                onSave={(e) => upsert("events", e)}
+                onDelete={(id) => remove("events", id)}
             />
         </div>
     )
 }
 
-function YearTable({ rows, className }: { rows: LifePlanRow[]; className?: string }) {
+/** 現状（実績）: いまの資産・負債と、家計簿の実績を計画の1年目と並べる */
+function ActualCard({
+    actuals,
+    actualSplit,
+    housingCategoryNames,
+    sim,
+    currentYear,
+    actualMonths,
+    onEditPremise,
+    className,
+}: {
+    actuals: LifePlanActuals
+    actualSplit: { housing: number | null; living: number | null }
+    housingCategoryNames: string[]
+    sim: LifePlanSimulation | null
+    currentYear: number
+    actualMonths: string
+    onEditPremise: () => void
+    className?: string
+}) {
+    const b = actuals.balance
+    const first = sim ? firstYearBreakdown(sim) : null
+    const actualSaving = actuals.annualIncome != null && actuals.annualExpense != null ? actuals.annualIncome - actuals.annualExpense : null
+    const compare: { label: string; actual: number | null; planned: number | null }[] = [
+        { label: "収入", actual: actuals.annualIncome, planned: first?.income ?? null },
+        { label: "生活費・その他（子ども含む）", actual: actualSplit.living, planned: first?.living ?? null },
+        { label: "住居費", actual: actualSplit.housing, planned: first?.housing ?? null },
+        { label: "年間の貯蓄額", actual: actualSaving, planned: first ? first.income - first.living - first.housing : null },
+    ]
+    const tile = (label: string, value: number, sub: string, negative = false) => (
+        <div className="min-w-0 rounded-md bg-muted/50 px-2.5 py-2">
+            <div className="text-[11px] text-muted-foreground">{label}</div>
+            <div className={cn("font-bold tabular-nums", negative && value !== 0 && "text-destructive")}>{negative && value !== 0 ? `−${formatManYen(value)}` : formatManYen(value)}</div>
+            <div className="truncate text-[10.5px] text-muted-foreground">{sub}</div>
+        </div>
+    )
     return (
-        <SectionCard title="年ごとの収支" className={className}>
+        <SectionCard
+            title="現状（実績）"
+            description="いまの残高と、家計簿の直近12か月"
+            className={className}
+            action={
+                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={onEditPremise}>
+                    起点を直す
+                </Button>
+            }
+        >
+            {b ? (
+                <div className="grid grid-cols-2 gap-2">
+                    {tile("金融資産（投資）", b.investment, "投資資産の評価額")}
+                    {tile("現金・預金", b.cash, `生活資金${formatManYen(b.living)}・貯蓄${formatManYen(b.savings)}・防衛費${formatManYen(b.emergency)}`)}
+                    {tile("負債", b.liabilities, `カード${formatManYen(b.creditCard)}・借入${formatManYen(b.debt)}`, true)}
+                    {tile("年間の貯蓄額（実績）", actualSaving ?? 0, actualSaving != null ? "収入−支出（家計簿）" : "家計簿の取引がありません")}
+                    <div className="col-span-2 rounded-md bg-primary/10 px-2.5 py-2">
+                        <div className="text-[11px] text-muted-foreground">純資産（試算の起点）</div>
+                        <div className="text-lg font-bold tabular-nums">{formatManYen(b.netWorth)}</div>
+                        <div className="text-[10.5px] text-muted-foreground">金融資産＋現金・預金−負債</div>
+                    </div>
+                </div>
+            ) : (
+                <p className="text-xs text-muted-foreground">資産・口座の記録がまだありません。試算の起点は前提で入力できます</p>
+            )}
+            <table className="mt-3 w-full text-xs tabular-nums">
+                <thead>
+                    <tr className="text-muted-foreground">
+                        <th className="py-1 text-left font-normal">年額</th>
+                        <th className="py-1 text-right font-normal">実績</th>
+                        <th className="py-1 text-right font-normal">計画（{currentYear}年）</th>
+                        <th className="py-1 text-right font-normal">差</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {compare.map((c) => (
+                        <tr key={c.label} className="border-t">
+                            <td className="py-1.5">{c.label}</td>
+                            <td className="py-1.5 text-right">{c.actual != null ? manShort(c.actual) : "—"}</td>
+                            <td className="py-1.5 text-right">{c.planned != null ? manShort(c.planned) : "—"}</td>
+                            <td className="py-1.5 text-right">{c.actual != null && c.planned != null ? diffMan(c.planned - c.actual) : "—"}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            <p className="mt-1.5 text-[11px] text-muted-foreground">
+                差は計画−実績。住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("・")}」` : "住居費のカテゴリ（未設定）"}
+                を数え、生活費は特別な支出・住居費を除いた額です{actualMonths}
+            </p>
+        </SectionCard>
+    )
+}
+
+/** キャッシュフロー表（行＝項目・列＝年）。左端の項目名は横スクロールしても残る */
+function CashflowTable({
+    sim,
+    childNames,
+    retirementAge,
+    className,
+    onEditLine,
+    onDownload,
+}: {
+    sim: LifePlanSimulation
+    childNames: string[]
+    retirementAge: number | null
+    className?: string
+    onEditLine: (key: string) => void
+    onDownload: () => void
+}) {
+    const { rows, lines } = sim
+    const stick = "sticky left-0 z-10 border-r bg-card text-left"
+    const colClass = (age: number, i: number) => cn(i === 0 && "bg-amber-50 dark:bg-amber-950/30", retirementAge === age && "border-l-2 border-l-muted-foreground/40")
+    const editable = (key: string) => key !== "eventIncome" && key !== "eventExpense"
+    const lineRow = (line: (typeof lines)[number]) => (
+        <tr key={line.key}>
+            <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
+                {editable(line.key) ? (
+                    <button type="button" className="flex w-full items-baseline justify-between gap-2 text-left underline-offset-2 hover:underline" onClick={() => onEditLine(line.key)}>
+                        <span className="max-w-[9rem] truncate">{line.label}</span>
+                        {line.note && <span className="shrink-0 text-[10px] text-muted-foreground">{line.note}</span>}
+                    </button>
+                ) : (
+                    line.label
+                )}
+            </th>
+            {rows.map((r, i) => {
+                const v = r.values[line.key] ?? 0
+                return (
+                    <td key={r.age} className={cn("px-2 py-1 text-right", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
+                        {manCell(v)}
+                    </td>
+                )
+            })}
+        </tr>
+    )
+    const totalRow = (label: string, value: (r: (typeof rows)[number]) => number, tone: "sum" | "balance" | "plain" = "sum") => (
+        <tr className={cn(tone === "sum" && "font-semibold", tone === "balance" && "bg-indigo-50 font-bold dark:bg-indigo-950/60")}>
+            <th scope="row" className={cn(stick, "px-2 py-1", tone === "balance" && "bg-indigo-50 dark:bg-indigo-950", tone === "plain" && "font-normal")}>
+                {label}
+            </th>
+            {rows.map((r, i) => {
+                const v = value(r)
+                return (
+                    <td key={r.age} className={cn("px-2 py-1 text-right", v < 0 && "text-destructive", colClass(r.age, i))}>
+                        {manCell(v)}
+                    </td>
+                )
+            })}
+        </tr>
+    )
+    const section = (label: string) => (
+        <tr className="bg-muted/40">
+            <th scope="rowgroup" className={cn(stick, "bg-muted px-2 py-1 font-semibold")}>
+                {label}
+            </th>
+            <td colSpan={rows.length} />
+        </tr>
+    )
+    return (
+        <SectionCard
+            title="キャッシュフロー表"
+            description="単位：万円。項目名を押すと編集が開きます。左右にスクロールすると最後の年まで続きます"
+            className={className}
+            action={
+                <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs max-md:hidden" onClick={onDownload}>
+                    <Download className="size-3.5" />
+                    CSV
+                </Button>
+            }
+        >
             {rows.length === 0 ? (
                 <p className="text-xs text-muted-foreground">試算する年がありません</p>
             ) : (
-                <div className="max-h-[28rem] overflow-auto">
-                    <table className="w-full min-w-[22rem] text-xs tabular-nums">
-                        <thead className="sticky top-0 bg-card">
-                            <tr className="text-muted-foreground">
-                                <th className="py-1 text-left font-normal">年（年齢）</th>
-                                <th className="py-1 text-right font-normal">収入</th>
-                                <th className="py-1 text-right font-normal">支出</th>
-                                <th className="py-1 text-right font-normal">収支</th>
-                                <th className="py-1 text-right font-normal">年末資産</th>
+                <div className="overflow-x-auto rounded-md border">
+                    <table className="border-separate border-spacing-0 whitespace-nowrap text-xs tabular-nums [&_td]:border-b [&_th]:border-b">
+                        <thead className="text-muted-foreground">
+                            <tr>
+                                <th scope="col" className={cn(stick, "bg-muted/60 px-2 py-1 font-normal")}>
+                                    年
+                                </th>
+                                {rows.map((r, i) => (
+                                    <th key={r.age} scope="col" className={cn("bg-muted/30 px-2 py-1 text-right font-normal", colClass(r.age, i))}>
+                                        {r.year}
+                                    </th>
+                                ))}
+                            </tr>
+                            <tr>
+                                <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
+                                    本人
+                                </th>
+                                {rows.map((r, i) => (
+                                    <td key={r.age} className={cn("px-2 py-1 text-right", colClass(r.age, i))}>
+                                        {r.age}歳
+                                    </td>
+                                ))}
+                            </tr>
+                            {childNames.map((name, ci) => (
+                                <tr key={`${name}-${ci}`}>
+                                    <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
+                                        {name}
+                                    </th>
+                                    {rows.map((r, i) => {
+                                        const age = r.childAges[ci]
+                                        return (
+                                            <td key={r.age} className={cn("px-2 py-1 text-right", colClass(r.age, i))}>
+                                                {age != null && age <= 22 ? `${age}歳` : ""}
+                                            </td>
+                                        )
+                                    })}
+                                </tr>
+                            ))}
+                            <tr>
+                                <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
+                                    イベント
+                                </th>
+                                {rows.map((r, i) => (
+                                    <td key={r.age} className={cn("px-2 py-1 text-right text-[11px] text-violet-700 dark:text-violet-300", colClass(r.age, i))}>
+                                        {r.events.join("・")}
+                                    </td>
+                                ))}
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((r) => {
-                                const net = r.income - r.expense
-                                return (
-                                    <tr key={r.age} className={cn("border-t", r.events.length > 0 && "bg-muted/40")}>
-                                        <td className="py-1">
-                                            {r.year}（{r.age}）
-                                            {r.events.length > 0 && <div className="text-[10px] text-muted-foreground">{r.events.join("・")}</div>}
-                                        </td>
-                                        <td className="py-1 text-right">{formatManYen(r.income)}</td>
-                                        <td className="py-1 text-right">{formatManYen(r.expense)}</td>
-                                        <td className={cn("py-1 text-right", net < 0 && "text-destructive")}>{formatManYen(net)}</td>
-                                        <td className={cn("py-1 text-right", r.balance < 0 && "text-destructive")}>{formatManYen(r.balance)}</td>
-                                    </tr>
-                                )
-                            })}
+                            {section("収入")}
+                            {lines.filter((l) => l.group === "income").map(lineRow)}
+                            {totalRow("収入計", (r) => r.income)}
+                            {section("支出")}
+                            {lines.filter((l) => l.group === "expense").map(lineRow)}
+                            {totalRow("支出計", (r) => r.expense)}
+                            {totalRow("年間収支", (r) => r.income - r.expense)}
+                            {totalRow("運用益", (r) => r.gain, "plain")}
+                            {totalRow("年末資産", (r) => r.balance, "balance")}
                         </tbody>
                     </table>
                 </div>

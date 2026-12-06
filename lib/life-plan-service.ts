@@ -1,22 +1,40 @@
 /**
- * ライフプラン（Issue #1758）の読み書き。
+ * ライフプラン（Issue #1758・#1768）の読み書き。
  *
  * `userId` を受け取る関数は "use server" のファイルに置かない（クライアントから任意の userId で呼べてしまうため）。
  */
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { loadHouseholdAnalysis } from "@/lib/ledger-analysis-service"
-import { regularExpense } from "@/lib/ledger-summary"
-import { normalizeLifePlan, type LifePlanData } from "@/lib/life-plan"
-import type { HistoryPoint } from "@/lib/history-compute"
+import { computeAssetBreakdown, type BreakdownCategory } from "@/lib/asset-breakdown"
+import { aggregateLedgerActuals, normalizeLifePlan, type LedgerCategoryTotal, type LifePlanData } from "@/lib/life-plan"
+
+/** いまの資産・負債（ホームの内訳と同じ数え方。`computeAssetBreakdown`） */
+export interface LifePlanBalanceSheet {
+    /** 投資資産 */
+    investment: number
+    /** 現金・預金（生活資金・貯蓄・生活防衛費の合計） */
+    cash: number
+    living: number
+    savings: number
+    emergency: number
+    /** 負債。**正の値** */
+    liabilities: number
+    creditCard: number
+    debt: number
+    /** 投資＋現金・預金−負債 */
+    netWorth: number
+}
 
 export interface LifePlanActuals {
-    /** 投資資産・口座の最新の合計（円）。記録が無ければ null */
-    assets: number | null
+    /** 資産・口座の記録が1件も無ければ null */
+    balance: LifePlanBalanceSheet | null
     /** 家計簿の直近12期間（今の期間を除く）の収入の合計。取引が無ければ null */
     annualIncome: number | null
     /** 同じ12期間の支出の合計（特別な支出を除く）。取引が無ければ null */
     annualExpense: number | null
+    /** 同じ12期間の支出の大分類ごとの合計（年額）。住居費の実績を出すのに使う */
+    expenseByCategory: LedgerCategoryTotal[]
     /** 集計した期間の数（家計簿を使い始めて12期間たっていなければ、それより少ない） */
     months: number
 }
@@ -41,24 +59,30 @@ export async function loadLifePlan(userId: string): Promise<{ birthYear: number 
     }
 }
 
-/** 最新の資産合計。ホームの総資産と同じく totalAssets（無ければ netWorth）を使う */
-export function latestAssets(points: readonly HistoryPoint[]): number | null {
-    const last = points.at(-1)
-    if (!last) return null
-    const value = last.totalAssets ?? last.netWorth
-    return value == null || !Number.isFinite(Number(value)) ? null : Math.round(Number(value))
+/** 資産カテゴリ（トップレベル）と、中身の無い口座の残高から、いまの資産・負債を出す */
+export function balanceSheet(items: BreakdownCategory[]): LifePlanBalanceSheet | null {
+    if (items.length === 0) return null
+    const b = computeAssetBreakdown(items)
+    const round = Math.round
+    return {
+        investment: round(b.investment),
+        cash: round(b.cash),
+        living: round(b.living),
+        savings: round(b.savings),
+        emergency: round(b.emergency),
+        liabilities: round(b.totalLiabilities),
+        creditCard: round(b.creditCard),
+        debt: round(b.debt),
+        netWorth: round(b.netWorth),
+    }
 }
 
-/** 家計簿の直近12期間（今の期間は途中なので除く）の収入・支出 */
-export async function loadLedgerActuals(userId: string): Promise<Pick<LifePlanActuals, "annualIncome" | "annualExpense" | "months">> {
+export const EMPTY_LEDGER_ACTUALS: Omit<LifePlanActuals, "balance"> = { annualIncome: null, annualExpense: null, expenseByCategory: [], months: 0 }
+
+/** 家計簿の直近12期間（今の期間は途中なので除く）の収入・支出と、支出の大分類ごとの合計 */
+export async function loadLedgerActuals(userId: string): Promise<Omit<LifePlanActuals, "balance">> {
     const analysis = await loadHouseholdAnalysis(userId, -1, false, "month")
-    const used = analysis.series.filter((p) => p.summary.income !== 0 || p.summary.expense !== 0)
-    if (used.length === 0) return { annualIncome: null, annualExpense: null, months: 0 }
-    // 12期間に満たないときは、ある期間の平均を12倍して年額にそろえる
-    const scale = analysis.series.length / used.length
-    const income = used.reduce((sum, p) => sum + p.summary.income, 0)
-    const expense = used.reduce((sum, p) => sum + regularExpense(p.summary), 0)
-    return { annualIncome: Math.round(income * scale), annualExpense: Math.round(expense * scale), months: used.length }
+    return aggregateLedgerActuals(analysis.series.map((p) => p.summary))
 }
 
 export async function saveLifePlanRows(

@@ -3,24 +3,32 @@
 import { revalidatePath } from "next/cache"
 import { getCurrentUserId } from "@/lib/auth"
 import { getFinancialSnapshot } from "@/lib/user-financial-snapshot"
+import { unlinkedAccountBreakdownItems } from "@/lib/account-purpose"
+import { loadAccountBalances } from "@/lib/ledger-service"
 import { normalizeLifePlan, type LifePlanData } from "@/lib/life-plan"
-import { latestAssets, loadLedgerActuals, loadLifePlan, saveLifePlanRows, type LifePlanPageData } from "@/lib/life-plan-service"
+import { balanceSheet, EMPTY_LEDGER_ACTUALS, loadLedgerActuals, loadLifePlan, saveLifePlanRows, type LifePlanPageData } from "@/lib/life-plan-service"
 
-/** ライフプランの画面（`/life-plan`。Issue #1758）のデータ */
+/** ライフプランの画面（`/life-plan`。Issue #1758・#1768）のデータ */
 export async function getLifePlanPageData(): Promise<LifePlanPageData | null> {
     const userId = await getCurrentUserId()
     if (!userId) return null
-    const [saved, snapshot, ledger] = await Promise.all([
+    const [saved, snapshot, accounts, ledger] = await Promise.all([
         loadLifePlan(userId),
         getFinancialSnapshot(),
+        // 中身の資産カテゴリが無い口座（カード・普通預金など）の残高。ホームの内訳と同じく足す（#1015）
+        loadAccountBalances(userId).catch((error) => {
+            console.error("[life-plan] Failed to load account balances:", error)
+            return []
+        }),
         loadLedgerActuals(userId).catch((error) => {
             console.error("[life-plan] Failed to load ledger actuals:", error)
-            return { annualIncome: null, annualExpense: null, months: 0 }
+            return EMPTY_LEDGER_ACTUALS
         }),
     ])
+    const items = [...snapshot.categories.filter((c) => !c.parentId), ...unlinkedAccountBreakdownItems(accounts)]
     return {
         ...saved,
-        actuals: { assets: latestAssets(snapshot.historyPoints), ...ledger },
+        actuals: { balance: balanceSheet(items), ...ledger },
         currentYear: new Date().getFullYear(),
     }
 }

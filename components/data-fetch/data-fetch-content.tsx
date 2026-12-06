@@ -15,7 +15,7 @@ import type { DataFetchRunDetail } from "@/lib/data-fetch-log"
 import { describeDataFetchStatus, formatDataFetchTimestamp } from "@/lib/data-fetch-view"
 import { describeZaimFreshness } from "@/lib/zaim-freshness"
 import { RunSummaryCard } from "./run-summary-card"
-import { IndexRunDetail, ZaimRunDetail, type ZaimRunTab } from "./run-detail"
+import { ZaimRunDetail, type ZaimRunTab } from "./run-detail"
 import { RunHistory } from "./run-history"
 import { ZaimSettingsDialog } from "./zaim-settings-dialog"
 import { RecurringDepositDialog } from "./recurring-deposit-dialog"
@@ -73,7 +73,6 @@ export function DataFetchContent({
     }
 
     const zaimRun = data.latestRuns.find((run) => run.job === "ZAIM_VALUATION") ?? null
-    const indexRun = data.latestRuns.find((run) => run.job === "INDEX_VALUE") ?? null
     const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT") ?? null
     const ledger = data.ledger
     const unmappedCount = ledger ? ledger.mapping.accounts.filter((a) => a.target === null).length : 0
@@ -179,10 +178,7 @@ export function DataFetchContent({
                 onSaved={() => router.refresh()}
             />
 
-            <div className="grid gap-3 md:grid-cols-2">
-                <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
-                <RunSummaryCard job="INDEX_VALUE" run={indexRun} />
-            </div>
+            <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
 
             {/* 全セクションを閉じた状態で出し、縦に長くならないようにする（#1109） */}
             <div className="flex flex-col gap-2">
@@ -211,16 +207,6 @@ export function DataFetchContent({
                         onRegistered={() => router.refresh()}
                     />
                 </AccordionSection>
-                {indexRun && (
-                    <AccordionSection
-                        id="index-run"
-                        title="最新の指数取得"
-                        summary={runSummary(indexRun)}
-                        defaultOpen={openSection === "index-run"}
-                    >
-                        <IndexRunDetail run={indexRun} />
-                    </AccordionSection>
-                )}
                 <AccordionSection
                     id="recurring"
                     title="積立の自動登録"

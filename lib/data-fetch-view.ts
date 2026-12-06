@@ -9,8 +9,12 @@
 
 import { getCalendarDayKey, JST_TIMEZONE } from "./valuation-day"
 
-/** 定期実行の種類。Prismaの `DataFetchJob` と同じ値を使う。 */
-export type DataFetchJobKey = "ZAIM_VALUATION" | "INDEX_VALUE" | "RECURRING_DEPOSIT" | "LEDGER_TRANSACTIONS"
+/**
+ * 定期実行の種類。Prismaの `DataFetchJob` の値を使う。
+ * `INDEX_VALUE`（指数の取得）は廃止したが（#1770）、過去の記録が残るためPrisma側の値は消していない。
+ * 読み出し側（`lib/data-fetch-log.ts`）で除く。
+ */
+export type DataFetchJobKey = "ZAIM_VALUATION" | "RECURRING_DEPOSIT" | "LEDGER_TRANSACTIONS"
 
 /** 実行1回の結果。Prismaの `DataFetchStatus` と同じ値を使う。 */
 export type DataFetchStatusKey = "SUCCESS" | "PARTIAL" | "FAILED" | "SKIPPED"
@@ -70,8 +74,6 @@ export function describeDataFetchJob(job: DataFetchJobKey): string {
     switch (job) {
         case "ZAIM_VALUATION":
             return "Zaim評価額の自動取得"
-        case "INDEX_VALUE":
-            return "指数の自動取得"
         case "RECURRING_DEPOSIT":
             return "積立の自動登録"
         case "LEDGER_TRANSACTIONS":
@@ -84,8 +86,6 @@ export function describeDataFetchSchedule(job: DataFetchJobKey): string {
     switch (job) {
         case "ZAIM_VALUATION":
             return "毎日 1:00・7:00・13:00・19:00・23:00"
-        case "INDEX_VALUE":
-            return "毎日 18:00"
         case "RECURRING_DEPOSIT":
             return "毎日 23:10"
         case "LEDGER_TRANSACTIONS":
@@ -96,7 +96,6 @@ export function describeDataFetchSchedule(job: DataFetchJobKey): string {
 /** そのジョブのcronがJSTの何分に発火するか（`ecosystem.config.js` と対にする）。1日に複数回動くジョブは全部並べる。 */
 export const DATA_FETCH_SCHEDULE_MINUTES: Record<DataFetchJobKey, readonly number[]> = {
     ZAIM_VALUATION: [1 * 60, 7 * 60, 13 * 60, 19 * 60, 23 * 60],
-    INDEX_VALUE: [18 * 60],
     // その日最後のZaim自動取得（23:00）がその日の評価額を保存し終えてから判定する。
     // 日付が変わる1:10では「今日」が翌日になり判定が成立しないため、日付内の最後に置く。
     RECURRING_DEPOSIT: [23 * 60 + 10],

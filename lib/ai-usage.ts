@@ -23,6 +23,7 @@ export const AI_FEATURES = [
     "ledger-category",
     "ledger-rule-suggest",
     "subscription-classify",
+    "life-plan-estimate",
 ] as const
 
 export type AiFeature = (typeof AI_FEATURES)[number]
@@ -38,6 +39,7 @@ export const AI_FEATURE_LABELS: Record<AiFeature, string> = {
     "ledger-category": "家計簿の明細のカテゴリ分類",
     "ledger-rule-suggest": "家計簿の分類ルールの提案",
     "subscription-classify": "定期払いの区分・カテゴリの判別",
+    "life-plan-estimate": "ライフプランの費用の見積もり",
 }
 
 /** 機能名の表示。識別子を変えて古い行が残っている場合は、識別子のまま出す（黙って捨てない）。 */

@@ -127,9 +127,9 @@ describe("formatDataFetchTimestamp", () => {
 })
 
 describe("resolveDataFetchTrigger", () => {
-    // 判定に使うのはJSTの時刻。cronは Zaim評価額が 1・7・13・19・23時、指数が 18:00 JSTで発火する。
+    // 判定に使うのはJSTの時刻。cronは Zaim評価額が 1・7・13・19・23時、積立が 23:10 JSTで発火する。
     const zaimCron = new Date("2026-08-29T14:00:00Z") // JST 23:00
-    const indexCron = new Date("2026-08-29T09:00:00Z") // JST 18:00
+    const recurringCron = new Date("2026-08-29T14:10:00Z") // JST 23:10
 
     it("treats a PM2 run at the cron time as the scheduled one", () => {
         assert.equal(
@@ -137,7 +137,7 @@ describe("resolveDataFetchTrigger", () => {
             "SCHEDULED"
         )
         assert.equal(
-            resolveDataFetchTrigger({ job: "INDEX_VALUE", at: indexCron, underPm2: true }),
+            resolveDataFetchTrigger({ job: "RECURRING_DEPOSIT", at: recurringCron, underPm2: true }),
             "SCHEDULED"
         )
     })

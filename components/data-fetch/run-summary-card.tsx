@@ -50,7 +50,6 @@ export function RunSummaryCard({
 
     const status = describeDataFetchStatus(run.status, run)
     const trigger = describeDataFetchTrigger(run.trigger)
-    const isIndexJob = job === "INDEX_VALUE"
     const failedItems = run.items.filter((item) => item.outcome === "FAILED")
     // 積立は見送りを専用の欄（積立の自動登録）で出しているため、ここではZaim取得だけ内訳を出す
     // 画面で片付けた見送りは「確認済み」の件数で出し、内訳（次にすること）からは外す（#1767）
@@ -94,31 +93,13 @@ export function RunSummaryCard({
             </div>
 
             <div className="flex flex-wrap gap-x-7 gap-y-3">
-                {isIndexJob ? (
-                    <>
-                        <Stat
-                            label="取得できた指数"
-                            value={`${run.reflected}`}
-                            unit={`/ ${run.reflected + run.failed}`}
-                            tone="ok"
-                        />
-                        <Stat
-                            label="追加した日次データ"
-                            value={`${run.items.reduce((total, item) => total + (item.outcome === "REFLECTED" ? (item.amount ?? 0) : 0), 0)}`}
-                            unit="件"
-                        />
-                    </>
-                ) : (
-                    <>
-                        <Stat label="反映" value={`${run.reflected}`} unit="件" tone="ok" />
-                        {run.alreadyRecorded > 0 && (
-                            <Stat label="記録済み" value={`${run.alreadyRecorded}`} unit="件" tone="ok" />
-                        )}
-                        {run.resolved > 0 && <Stat label="確認済み" value={`${run.resolved}`} unit="件" tone="ok" />}
-                        <Stat label="見送り" value={`${run.skipped}`} unit="件" tone={run.skipped > 0 ? "warn" : undefined} />
-                        <Stat label="未対応" value={`${run.unmatched}`} unit="件" />
-                    </>
+                <Stat label="反映" value={`${run.reflected}`} unit="件" tone="ok" />
+                {run.alreadyRecorded > 0 && (
+                    <Stat label="記録済み" value={`${run.alreadyRecorded}`} unit="件" tone="ok" />
                 )}
+                {run.resolved > 0 && <Stat label="確認済み" value={`${run.resolved}`} unit="件" tone="ok" />}
+                <Stat label="見送り" value={`${run.skipped}`} unit="件" tone={run.skipped > 0 ? "warn" : undefined} />
+                <Stat label="未対応" value={`${run.unmatched}`} unit="件" />
             </div>
 
             {skippedGroups.length > 0 && (
