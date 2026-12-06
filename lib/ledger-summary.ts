@@ -97,6 +97,8 @@ export interface LedgerSummary {
     /** 支出から外した立替分（#880） */
     advanced: number
     expenseByCategory: CategoryTotal[]
+    /** `expenseByCategory` のうち特別な支出（#835）の分。通常の支出だけを見たいときに引く */
+    expenseSpecialByCategory: CategoryTotal[]
     incomeByCategory: CategoryTotal[]
 }
 
@@ -232,6 +234,7 @@ export function summarizeLedger(
     const categories = new Map(categoryList.map((c) => [c.id, c]))
     const expenseBreakdown = new Map<string, CategoryTotal>()
     const incomeBreakdown = new Map<string, CategoryTotal>()
+    const expenseSpecialBreakdown = new Map<string, CategoryTotal>()
     const summary: LedgerSummary = {
         expense: 0,
         expensePending: 0,
@@ -254,6 +257,7 @@ export function summarizeLedger(
         workIncome: 0,
         advanced: 0,
         expenseByCategory: [],
+        expenseSpecialByCategory: [],
         incomeByCategory: [],
     }
 
@@ -321,7 +325,10 @@ export function summarizeLedger(
                 summary.expenseSpecial += amount
                 summary.expenseSpecialCount += 1
             }
-            for (const line of lines) addToBreakdown(expenseBreakdown, categories, line)
+            for (const line of lines) {
+                addToBreakdown(expenseBreakdown, categories, line)
+                if (entry.special) addToBreakdown(expenseSpecialBreakdown, categories, line)
+            }
         } else {
             summary.income += amount
             if (entry.special) summary.incomeSpecial += amount
@@ -334,6 +341,7 @@ export function summarizeLedger(
 
     summary.balance = summary.income - summary.expense
     summary.expenseByCategory = sortBreakdown(expenseBreakdown, categories)
+    summary.expenseSpecialByCategory = sortBreakdown(expenseSpecialBreakdown, categories)
     summary.incomeByCategory = sortBreakdown(incomeBreakdown, categories)
     return summary
 }
