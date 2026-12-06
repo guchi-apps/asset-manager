@@ -26,6 +26,9 @@ export const LIFE_PLAN_LIMITS = {
     minRate: -10,
     maxRate: 20,
     maxLoanYears: 50,
+    /** AIの見積もりに渡す地域・補足の文字数 */
+    maxRegionLength: 40,
+    maxNoteLength: 500,
 } as const
 
 export interface LifePlanIncome {

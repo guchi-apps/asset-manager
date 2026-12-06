@@ -18,7 +18,7 @@ LLMを呼ぶ箇所は、提供元を知らない共通の入口 `lib/llm/client.
 | 用途 | 呼び方 | 既定モデル | 上書き |
 |---|---|---|---|
 | `receipt` | generate | `claude-opus-5` | `ANTHROPIC_RECEIPT_MODEL` |
-| `advice` | generate | `claude-opus-5` | `ANTHROPIC_ADVICE_MODEL` |
+| `advice`（ライフプランの見積もりも使う） | generate | `claude-opus-5` | `ANTHROPIC_ADVICE_MODEL` |
 | `rule-suggest` | generate | `claude-opus-5` | `ANTHROPIC_RULE_SUGGEST_MODEL` |
 | `classify` | choice | `jev-latest` | なし |
 
