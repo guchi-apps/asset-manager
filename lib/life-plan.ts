@@ -145,8 +145,10 @@ export interface LifePlanData {
  * 過去の年度の実績の項目。借入は正の値。入れていない項目は含めない。
  * `salary`（給与＋賞与）と `otherIncome`（一時収入）は #1812 で足した。`income` は収入計を直接入れる口（旧データも読める）
  */
-export const PAST_ENTRY_KEYS = ["salary", "otherIncome", "income", "expense", "investment", "cash", "loan"] as const
+export const PAST_ENTRY_KEYS = ["salary", "otherIncome", "income", "expense", "investment", "cash", "loan", "borrowed", "repaid", "invested", "gain"] as const
 export type PastEntryKey = (typeof PAST_ENTRY_KEYS)[number]
+/** 過去の実績でマイナスを入れられる項目（積立の取り崩し・運用の損失。#1854） */
+export const PAST_NEGATIVE_KEYS: ReadonlySet<string> = new Set(["invested", "gain"])
 export type LifePlanPastEntry = Partial<Record<PastEntryKey, number>> & {
     /** 支出の行（`LifePlanLine.key`: 生活費・住居費・子ども）ごとの実績（円）。入れた行だけ持つ */
     lines?: Record<string, number>
@@ -450,7 +452,7 @@ function normalizePastEntries(value: unknown, lineKeys: ReadonlySet<string>): Re
         const kept: LifePlanPastEntry = {}
         for (const key of PAST_ENTRY_KEYS) {
             const n = entry[key] == null || entry[key] === "" ? null : toNumber(entry[key])
-            if (n != null) kept[key] = normalizeAmount(n, false)
+            if (n != null) kept[key] = normalizeAmount(n, PAST_NEGATIVE_KEYS.has(key))
         }
         // 行ごとの実績は、いまある支出の行だけ残す（項目を削除したら値も消える）
         if (isRecord(entry.lines)) {
@@ -933,6 +935,11 @@ export interface LifePlanActualPoint {
     cash: number | null
     /** 借入（クレジットカード含む）。正の値 */
     loan: number | null
+    /** 借入の実績（借入・返済の元本・積立・運用益。手入力だけ。無ければ null）。#1854 */
+    borrowed: number | null
+    repaid: number | null
+    invested: number | null
+    gain: number | null
     netWorth: number | null
     /** 年度の給与（給与＋賞与）・一時収入・収入計・支出。家計簿の自動集計か手入力。どちらも無ければ null */
     salary: number | null
@@ -952,6 +959,17 @@ export interface LifePlanActualPoint {
 
 /** 資産の記録から集計した年度末の値（手入力を重ねる前） */
 export type AutoActualPoint = Pick<LifePlanActualPoint, "year" | "investment" | "cash" | "loan" | "netWorth">
+
+/** 過去年度の投資の年度末評価額。手入力 → 前年度から導出（運用益あり）→ 資産の記録の順。列に出ない年度も使う（#1854） */
+function pastInvestmentEnd(auto: readonly AutoActualPoint[], entries: LifePlanData["pastEntries"], year: number, depth: number = 0): number | null {
+    const e = entries[String(year)]
+    if (e?.investment != null) return e.investment
+    if (e?.gain != null && depth < 5) {
+        const prev = pastInvestmentEnd(auto, entries, year - 1, depth + 1)
+        if (prev != null) return prev + (e.invested ?? 0) + e.gain
+    }
+    return auto.find((p) => p.year === year)?.investment ?? null
+}
 
 /**
  * 資産の記録の年度末残高・家計簿の年度集計（自動）に、手入力した過去の実績を重ねる。
@@ -979,10 +997,13 @@ export function mergePastActuals(
             const manual = PAST_ENTRY_KEYS.filter((k) => e[k] != null)
             const lines = e.lines ?? {}
             const lineValues = Object.values(lines)
-            const investment = e.investment ?? a?.investment ?? null
+            // 年度末評価額は、手入力が無く運用益があるとき「前年度末評価額＋積立＋運用益」（投資額＋運用益）で出す（#1854）
+            const prevInvestment = pastInvestmentEnd(auto, entries, year - 1)
+            const derivedInvestment = e.gain != null && prevInvestment != null ? prevInvestment + (e.invested ?? 0) + e.gain : null
+            const investment = e.investment ?? derivedInvestment ?? a?.investment ?? null
             const cash = e.cash ?? a?.cash ?? null
             const loan = e.loan ?? a?.loan ?? null
-            const balanceEdited = e.investment != null || e.cash != null || e.loan != null
+            const balanceEdited = e.investment != null || derivedInvestment != null || e.cash != null || e.loan != null
             // 残高を手で変えたときは、3つがそろったときだけ純資産を出し直す（記録の純資産とずれるため）
             const netWorth = balanceEdited ? (investment != null && cash != null && loan != null ? investment + cash - loan : null) : (a?.netWorth ?? null)
             const salary = e.salary ?? l?.salary ?? null
@@ -995,7 +1016,7 @@ export function mergePastActuals(
             const livingResidual = livingKey != null && lines[livingKey] == null && baseExpense != null ? Math.max(0, baseExpense - otherLinesSum) : null
             const autoLines: Record<string, number> = livingKey != null && livingResidual != null ? { [livingKey]: livingResidual } : {}
             const expense = e.expense ?? (livingResidual != null ? otherLinesSum + livingResidual : lineValues.length > 0 ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null))
-            return { year, investment, cash, loan, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: l?.expense ?? null, expense, lines, autoLines, manual }
+            return { year, investment, cash, loan, borrowed: e.borrowed ?? null, repaid: e.repaid ?? null, invested: e.invested ?? null, gain: e.gain ?? null, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: l?.expense ?? null, expense, lines, autoLines, manual }
         })
 }
 
