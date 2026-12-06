@@ -20,7 +20,6 @@ import {
     formatManYen,
     LIFE_PLAN_LIMITS,
     manToYen,
-    PAST_ENTRY_KEYS,
     SCHOOL_COURSE_LABELS,
     UNIVERSITY_COURSE_LABELS,
     yenToManInput,
@@ -31,7 +30,6 @@ import {
     type LifePlanExpense,
     type LifePlanHousing,
     type LifePlanIncome,
-    type LifePlanPastEntry,
     type PastEntryKey,
     type SchoolCourse,
     type UniversityCourse,
@@ -1150,82 +1148,60 @@ export function CellDialog({ target, onClose, onSave }: { target: CellTarget | n
 
 /* ---------------- 過去の実績 ---------------- */
 
+/** 実績列のセル1つの入力先。`entry` は `pastEntries[年]` の項目、`line` は支出の行（`LifePlanLine.key`） */
+export type PastField = { kind: "entry"; key: PastEntryKey } | { kind: "line"; key: string }
+
 export interface PastTarget {
     year: number
-    /** 資産の記録から集計した年末の値（円）。記録が無い年は null */
-    auto: { investment: number | null; cash: number | null; loan: number | null } | null
-    /** 家計簿から自動集計した年度の収入（給与＋賞与・一時収入）・支出（円）。取引が無い年度は null */
-    ledger: { salary: number; otherIncome: number; expense: number } | null
-    /** 手入力済みの値 */
-    entry: LifePlanPastEntry
+    field: PastField
+    /** 行の名前（「生活費」など） */
+    label: string
+    /** 資産の記録・家計簿から自動集計した値（円）。無ければ null */
+    auto: number | null
+    /** 手入力済みの値（円）。無ければ null */
+    manual: number | null
 }
 
-const PAST_FIELDS: readonly { key: PastEntryKey; label: string; hint?: string }[] = [
-    { key: "salary", label: "給与（給与＋賞与）", hint: "家計簿の収入のうち「給与」「賞与」" },
-    { key: "otherIncome", label: "一時収入", hint: "給与・賞与以外の収入" },
-    { key: "income", label: "収入計（直接入れる）", hint: "入れると給与＋一時収入の合計より優先します" },
-    { key: "expense", label: "支出（年間）", hint: "家計簿の支出（特別な支出を含む）" },
-    { key: "investment", label: "投資の年度末評価額" },
-    { key: "cash", label: "現金の年度末残高" },
-    { key: "loan", label: "借入の年度末残高", hint: "プラスの金額で入れます" },
-]
-
-/** 過去の年の実績（万円）を入れる。空欄の項目は資産の記録の自動集計を使い、記録が無ければ空欄のまま */
-export function PastActualDialog({ target, onClose, onSave }: { target: PastTarget | null; onClose: () => void; onSave: (year: number, entry: LifePlanPastEntry) => Promise<boolean> }) {
-    const [values, setValues] = React.useState<Record<PastEntryKey, string>>({ salary: "", otherIncome: "", income: "", expense: "", investment: "", cash: "", loan: "" })
+/** 実績列のセルを押して、その年度のその項目だけの実績（万円）を入れる。空で保存すると自動集計に戻る */
+export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget | null; onClose: () => void; onSave: (target: PastTarget, amount: number | null) => Promise<boolean> }) {
+    const [value, setValue] = React.useState("")
     const [saving, setSaving] = React.useState(false)
     React.useEffect(() => {
-        if (!target) return
-        setValues({
-            salary: yenToManInput(target.entry.salary ?? null),
-            otherIncome: yenToManInput(target.entry.otherIncome ?? null),
-            income: yenToManInput(target.entry.income ?? null),
-            expense: yenToManInput(target.entry.expense ?? null),
-            investment: yenToManInput(target.entry.investment ?? null),
-            cash: yenToManInput(target.entry.cash ?? null),
-            loan: yenToManInput(target.entry.loan ?? null),
-        })
+        if (target) setValue(yenToManInput(target.manual))
     }, [target])
-    const save = async (entry: LifePlanPastEntry) => {
+    const save = async (amount: number | null) => {
         if (!target) return
         setSaving(true)
         try {
-            if (await onSave(target.year, entry)) onClose()
+            if (await onSave(target, amount)) onClose()
         } finally {
             setSaving(false)
         }
     }
     const submit = () => {
-        const entry: LifePlanPastEntry = {}
-        for (const key of PAST_ENTRY_KEYS) {
-            if (values[key].trim() === "") continue
-            const yen = manToYen(values[key])
-            if (yen == null || yen < 0) return void fail("金額は0以上の数字（万円）で入力してください")
-            entry[key] = yen
-        }
-        void save(entry)
+        if (value.trim() === "") return void save(null)
+        const yen = manToYen(value)
+        if (yen == null || yen < 0) return void fail("金額は0以上の数字（万円）で入力してください")
+        void save(yen)
     }
-    const autoText = (key: PastEntryKey): string | undefined => {
-        const v = key === "investment" || key === "cash" || key === "loan" ? target?.auto?.[key] : key === "salary" || key === "otherIncome" || key === "expense" ? target?.ledger?.[key] : null
-        return v == null ? undefined : `自動集計: ${formatManYen(v)}`
-    }
+    const back = target?.auto != null ? `自動集計（${formatManYen(target.auto)}）` : "空欄"
     return (
         <Dialog open={target != null} onOpenChange={(next) => !next && onClose()}>
             <DialogContent className="sm:max-w-sm">
                 <DialogHeader>
-                    <DialogTitle>{target?.year}年度（{target?.year}年4月〜{target ? target.year + 1 : ""}年3月）の実績を入力</DialogTitle>
-                    <DialogDescription>単位は万円です。入れた項目は資産の記録・家計簿の自動集計より優先します。空欄の項目は自動集計のままです</DialogDescription>
+                    <DialogTitle>
+                        {target?.label} ／ {target?.year}年度（実績）
+                    </DialogTitle>
+                    <DialogDescription>
+                        {target?.year}年4月〜{target ? target.year + 1 : ""}年3月の実績だけを入れます。空にして保存すると{back}に戻ります
+                    </DialogDescription>
                 </DialogHeader>
-                <div className="grid grid-cols-1 gap-3">
-                    {PAST_FIELDS.map((f) => (
-                        <Field key={f.key} label={f.label} hint={[autoText(f.key), f.hint].filter(Boolean).join("／") || undefined}>
-                            <NumberInput value={values[f.key]} onChange={(v) => setValues((o) => ({ ...o, [f.key]: v }))} suffix="万円" decimal ariaLabel={`${f.label}（万円）`} />
-                        </Field>
-                    ))}
-                </div>
+                <Field label="金額" hint={target?.field.kind === "entry" && target.field.key === "loan" ? "プラスの金額で入れます" : undefined}>
+                    <NumberInput value={value} onChange={setValue} suffix="万円" decimal ariaLabel="金額（万円）" />
+                </Field>
                 <DialogFooter className="gap-2">
-                    {target && Object.keys(target.entry).length > 0 && (
-                        <Button variant="ghost" className="sm:mr-auto" onClick={() => void save({})} disabled={saving}>
+                    {target?.manual != null && (
+                        <Button variant="ghost" className="sm:mr-auto" onClick={() => void save(null)} disabled={saving}>
                             手入力を消す
                         </Button>
                     )}
