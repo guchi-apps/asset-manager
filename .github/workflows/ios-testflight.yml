@@ -139,7 +139,9 @@ jobs:
       # API作成の Development 証明書は使い捨てランナーに秘密鍵が残らず、アーカイブのたびに溜まって上限に達する（#966・#975）。
       # 署名の前にも掃除する（前回の失敗で残った分で上限に達しないように）
       - name: 溜まった Development 証明書を失効させる（署名の前）
-        run: node ios/scripts/asc-api.mjs revoke-api-dev-certs
+        # 同じチームを共用する他アプリの配布が署名中の証明書を、巻き込んで失効させない（#1823）。
+        # 発行から2時間以上たったものだけ消す（他アプリの実行が直前に作った分は残る）
+        run: node ios/scripts/asc-api.mjs revoke-api-dev-certs --min-age-minutes 120
 
       - name: 署名・アーカイブ
         run: |
@@ -188,7 +190,10 @@ jobs:
       - name: 今回作られた Development 証明書を失効させる（署名の後）
         if: always()
         continue-on-error: true
-        run: node ios/scripts/asc-api.mjs revoke-api-dev-certs
+        run: |
+          # このランナーのキーチェーンにある証明書（＝この実行が作ったもの）だけを失効させる（#1823）
+          security find-certificate -a -c "Created via API" -p > "$RUNNER_TEMP/own-certs.pem" || true
+          node ios/scripts/asc-api.mjs revoke-api-dev-certs --keychain-pem "$RUNNER_TEMP/own-certs.pem"
 
       - name: APIキーを消す
         if: always()

@@ -593,3 +593,22 @@ test("normalizeLifePlan: 手入力のセルは、いまある項目・整数の�
     // 旧データ（cellOverrides が無い）は空
     assert.deepEqual(normalizeLifePlan({ endAge: 90 }).cellOverrides, {})
 })
+
+test("mergePastActuals: 行ごとの手入力があれば支出は手入力の支出計 → 行の合計 → 家計簿の順で採る（#1821）", () => {
+    const ledger = [{ year: 2024, salary: 0, otherIncome: 0, expense: 900 }]
+    const lines = { "expense:a": 100, housing: 50 }
+    const [byLines] = mergePastActuals([], { "2024": { lines } }, 2026, 2, ledger)
+    assert.equal(byLines.expense, 150)
+    assert.deepEqual(byLines.lines, lines)
+    assert.equal(mergePastActuals([], { "2024": { lines, expense: 7 } }, 2026, 2, ledger)[0].expense, 7)
+    assert.equal(mergePastActuals([], {}, 2026, 2, ledger)[0].expense, 900)
+})
+
+test("normalizeLifePlan: 行ごとの実績は、いまある支出の行だけ残す（#1821）", () => {
+    const plan = normalizeLifePlan({
+        expenses: [{ id: "a", name: "生活費", amount: 1, startAge: 0, endAge: 90, rate: 0, inflation: false }],
+        pastEntries: { "2024": { lines: { "expense:a": 100, "expense:gone": 5 } }, "2025": { lines: { "expense:gone": 5 } } },
+    })
+    assert.deepEqual(plan.pastEntries["2024"]?.lines, { "expense:a": 100 })
+    assert.equal(plan.pastEntries["2025"], undefined)
+})
