@@ -1,7 +1,8 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import {
-    applyAlreadyRecorded,
+    applySettledSkips,
+    splitLargeDiffAlert,
     describeDataFetchReason,
     describeDataFetchStatus,
     groupSkippedItemsByReason,
@@ -270,11 +271,11 @@ describe("groupSkippedItemsByReason (#1227)", () => {
     })
 })
 
-describe("applyAlreadyRecorded (#1227)", () => {
+describe("applySettledSkips (#1227)", () => {
     const run = { job: "ZAIM_VALUATION" as const, status: "PARTIAL" as const, reflected: 0, skipped: 20, unmatched: 0, failed: 0 }
 
     it("moves same-value skips out of skipped and clears the partial status", () => {
-        const result = applyAlreadyRecorded(run, 20)
+        const result = applySettledSkips(run, { alreadyRecorded: 20, resolved: 0 })
         assert.equal(result.skipped, 0)
         assert.equal(result.alreadyRecorded, 20)
         assert.equal(result.status, "SUCCESS")
@@ -282,23 +283,67 @@ describe("applyAlreadyRecorded (#1227)", () => {
     })
 
     it("stays partial while real skips remain", () => {
-        const result = applyAlreadyRecorded(run, 17)
+        const result = applySettledSkips(run, { alreadyRecorded: 17, resolved: 0 })
         assert.equal(result.skipped, 3)
         assert.equal(result.status, "PARTIAL")
     })
 
     it("keeps the usual label when something was written", () => {
-        const result = applyAlreadyRecorded({ ...run, reflected: 2, skipped: 3 }, 3)
+        const result = applySettledSkips({ ...run, reflected: 2, skipped: 3 }, { alreadyRecorded: 3, resolved: 0 })
         assert.equal(describeDataFetchStatus(result.status, result).label, "保存まで完了")
     })
 
     it("leaves other jobs and a nothing-saved run untouched", () => {
-        assert.equal(applyAlreadyRecorded({ ...run, job: "RECURRING_DEPOSIT" }, 5).skipped, 20)
-        assert.equal(applyAlreadyRecorded({ ...run, status: "SKIPPED" }, 20).status, "SKIPPED")
+        assert.equal(applySettledSkips({ ...run, job: "RECURRING_DEPOSIT" }, { alreadyRecorded: 5, resolved: 0 }).skipped, 20)
+        assert.equal(applySettledSkips({ ...run, status: "SKIPPED" }, { alreadyRecorded: 20, resolved: 0 }).status, "SKIPPED")
     })
 
     it("labels the existing reason without assuming a manual entry", () => {
         assert.equal(describeDataFetchReason("existing").badge, "既存の値を優先")
         assert.equal(describeDataFetchReason("alreadyRecorded").tone, "ok")
+    })
+})
+
+describe("画面で片付けた見送りとホームの乖離警告 (#1767)", () => {
+    const run = { job: "ZAIM_VALUATION" as const, status: "PARTIAL" as const, reflected: 5, skipped: 1, unmatched: 0, failed: 0 }
+    const item = {
+        outcome: "SKIPPED",
+        reason: "largeDiff",
+        label: "bitFlyer Bitcoin",
+        amount: 219591,
+        previousValue: 119770,
+        categoryId: 1,
+        resolvedAt: null,
+    }
+
+    it("片付けた見送りだけなら保存まで完了にする", () => {
+        const result = applySettledSkips(run, { alreadyRecorded: 0, resolved: 1 })
+        assert.equal(result.status, "SUCCESS")
+        assert.equal(result.skipped, 0)
+        assert.equal(result.resolved, 1)
+    })
+
+    it("ほかの見送りが残れば未反映のままにする", () => {
+        const result = applySettledSkips({ ...run, skipped: 2 }, { alreadyRecorded: 0, resolved: 1 })
+        assert.equal(result.status, "PARTIAL")
+        assert.equal(result.skipped, 1)
+    })
+
+    it("乖離だけなら汎用の案内を重ねない", () => {
+        const result = splitLargeDiffAlert({ ...run, items: [item] })
+        assert.deepEqual(result.largeDiffs, [{ label: "bitFlyer Bitcoin", amount: 219591, previousValue: 119770 }])
+        assert.equal(result.hasOtherIssues, false)
+    })
+
+    it("乖離のほかに未対応があれば両方出す", () => {
+        const result = splitLargeDiffAlert({ ...run, unmatched: 1, items: [item] })
+        assert.equal(result.largeDiffs.length, 1)
+        assert.equal(result.hasOtherIssues, true)
+    })
+
+    it("片付けた項目は乖離の警告に出さない", () => {
+        const settled = { ...run, status: "SUCCESS" as const, skipped: 0 }
+        const result = splitLargeDiffAlert({ ...settled, items: [{ ...item, resolvedAt: "2026-12-06T00:00:00Z" }] })
+        assert.deepEqual(result, { largeDiffs: [], hasOtherIssues: false })
     })
 })

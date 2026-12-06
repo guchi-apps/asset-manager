@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import {
     applySkippedItemAction,
+    keepCurrentValueAction,
     prepareSkippedItemAction,
     type SkippedItemPreview,
 } from "@/app/actions/data-fetch-items"
@@ -34,7 +35,7 @@ function yen(value: number): string {
 }
 
 /**
- * 見送った明細から、その値を記録する・0円にして自動取得から外す（#1724）。
+ * 見送った明細から、その値を記録する・0円にして自動取得から外す（#1724）・今の記録のままにする（#1767）。
  *
  * 押すとまずサーバーで明細が古くなっていないか・取得原価が残っていないかを確かめ、
  * 確認ダイアログを出す。売却を記録する前に評価額を下げると、売却フォームが元本・実現損益を
@@ -46,9 +47,14 @@ export function SkippedItemActions({ item }: { item: DataFetchItemView }) {
     const [preview, setPreview] = React.useState<SkippedItemPreview | null>(null)
     const [isLoading, setIsLoading] = React.useState(false)
     const [isApplying, setIsApplying] = React.useState(false)
+    const [isKeepOpen, setIsKeepOpen] = React.useState(false)
 
     if (item.outcome === "SKIPPED" && item.resolvedAt) {
-        return <p className="mt-2 text-xs font-medium text-muted-foreground">画面から記録済みです</p>
+        return (
+            <p className="mt-2 text-xs font-medium text-muted-foreground">
+                {item.reason === "largeDiffKept" ? "今の記録のままにしました（値は変えていません）" : "画面から記録済みです"}
+            </p>
+        )
     }
 
     const assetLink =
@@ -96,6 +102,22 @@ export function SkippedItemActions({ item }: { item: DataFetchItemView }) {
         }
     }
 
+    const keep = async () => {
+        setIsApplying(true)
+        try {
+            const result = await keepCurrentValueAction(item.id)
+            if (!result.success) {
+                toast.error(result.error)
+                return
+            }
+            toast.success(`${item.label}は今の記録のままにしました`)
+            setIsKeepOpen(false)
+            router.refresh()
+        } finally {
+            setIsApplying(false)
+        }
+    }
+
     return (
         <>
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -109,8 +131,32 @@ export function SkippedItemActions({ item }: { item: DataFetchItemView }) {
                     {isLoading && <Loader2 className="size-3.5 animate-spin" />}
                     {ACTION_LABEL[action]}
                 </Button>
+                {action === "acceptValue" && (
+                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => setIsKeepOpen(true)}>
+                        今の記録のままにする
+                    </Button>
+                )}
                 {assetLink}
             </div>
+
+            <AlertDialog open={isKeepOpen} onOpenChange={(next) => !isApplying && setIsKeepOpen(next)}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>「{item.label}」を今の記録のままにしますか？</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            取得した {yen(item.amount ?? 0)} は記録せず、いまの評価額を変えません。ホームの警告からは外れます。
+                            次の取得でも大きく乖離していれば、また警告します。
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel disabled={isApplying}>キャンセル</AlertDialogCancel>
+                        <Button disabled={isApplying} onClick={keep}>
+                            {isApplying && <Loader2 className="size-4 animate-spin" />}
+                            今の記録のままにする
+                        </Button>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             <AlertDialog open={preview !== null} onOpenChange={(next) => !next && !isApplying && setPreview(null)}>
                 {preview && (

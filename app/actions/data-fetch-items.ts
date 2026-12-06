@@ -23,6 +23,8 @@ import {
  *   翌晩からはこの値が比較の基準になるため、同じ理由では見送られなくなる
  * - 「0円で記録して自動取得から外す」: Zaimに見当たらなくなったアセット（全額売却・削除）を0円にし、
  *   自動取得の対象（`isValuationTarget`）から外す。毎晩「見当たらない」が出続けるのを止める
+ * - 「今の記録のままにする」: 乖離を確認したうえで取得した値を使わない（#1767）。評価額は書かず、
+ *   明細を片付け済み（`largeDiffKept`）にしてホームの警告から外す
  *
  * 判定は `lib/data-fetch-resolve.ts`。押す前に `prepareSkippedItemAction` で確認ダイアログの中身
  * （取得原価が残っているか）を返し、押したら `applySkippedItemAction` で同じ検査をし直してから書く。
@@ -161,6 +163,40 @@ export async function prepareSkippedItemAction(itemId: number): Promise<SkippedI
             }),
         },
     }
+}
+
+/**
+ * 乖離して見送った値を使わず、いまの記録のままにする（#1767）。
+ * 評価額を書かないので、明細が古くなっていても（手で直した後でも）片付けられる。
+ */
+export async function keepCurrentValueAction(itemId: number): Promise<SkippedItemApplyResult> {
+    const userId = await getCurrentUserId()
+    if (!userId) return { success: false, error: "ログインが必要です" }
+
+    // 本人の実行の明細だけを扱う。
+    const item = await prisma.dataFetchItem.findFirst({
+        where: { id: itemId, run: { userId } },
+    })
+    if (!item) return { success: false, error: "項目が見つかりません" }
+    if (resolveSkippedItemAction(item) !== "acceptValue") {
+        return { success: false, error: "この項目は片付けられません" }
+    }
+
+    // 同じアセットの前の晩のぶんもまとめて片付ける。
+    await prisma.dataFetchItem.updateMany({
+        where: {
+            categoryId: item.categoryId,
+            reason: "largeDiff",
+            outcome: "SKIPPED",
+            resolvedAt: null,
+            run: { userId },
+        },
+        data: { reason: "largeDiffKept", resolvedAt: new Date() },
+    })
+
+    revalidatePath("/data-fetch")
+    revalidatePath("/")
+    return { success: true }
 }
 
 /** 記録する。押す前と同じ検査をし直し、古くなっていれば書かない */

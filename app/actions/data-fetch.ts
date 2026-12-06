@@ -13,7 +13,7 @@ import {
     type DataFetchRunDetail,
     type DataFetchRunView,
 } from "@/lib/data-fetch-log"
-import { describeDataFetchJob } from "@/lib/data-fetch-view"
+import { describeDataFetchJob, splitLargeDiffAlert, type LargeDiffAlertItem } from "@/lib/data-fetch-view"
 import {
     getRecurringDepositMonthView,
     listRecurringDeposits,
@@ -199,6 +199,8 @@ export interface DataFetchAlert {
     failedJobs: string[]
     /** 一部だけ反映されなかったジョブの表示名（Issue #1093）。エラーではないので黄色の案内で出す */
     partialJobs: string[]
+    /** 直近から大きく乖離して反映せず、まだ判断していない項目（#1767） */
+    largeDiffs: LargeDiffAlertItem[]
 }
 
 /** ホームの「取得 ○時間前」に出す、評価額を最後に取得できた時刻（ISO8601）。記録が無ければ null（#1283） */
@@ -212,6 +214,7 @@ export async function getValuationFetchedAt(): Promise<string | null> {
 /**
  * ホームに出す「データ取得エラー」案内の元（Issue #692）。
  * ジョブごとの最新の実行が失敗・一部未反映のときだけ返し、正常なら null。
+ * 画面で片付けた見送りは件数から除かれているため、判断が済めば消える（#1767）。
  * 見送り（SKIPPED）は連携元が更新されていないだけなので異常に数えない。
  */
 export async function getDataFetchAlert(): Promise<DataFetchAlert | null> {
@@ -219,8 +222,16 @@ export async function getDataFetchAlert(): Promise<DataFetchAlert | null> {
     if (!user) return null
 
     const runs = await getLatestDataFetchRuns(user.id)
-    const failedJobs = runs.filter((run) => run.status === "FAILED").map((run) => describeDataFetchJob(run.job))
-    const partialJobs = runs.filter((run) => run.status === "PARTIAL").map((run) => describeDataFetchJob(run.job))
+    const split = runs.map((run) => ({ run, ...splitLargeDiffAlert(run) }))
+    const jobsWith = (status: "FAILED" | "PARTIAL") =>
+        split
+            .filter(({ run, hasOtherIssues }) => run.status === status && hasOtherIssues)
+            .map(({ run }) => describeDataFetchJob(run.job))
+    const failedJobs = jobsWith("FAILED")
+    const partialJobs = jobsWith("PARTIAL")
+    const largeDiffs = split.flatMap((entry) => entry.largeDiffs)
 
-    return failedJobs.length + partialJobs.length > 0 ? { failedJobs, partialJobs } : null
+    return failedJobs.length + partialJobs.length + largeDiffs.length > 0
+        ? { failedJobs, partialJobs, largeDiffs }
+        : null
 }
