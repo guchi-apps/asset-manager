@@ -960,6 +960,17 @@ export interface LifePlanActualPoint {
 /** 資産の記録から集計した年度末の値（手入力を重ねる前） */
 export type AutoActualPoint = Pick<LifePlanActualPoint, "year" | "investment" | "cash" | "loan" | "netWorth">
 
+/** 過去年度の投資の年度末評価額。手入力 → 前年度から導出（運用益あり）→ 資産の記録の順。列に出ない年度も使う（#1854） */
+function pastInvestmentEnd(auto: readonly AutoActualPoint[], entries: LifePlanData["pastEntries"], year: number, depth: number = 0): number | null {
+    const e = entries[String(year)]
+    if (e?.investment != null) return e.investment
+    if (e?.gain != null && depth < 5) {
+        const prev = pastInvestmentEnd(auto, entries, year - 1, depth + 1)
+        if (prev != null) return prev + (e.invested ?? 0) + e.gain
+    }
+    return auto.find((p) => p.year === year)?.investment ?? null
+}
+
 /**
  * 資産の記録の年度末残高・家計簿の年度集計（自動）に、手入力した過去の実績を重ねる。
  * 今年度（`currentYear`）の前の `maxYears` 年度を、記録が無くても空の列として必ず返す。
@@ -987,7 +998,7 @@ export function mergePastActuals(
             const lines = e.lines ?? {}
             const lineValues = Object.values(lines)
             // 年度末評価額は、手入力が無く運用益があるとき「前年度末評価額＋積立＋運用益」（投資額＋運用益）で出す（#1854）
-            const prevInvestment = entries[String(year - 1)]?.investment ?? auto.find((p) => p.year === year - 1)?.investment ?? null
+            const prevInvestment = pastInvestmentEnd(auto, entries, year - 1)
             const derivedInvestment = e.gain != null && prevInvestment != null ? prevInvestment + (e.invested ?? 0) + e.gain : null
             const investment = e.investment ?? derivedInvestment ?? a?.investment ?? null
             const cash = e.cash ?? a?.cash ?? null

@@ -735,4 +735,9 @@ test("mergePastActuals: 過去年度の積立・運用益を手入力でき、�
     // 前年度末が無ければ導出しない
     const [first] = mergePastActuals([], { "2024": { gain: 10_000 } }, 2026, 2)
     assert.equal(first.investment, null)
+    // 前年度も導出値のとき、連鎖して引き継ぐ
+    const auto2 = [{ year: 2023, investment: 900_000, cash: 0, loan: 0, netWorth: 900_000 }, ...auto]
+    const [c24, c25] = mergePastActuals(auto2, { "2024": { gain: 100_000 }, "2025": { invested: 50_000, gain: 20_000 } }, 2026, 2)
+    assert.equal(c24.investment, 1_000_000)
+    assert.equal(c25.investment, 1_070_000)
 })
