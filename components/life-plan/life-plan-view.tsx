@@ -48,6 +48,8 @@ import { cn } from "@/lib/utils"
 const INCOME_COLOR = "#16a34a"
 const EXPENSE_COLOR = "#f97316"
 const BALANCE_COLOR = "#6366f1"
+/** キャッシュフロー表に並べる過去の実績の年度数（今年度の前の2年度） */
+const PAST_YEARS = 2
 
 /** グラフの縦軸。「1億」「5,000万」 */
 function axisLabel(yen: number): string {
@@ -255,7 +257,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const [cellTarget, setCellTarget] = React.useState<CellTarget | null>(null)
     const [pastTarget, setPastTarget] = React.useState<PastTarget | null>(null)
     // 資産の記録の自動集計に、手入力した過去の実績を重ねる
-    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear, 3, data.ledgerYears), [data.pastActuals, data.ledgerYears, plan.pastEntries, currentYear])
+    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear, PAST_YEARS, data.ledgerYears), [data.pastActuals, data.ledgerYears, plan.pastEntries, currentYear])
 
     const persist = async (next: { birthYear?: number | null; retirementAge?: number | null; plan?: LifePlanData }): Promise<boolean> => {
         const input = {
@@ -896,24 +898,20 @@ function CashflowTable({
     const stick = "sticky left-0 z-10 border-r bg-card text-left max-md:w-24 max-md:min-w-24 max-md:max-w-24 max-md:whitespace-normal max-md:break-words"
     const pastClass = "bg-muted/50 text-muted-foreground"
     /** 過去の実績の列（灰色）。値が無い行は空欄 */
-    const pastCells = (render?: (p: LifePlanActualPoint) => number | null, manualKey?: PastEntryKey) =>
+    const pastCells = (rowLabel: string, render?: (p: LifePlanActualPoint) => number | null, manualKey?: PastEntryKey) =>
         past.map((p) => {
             const v = render ? render(p) : null
             const manual = manualKey != null && p.manual.includes(manualKey)
             return (
                 <td key={`past-${p.year}`} className={cn("p-0 text-right", pastClass, v != null && v < 0 && "text-destructive")}>
-                    {render ? (
-                        <button
-                            type="button"
-                            className={cn("w-full px-2 py-1 text-right hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
-                            aria-label={`${p.year}年度の実績を入力${manual ? "（手入力済み）" : ""}`}
-                            onClick={() => onEditPast(p.year)}
-                        >
-                            {v == null ? "" : manCell(v)}
-                        </button>
-                    ) : (
-                        <span className="block px-2 py-1">{v == null ? "" : manCell(v)}</span>
-                    )}
+                    <button
+                        type="button"
+                        className={cn("w-full px-2 py-1 text-right hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
+                        aria-label={`${rowLabel} ${p.year}年度の実績を入力${manual ? "（手入力済み）" : ""}`}
+                        onClick={() => onEditPast(p.year)}
+                    >
+                        {v == null ? "" : manCell(v)}
+                    </button>
                 </td>
             )
         })
@@ -943,7 +941,7 @@ function CashflowTable({
             <th scope="row" className={cn(stick, "px-2 py-1 font-normal", opts.tone === "total" && "font-semibold")}>
                 {label}
             </th>
-            {pastCells(opts.past, opts.pastKey)}
+            {pastCells(label, opts.past, opts.pastKey)}
             {rows.map((r, i) => {
                 if (opts.blankFuture) return <td key={r.age} className={cn("px-2 py-1", colClass(r.age, i))} />
                 const v = value(r, i)
@@ -970,7 +968,7 @@ function CashflowTable({
                     line.label
                 )}
             </th>
-            {line.key === "eventIncome" ? pastCells((p) => p.otherIncome, "otherIncome") : pastCells()}
+            {line.key === "eventIncome" ? pastCells(line.label, (p) => p.otherIncome, "otherIncome") : pastCells(line.label)}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
                 const manual = overrides[line.key]?.[String(r.year)] != null
@@ -998,7 +996,7 @@ function CashflowTable({
             <th scope="row" className={cn(stick, "px-2 py-1", tone === "balance" && "bg-indigo-50 dark:bg-indigo-950", tone === "plain" && "font-normal")}>
                 {label}
             </th>
-            {pastCells(pastValue, pastKey)}
+            {pastCells(label, pastValue, pastKey)}
             {rows.map((r, i) => {
                 const v = value(r)
                 return (
@@ -1073,7 +1071,7 @@ function CashflowTable({
                                     <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
                                         {name}
                                     </th>
-                                    {pastCells()}
+                                    {pastCells(name)}
                                     {rows.map((r, i) => {
                                         const age = r.childAges[ci]
                                         return (
@@ -1088,7 +1086,7 @@ function CashflowTable({
                                 <th scope="row" className={cn(stick, "px-2 py-1 font-normal")}>
                                     イベント
                                 </th>
-                                {pastCells()}
+                                {pastCells("イベント")}
                                 {rows.map((r, i) => (
                                     <td key={r.age} className={cn("px-2 py-1 text-right text-[11px] text-violet-700 dark:text-violet-300", colClass(r.age, i))}>
                                         {r.events.join("・")}
