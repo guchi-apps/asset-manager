@@ -1119,7 +1119,9 @@ function CashflowTable({
         </tr>
     )
     /** 収入計・支出計の直下に、家計簿の値と差額（入力した合計−家計簿）を参考として出す。未来の列は空欄 */
-    const ledgerRefRow = (label: string, ledger: (p: LifePlanActualPoint) => number | null, total: (p: LifePlanActualPoint) => number | null) => (
+    const ledgerRefRow = (label: string, ledger: (p: LifePlanActualPoint) => number | null, total: (p: LifePlanActualPoint) => number | null) =>
+        // どの年度にも家計簿の値が無いとき（2024・2025年度のみなど）は行ごと出さない（#1848）
+        past.every((p) => ledger(p) == null) ? null : (
         <tr className="text-[11px] text-muted-foreground">
             <th scope="row" className={cn(stick, "bg-blue-50 px-2 py-0.5 font-normal dark:bg-blue-950/40")}>
                 └ {label}／差額

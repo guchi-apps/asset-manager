@@ -823,6 +823,9 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
 
 /* ---------------- 年度（4月開始・3月締め。#1812） ---------------- */
 
+/** 家計簿を実績の参考に出す最初の年度（単一ユーザー運用のため固定。これより前は家計簿の収入・支出・差額の行を出さない。#1848） */
+export const LEDGER_FIRST_FISCAL_YEAR = 2026
+
 /** 年度の始まりの月。家計簿の年（`lib/ledger-period.ts` の `FISCAL_START_MONTH`）と同じ4月 */
 export const FISCAL_START_MONTH = 4
 
@@ -974,14 +977,16 @@ export function mergePastActuals(
             const salary = e.salary ?? l?.salary ?? null
             const otherIncome = e.otherIncome ?? l?.otherIncome ?? null
             const income = e.income ?? (salary != null || otherIncome != null ? (salary ?? 0) + (otherIncome ?? 0) : null)
-            const ledgerIncome = l ? l.salary + l.otherIncome : null
+            // 家計簿を使い始める前の年度は取り込み済みの値が不完全なので、参考行には出さない（#1848）
+            const showLedger = l != null && year >= LEDGER_FIRST_FISCAL_YEAR
+            const ledgerIncome = showLedger ? l.salary + l.otherIncome : null
             // 生活費は「支出計−住居費・子ども・その他支出…」。特別な支出を別の行へ分けても、支出計は変わらない（#1849）
             const baseExpense = e.expense ?? l?.expense ?? null
             const otherLinesSum = Object.entries(lines).reduce((sum, [k, v]) => (k === livingKey ? sum : sum + v), 0)
             const livingResidual = livingKey != null && lines[livingKey] == null && baseExpense != null ? Math.max(0, baseExpense - otherLinesSum) : null
             const autoLines: Record<string, number> = livingKey != null && livingResidual != null ? { [livingKey]: livingResidual } : {}
             const expense = e.expense ?? (livingResidual != null ? otherLinesSum + livingResidual : lineValues.length > 0 && (hasMainLine || l == null) ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null))
-            return { year, investment, cash, loan, borrowed: e.borrowed ?? null, repaid: e.repaid ?? null, invested: e.invested ?? null, gain: e.gain ?? null, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: l?.expense ?? null, expense, lines, autoLines, manual }
+            return { year, investment, cash, loan, borrowed: e.borrowed ?? null, repaid: e.repaid ?? null, invested: e.invested ?? null, gain: e.gain ?? null, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: showLedger ? l.expense : null, expense, lines, autoLines, manual }
         })
 }
 
