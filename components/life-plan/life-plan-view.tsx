@@ -100,15 +100,22 @@ const INPUT_TABS: { value: InputTab; label: string }[] = [
 interface ChartPoint {
     age: number
     year: number
-    収入: number
-    支出: number
-    資産残高: number
+    収入: number | null
+    支出: number | null
+    資産残高: number | null
     events: string[]
+    /** 25歳からそろえるための空白行（シミュレーション開始前）。ツールチップは出さない */
+    blank?: boolean
 }
+
+/** グラフの左端の年齢。シミュレーションの開始がこれより後でも、ここから軸を始める */
+const CHART_START_AGE = 25
+/** スマホで画面幅に収める年数。これより長い期間は横スクロールで見る */
+const CHART_MOBILE_VISIBLE_YEARS = 50
 
 function ChartTooltip({ active, payload }: { active?: boolean; payload?: { payload: ChartPoint }[] }) {
     const p = payload?.[0]?.payload
-    if (!active || !p) return null
+    if (!active || !p || p.blank) return null
     return (
         <div className="min-w-44 rounded-md border bg-background px-2.5 py-1.5 text-xs shadow-md tabular-nums">
             <div className="text-muted-foreground">
@@ -116,15 +123,15 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { paylo
             </div>
             <div className="flex justify-between gap-4">
                 <span>収入</span>
-                <span>{formatManYen(p.収入)}</span>
+                <span>{formatManYen(p.収入 ?? 0)}</span>
             </div>
             <div className="flex justify-between gap-4">
                 <span>支出</span>
-                <span>{formatManYen(p.支出)}</span>
+                <span>{formatManYen(p.支出 ?? 0)}</span>
             </div>
             <div className="flex justify-between gap-4 font-medium">
                 <span>年度末資産</span>
-                <span className={cn(p.資産残高 < 0 && "text-destructive")}>{formatManYen(p.資産残高)}</span>
+                <span className={cn((p.資産残高 ?? 0) < 0 && "text-destructive")}>{formatManYen(p.資産残高 ?? 0)}</span>
             </div>
             {p.events.length > 0 && <div className="mt-1 text-muted-foreground">{p.events.join("・")}</div>}
         </div>
@@ -309,10 +316,19 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 : sim,
         [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, ledgerIncome, plan, sim]
     )
-    const chartData: ChartPoint[] = React.useMemo(
-        () => (sim?.rows ?? []).map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events })),
-        [sim]
-    )
+    const chartData: ChartPoint[] = React.useMemo(() => {
+        const rows = sim?.rows ?? []
+        const points: ChartPoint[] = rows.map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events }))
+        if (rows.length === 0) return points
+        const first = rows[0]
+        const blanks: ChartPoint[] = []
+        for (let age = CHART_START_AGE; age < first.age; age++) {
+            blanks.push({ age, year: first.year - (first.age - age), 収入: null, 支出: null, 資産残高: null, events: [], blank: true })
+        }
+        return [...blanks, ...points]
+    }, [sim])
+    // スマホでは50年分が画面幅に収まる幅で描き、これを超える期間は横スクロールで見る
+    const chartScrollWidth = `${Math.max(100, (chartData.length / CHART_MOBILE_VISIBLE_YEARS) * 100)}%`
 
     const premise: PremiseValues = React.useMemo(
         () => ({
@@ -491,7 +507,9 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 {sim ? (
                     <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。● はイベントのある年" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
-                            <div className="flex flex-col">
+                            <div>
+                                <div className="overflow-x-auto md:overflow-visible">
+                                <div className="flex flex-col max-md:w-[var(--chart-w)]" style={{ "--chart-w": chartScrollWidth } as React.CSSProperties}>
                                 <div className="h-40 md:h-52">
                                     <ResponsiveContainer width="100%" height="100%">
                                         <ComposedChart data={chartData} syncId="life-plan-chart" margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
@@ -528,6 +546,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                                 ))}
                                         </ComposedChart>
                                     </ResponsiveContainer>
+                                </div>
+                                </div>
                                 </div>
                                 <div className="mt-1 flex justify-center gap-4 text-xs">
                                     <span style={{ color: INCOME_COLOR }}>■ 収入</span>
