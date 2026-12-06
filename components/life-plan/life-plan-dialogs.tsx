@@ -3,6 +3,8 @@
 import * as React from "react"
 import { toast } from "sonner"
 
+import { estimateChildCost, estimateLivingCost } from "@/app/actions/life-plan-estimate"
+import { AiEstimateBox, useEstimateInputs, useEstimateRequest } from "@/components/life-plan/ai-estimate-box"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
@@ -31,6 +33,7 @@ import {
     type SchoolCourse,
     type UniversityCourse,
 } from "@/lib/life-plan"
+import type { ChildEstimate } from "@/lib/life-plan-estimate"
 import { cn } from "@/lib/utils"
 
 function Field({ label, hint, children, className }: { label: string; hint?: React.ReactNode; children: React.ReactNode; className?: string }) {
@@ -493,6 +496,9 @@ export function ExpenseDialog({
     const [fromAge, setFromAge] = React.useState("")
     const [toAge, setToAge] = React.useState("")
     const [inflate, setInflate] = React.useState(true)
+    const [basis, setBasis] = React.useState("")
+    const estimateInputs = useEstimateInputs(target)
+    const estimation = useEstimateRequest(target)
 
     React.useEffect(() => {
         if (target === undefined) return
@@ -502,7 +508,20 @@ export function ExpenseDialog({
         setFromAge(String(target?.fromAge ?? defaultFromAge))
         setToAge(String(target?.toAge ?? defaultToAge))
         setInflate(target?.inflate ?? true)
+        setBasis("")
     }, [target, defaultFromAge, defaultToAge])
+
+    const estimate = () =>
+        estimation.start(
+            () => estimateLivingCost({ region: estimateInputs.region, note: estimateInputs.note }),
+            (result) => {
+                if (!result?.success) return void toast.error(result?.error ?? "AIの見積もりに失敗しました")
+                setUseActual(false)
+                setAmount(yenToManInput(result.estimate.amount))
+                setBasis(result.estimate.basis)
+                toast.success("年額の案を入れました。確かめてから保存してください")
+            }
+        )
 
     const save = async () => {
         const trimmed = name.trim()
@@ -539,7 +558,13 @@ export function ExpenseDialog({
                             {actualLiving != null ? `直近12か月: 年 ${formatManYen(actualLiving)}（特別な支出・住居費を除く）` : "家計簿の取引がまだありません"}
                         </span>
                     </span>
-                    <Switch checked={useActual} onCheckedChange={setUseActual} />
+                    <Switch
+                        checked={useActual}
+                        onCheckedChange={(next) => {
+                            estimation.cancel()
+                            setUseActual(next)
+                        }}
+                    />
                 </label>
                 {!useActual && (
                     <Field label="年額（今の物価）" className="col-span-2">
@@ -560,6 +585,19 @@ export function ExpenseDialog({
                     <Switch checked={inflate} onCheckedChange={setInflate} />
                 </label>
             </div>
+            <div className="flex min-w-0 flex-col gap-1">
+                <span className="text-sm">基本生活費をAIで見積もる</span>
+                <span className="text-[11px] text-muted-foreground">住まい・子どもを除く生活費全体の案を、年額の欄に入れます</span>
+            </div>
+            <AiEstimateBox
+                inputs={estimateInputs}
+                notePlaceholder="例: 夫婦2人。保険と車は別の行で入れている"
+                sentInfo="AIには、ここの入力、子どもの生年、家計簿の大分類ごとの年額と収入の合計を送ります（店名や個々の取引は送りません）"
+                pending={estimation.pending}
+                onEstimate={estimate}
+            >
+                {basis && <p className="text-xs">{basis}</p>}
+            </AiEstimateBox>
         </EditDialog>
     )
 }
@@ -735,6 +773,9 @@ export function ChildDialog({
     const [birthYear, setBirthYear] = React.useState("")
     const [courses, setCourses] = React.useState<LifePlanChild["courses"]>(DEFAULT_COURSES)
     const [overrides, setOverrides] = React.useState<Partial<Record<ChildStage, string>>>({})
+    const [estimated, setEstimated] = React.useState<ChildEstimate | null>(null)
+    const estimateInputs = useEstimateInputs(target)
+    const estimation = useEstimateRequest(target)
 
     React.useEffect(() => {
         if (target === undefined) return
@@ -747,9 +788,32 @@ export function ChildDialog({
             if (v != null) o[stage] = yenToManInput(v)
         }
         setOverrides(o)
+        setEstimated(null)
     }, [target, defaultName, currentYear])
 
+    const estimate = () => {
+        const birth = parseInteger(birthYear)
+        if (birth == null || Number.isNaN(birth) || birth < 1900 || birth > currentYear + 60) return void toast.error("生年は西暦の整数で入力してください")
+        void estimation.start(
+            () => estimateChildCost({ childId: target?.id ?? null, birthYear: birth, courses, region: estimateInputs.region, note: estimateInputs.note }),
+            (result) => {
+                if (!result?.success) return void toast.error(result?.error ?? "AIの見積もりに失敗しました")
+                const next: Partial<Record<ChildStage, string>> = {}
+                for (const stage of CHILD_STAGES) {
+                    const yen = result.estimate.amounts[stage]
+                    if (yen != null) next[stage] = yenToManInput(yen)
+                }
+                setOverrides((o) => ({ ...o, ...next }))
+                setEstimated(result.estimate)
+                toast.success("年額の案を入れました。確かめてから保存してください")
+            }
+        )
+    }
+
     const setCourse = (stage: ChildStage, value: string) => {
+        // 変える前の進路で頼んだ見積もりは使わない
+        estimation.cancel()
+        setEstimated(null)
         setCourses((c) => ({ ...c, [stage]: value }))
         // 進路を変えたら、その段階の上書きは目安に戻す（古い進路の額が残らないように）
         setOverrides((o) => ({ ...o, [stage]: undefined }))
@@ -789,7 +853,14 @@ export function ChildDialog({
                     <Input value={name} maxLength={LIFE_PLAN_LIMITS.maxNameLength} onChange={(e) => setName(e.target.value)} placeholder="例: 子1" className="h-9" />
                 </Field>
                 <Field label="生年（予定でも可）">
-                    <NumberInput value={birthYear} onChange={setBirthYear} suffix="年" />
+                    <NumberInput
+                        value={birthYear}
+                        onChange={(v) => {
+                            estimation.cancel()
+                            setBirthYear(v)
+                        }}
+                        suffix="年"
+                    />
                 </Field>
             </div>
             <table className="w-full text-xs">
@@ -847,6 +918,26 @@ export function ChildDialog({
                     </>
                 )}
             </p>
+            <AiEstimateBox
+                inputs={estimateInputs}
+                notePlaceholder="例: 習い事は2つ。大学は自宅外から通う予定"
+                sentInfo="AIには、ここの入力、進路、子どもの生年、家計簿の大分類ごとの年額と収入の合計を送ります（名前・店名・個々の取引は送りません）"
+                pending={estimation.pending}
+                onEstimate={estimate}
+            >
+                {estimated && (
+                    <div className="flex flex-col gap-1 text-xs">
+                        {estimated.basis && <p>{estimated.basis}</p>}
+                        <ul className="flex flex-col gap-0.5 text-muted-foreground">
+                            {CHILD_STAGES.filter((stage) => estimated.reasons[stage]).map((stage) => (
+                                <li key={stage}>
+                                    {CHILD_STAGE_LABELS[stage]}: {estimated.reasons[stage]}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+            </AiEstimateBox>
         </EditDialog>
     )
 }
