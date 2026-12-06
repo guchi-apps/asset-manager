@@ -37,6 +37,8 @@ test("既存URLが対応する親メニューへ解決される", () => {
         ["/base-date", "analysis"],
         ["/rebalance", "analysis"],
         ["/indices", "analysis"],
+        // ライフプラン（Issue #1758）
+        ["/life-plan", "analysis"],
         ["/ledger/settings", "ledger"],
         ["/settings", null],
         ["/data-fetch", "dataFetch"],
@@ -48,6 +50,8 @@ test("既存URLが対応する親メニューへ解決される", () => {
 test("共通タブは分析・給与・設定・投資資産の配下に出る（設定一覧・資産の詳細は除く）", () => {
     assert.equal(resolveSectionTabs("/monthly"), null)
     assert.equal(resolveSectionTabs("/household"), ANALYSIS_TABS)
+    assert.equal(resolveSectionTabs("/life-plan"), ANALYSIS_TABS)
+    assert.ok(ANALYSIS_TABS.some((tab) => tab.url === "/life-plan"))
     assert.equal(resolveSectionTabs("/data-fetch"), null)
     assert.equal(resolveSectionTabs("/receipts"), INTEGRATION_TABS)
     assert.equal(resolveSectionTabs("/ledger/review"), INTEGRATION_TABS)
@@ -66,6 +70,7 @@ test("共通タブは分析・給与・設定・投資資産の配下に出る�
 
 test("選択中のタブを返す", () => {
     assert.equal(resolveActiveTab("/rebalance", ANALYSIS_TABS), "/rebalance")
+    assert.equal(resolveActiveTab("/life-plan", ANALYSIS_TABS), "/life-plan")
     assert.equal(resolveActiveTab("/salaries/settings", PAYROLL_TABS), "/salaries/settings")
     assert.equal(resolveActiveTab("/salaries/abc/edit", PAYROLL_TABS), "/salaries")
     // 賞与の登録・編集はタブに無いため、選択中のタブは無い（Issue #1182）
