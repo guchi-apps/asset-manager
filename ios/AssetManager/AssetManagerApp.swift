@@ -40,6 +40,8 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             // 別アプリへ行っているあいだに回線が戻っていることがある
             if phase == .active, model.failure != nil { model.retry() }
+            // ウィジェット「資産」の表示を最新にする（5分以内の再取得はしない。#1791）
+            if phase == .active { model.syncWidget() }
         }
     }
 }

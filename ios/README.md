@@ -12,7 +12,9 @@
 | 認証シートの戻り先 | `assetmanager://auth-callback` 。URLスキームは `ios/Info-URLTypes.plist`（`INFOPLIST_FILE`）で登録する。plist は同期グループ（`ios/AssetManager`）の外に置くこと |
 | カメラ | 使う（レシート撮影）。`NSCameraUsageDescription` と WebView のカメラ許可（同一オリジンだけ） |
 | ロック画面ウィジェット | 「明細入力」（`ios/AssetManagerWidget`・円形）。タップで `assetmanager://ledger-add`（設計は [docs/ios-app.md](../docs/ios-app.md)） |
-| Associated Domains / Push / App Group | 使わない（初版スコープ外） |
+| ホーム画面ウィジェット | 「資産」（小・中）。アプリが `GET /api/widget/asset-summary` を取得して App Group `group.com.gucchii.assetmanager` へ保存し、ウィジェットが読む（#1791。設計は [docs/ios-app.md](../docs/ios-app.md)） |
+| App Group | 使う（ウィジェット「資産」の受け渡しのみ）。`ios/AssetManager.entitlements`・`ios/AssetManagerWidget.entitlements`（`ios/` 直下に置く。同期グループの中だとリソースに混ざるため） |
+| Associated Domains / Push | 使わない（初版スコープ外） |
 
 ## 更新が要る場所
 

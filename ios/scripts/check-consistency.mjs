@@ -2,7 +2,7 @@
 // サーバー（TypeScript）とiOSアプリ（Swift）で揃えておく値・判定が食い違っていないかを照合する。
 // Xcodeの無い環境（subpc・CI）でも動く。`npm test` の `lib/ios-consistency.test.ts`
 // が同じ関数を使う。単独でも `node ios/scripts/check-consistency.mjs` で実行できる。
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -131,6 +131,37 @@ export function checkConsistency() {
   }
   if (!/dstSubfolderSpec = 13;[\s\S]*AssetManagerWidget\.appex in Embed Foundation Extensions/.test(pbxproj)) {
     problems.push("ウィジェット拡張がアプリへ埋め込まれていません（Embed Foundation Extensions）");
+  }
+
+  // 資産ウィジェット（#1791）。アプリとウィジェットは共有領域（App Group）のJSONで集計を受け渡す。
+  // 保存先の名前・キーと、サーバーのAPIのパス・JSONのキーを揃える
+  const widgetSync = read("ios/AssetManager/WidgetSync.swift");
+  const summarySwift = read("ios/AssetManagerWidget/AssetSummary.swift");
+  const group = widgetSync.match(/appGroup = "([^"]+)"/)?.[1];
+  const summaryKey = widgetSync.match(/summaryKey = "([^"]+)"/)?.[1];
+  if (!group || !summarySwift.includes(`appGroup = "${group}"`) || !summaryKey || !summarySwift.includes(`summaryKey = "${summaryKey}"`)) {
+    problems.push("アプリ（WidgetSync.swift）とウィジェット（AssetSummary.swift）の共有領域（App Group・キー）が一致しません");
+  }
+  for (const file of ["AssetManager", "AssetManagerWidget"]) {
+    let entitlements = "";
+    try { entitlements = read(`ios/${file}.entitlements`); } catch { /* 下で報告する */ }
+    if (!group || !entitlements.includes(`<string>${group}</string>`)) {
+      problems.push(`ios/${file}.entitlements に App Group ${group} がありません`);
+    }
+    if (!pbxproj.includes(`CODE_SIGN_ENTITLEMENTS = ${file}.entitlements;`)) {
+      problems.push(`project.pbxproj が ${file}.entitlements を指していません`);
+    }
+  }
+  const endpoint = widgetSync.match(/endpoint = "([^"]+)"/)?.[1];
+  if (!endpoint || !existsSync(join(root, `app${endpoint}/route.ts`))) {
+    problems.push(`WidgetSync.swift の取得先 ${endpoint} に対応する app${endpoint}/route.ts がありません`);
+  }
+  const summaryTs = read("lib/widget-asset-summary.ts");
+  const swiftKeys = [...summarySwift.matchAll(/^\s+var (\w+): [^{\n]+$/gm)].map((m) => m[1]);
+  for (const key of swiftKeys) {
+    if (!new RegExp(`^\\s+${key}\\??:`, "m").test(summaryTs)) {
+      problems.push(`AssetSummary.swift の ${key} が lib/widget-asset-summary.ts の WidgetAssetSummary にありません`);
+    }
   }
 
   // 開発用のURLをコミットしていない

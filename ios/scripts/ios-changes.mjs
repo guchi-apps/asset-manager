@@ -25,6 +25,8 @@ export const DISTRIBUTED_PATHSPEC = [
   "ios/AssetManagerWidget",
   "ios/AssetManager.xcodeproj",
   "ios/Info-Widget.plist",
+  "ios/AssetManager.entitlements",
+  "ios/AssetManagerWidget.entitlements",
   ":(exclude,glob)**/*.md",
 ];
 
