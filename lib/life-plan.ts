@@ -144,7 +144,10 @@ export interface LifePlanData {
  */
 export const PAST_ENTRY_KEYS = ["salary", "otherIncome", "income", "expense", "investment", "cash", "loan"] as const
 export type PastEntryKey = (typeof PAST_ENTRY_KEYS)[number]
-export type LifePlanPastEntry = Partial<Record<PastEntryKey, number>>
+export type LifePlanPastEntry = Partial<Record<PastEntryKey, number>> & {
+    /** 支出の行（`LifePlanLine.key`: 生活費・住居費・子ども）ごとの実績（円）。入れた行だけ持つ */
+    lines?: Record<string, number>
+}
 
 export const DEFAULT_LIFE_PLAN: LifePlanData = {
     endAge: 95,
@@ -435,7 +438,7 @@ function normalizeCategoryIds(value: unknown): number[] | null {
 }
 
 /** 手入力した過去の実績のうち、整数の西暦年・読める金額（0以上）だけ残す */
-function normalizePastEntries(value: unknown): Record<string, LifePlanPastEntry> {
+function normalizePastEntries(value: unknown, lineKeys: ReadonlySet<string>): Record<string, LifePlanPastEntry> {
     if (!isRecord(value)) return {}
     const result: Record<string, LifePlanPastEntry> = {}
     for (const [year, entry] of Object.entries(value)) {
@@ -445,6 +448,15 @@ function normalizePastEntries(value: unknown): Record<string, LifePlanPastEntry>
         for (const key of PAST_ENTRY_KEYS) {
             const n = entry[key] == null || entry[key] === "" ? null : toNumber(entry[key])
             if (n != null) kept[key] = normalizeAmount(n, false)
+        }
+        // 行ごとの実績は、いまある支出の行だけ残す（項目を削除したら値も消える）
+        if (isRecord(entry.lines)) {
+            const lines: Record<string, number> = {}
+            for (const [k, amount] of Object.entries(entry.lines)) {
+                const n = amount == null || amount === "" ? null : toNumber(amount)
+                if (lineKeys.has(k) && n != null) lines[k] = normalizeAmount(n, false)
+            }
+            if (Object.keys(lines).length > 0) kept.lines = lines
         }
         if (Object.keys(kept).length > 0) result[String(y)] = kept
     }
@@ -501,7 +513,7 @@ export function normalizeLifePlan(value: unknown, currentYear: number = new Date
         children,
         events: normalizeEvents(value.events),
         cellOverrides: normalizeCellOverrides(value.cellOverrides, { incomes, expenses, housing, children }),
-        pastEntries: normalizePastEntries(value.pastEntries),
+        pastEntries: normalizePastEntries(value.pastEntries, new Set<string>([...expenses.map((x) => `expense:${x.id}`), ...(housing.length > 0 ? ["housing"] : []), ...children.map((c) => `child:${c.id}`)])),
     }
 }
 
@@ -825,6 +837,8 @@ export interface LifePlanActualPoint {
     otherIncome: number | null
     income: number | null
     expense: number | null
+    /** 支出の行ごとに手入力した実績（`LifePlanLine.key` → 円）。入れていない行は含めない */
+    lines: Record<string, number>
     /** 手入力した値を使っている項目 */
     manual: PastEntryKey[]
 }
@@ -836,6 +850,7 @@ export type AutoActualPoint = Pick<LifePlanActualPoint, "year" | "investment" | 
  * 資産の記録の年度末残高・家計簿の年度集計（自動）に、手入力した過去の実績を重ねる。
  * 今年度（`currentYear`）の前の `maxYears` 年度を、記録が無くても空の列として必ず返す。
  * 収入計は、手入力の `income` があればそれ、無ければ給与＋一時収入（どちらか一方でもあれば）。
+ * 支出は、手入力の `expense` → 行ごとの手入力（`lines`）が1つでもあればその合計 → 家計簿の年間支出（#1821）。
  */
 export function mergePastActuals(
     auto: readonly AutoActualPoint[],
@@ -852,6 +867,8 @@ export function mergePastActuals(
             const l = ledger.find((p) => p.year === year)
             const e = entries[String(year)] ?? {}
             const manual = PAST_ENTRY_KEYS.filter((k) => e[k] != null)
+            const lines = e.lines ?? {}
+            const lineValues = Object.values(lines)
             const investment = e.investment ?? a?.investment ?? null
             const cash = e.cash ?? a?.cash ?? null
             const loan = e.loan ?? a?.loan ?? null
@@ -861,7 +878,7 @@ export function mergePastActuals(
             const salary = e.salary ?? l?.salary ?? null
             const otherIncome = e.otherIncome ?? l?.otherIncome ?? null
             const income = e.income ?? (salary != null || otherIncome != null ? (salary ?? 0) + (otherIncome ?? 0) : null)
-            return { year, investment, cash, loan, netWorth, salary, otherIncome, income, expense: e.expense ?? l?.expense ?? null, manual }
+            return { year, investment, cash, loan, netWorth, salary, otherIncome, income, expense: e.expense ?? (lineValues.length > 0 ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null)), lines, manual }
         })
 }
 

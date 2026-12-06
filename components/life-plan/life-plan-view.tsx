@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
     CellDialog,
-    PastActualDialog,
+    PastCellDialog,
+    type PastField,
     ChildDialog,
     EventDialog,
     ExpenseDialog,
@@ -382,21 +383,35 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         return persist({ plan: { ...plan, cellOverrides } })
     }
 
-    /** 過去の実績の列を押して、その年の実績を入れる */
-    const editPast = (year: number) => {
+    /** 過去の実績のセルを押して、その年度のその項目だけの実績を入れる */
+    const editPast = (year: number, field: PastField, label: string) => {
+        const entry = plan.pastEntries[String(year)]
         const auto = data.pastActuals.find((p) => p.year === year)
         const ledger = data.ledgerYears.find((p) => p.year === year)
-        setPastTarget({
-            year,
-            auto: auto ? { investment: auto.investment, cash: auto.cash, loan: auto.loan } : null,
-            ledger: ledger ? { salary: ledger.salary, otherIncome: ledger.otherIncome, expense: ledger.expense } : null,
-            entry: plan.pastEntries[String(year)] ?? {},
-        })
+        const autoValue =
+            field.kind === "line"
+                ? null
+                : field.key === "investment" || field.key === "cash" || field.key === "loan"
+                  ? (auto?.[field.key] ?? null)
+                  : field.key === "salary" || field.key === "otherIncome" || field.key === "expense"
+                    ? (ledger?.[field.key] ?? null)
+                    : null
+        setPastTarget({ year, field, label, auto: autoValue, manual: (field.kind === "line" ? entry?.lines?.[field.key] : entry?.[field.key]) ?? null })
     }
-    const savePast = (year: number, entry: LifePlanPastEntry) => {
+    const savePast = (target: PastTarget, amount: number | null) => {
+        const year = String(target.year)
+        const entry: LifePlanPastEntry = { ...plan.pastEntries[year] }
+        if (target.field.kind === "line") {
+            const lines = { ...entry.lines }
+            if (amount == null) delete lines[target.field.key]
+            else lines[target.field.key] = amount
+            if (Object.keys(lines).length === 0) delete entry.lines
+            else entry.lines = lines
+        } else if (amount == null) delete entry[target.field.key]
+        else entry[target.field.key] = amount
         const pastEntries = { ...plan.pastEntries }
-        if (Object.keys(entry).length === 0) delete pastEntries[String(year)]
-        else pastEntries[String(year)] = entry
+        if (Object.keys(entry).length === 0) delete pastEntries[year]
+        else pastEntries[year] = entry
         return persist({ plan: { ...plan, pastEntries } })
     }
 
@@ -710,7 +725,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 </SectionCard>
             </div>
 
-            <PastActualDialog target={pastTarget} onClose={() => setPastTarget(null)} onSave={savePast} />
+            <PastCellDialog target={pastTarget} onClose={() => setPastTarget(null)} onSave={savePast} />
             <CellDialog target={cellTarget} onClose={() => setCellTarget(null)} onSave={saveCell} />
 
             <PremiseDialog
@@ -887,7 +902,7 @@ function CashflowTable({
     /** セルを押したとき（項目キー・項目名・行の位置） */
     onEditCell: (key: string, label: string, rowIndex: number) => void
     /** 過去の実績の列を押したとき（年度） */
-    onEditPast: (year: number) => void
+    onEditPast: (year: number, field: PastField, label: string) => void
     /** 手入力したセル（項目キー → 年度 → 円） */
     overrides: LifePlanData["cellOverrides"]
     onDownload: () => void
@@ -898,20 +913,24 @@ function CashflowTable({
     const stick = "sticky left-0 z-10 border-r bg-card text-left max-md:w-24 max-md:min-w-24 max-md:max-w-24 max-md:whitespace-normal max-md:break-words"
     const pastClass = "bg-muted/50 text-muted-foreground"
     /** 過去の実績の列（灰色）。値が無い行は空欄 */
-    const pastCells = (rowLabel: string, render?: (p: LifePlanActualPoint) => number | null, manualKey?: PastEntryKey) =>
+    const pastCells = (rowLabel: string, render?: (p: LifePlanActualPoint) => number | null, field?: PastField) =>
         past.map((p) => {
             const v = render ? render(p) : null
-            const manual = manualKey != null && p.manual.includes(manualKey)
+            const manual = field != null && (field.kind === "line" ? p.lines[field.key] != null : p.manual.includes(field.key))
             return (
                 <td key={`past-${p.year}`} className={cn("p-0 text-right", pastClass, v != null && v < 0 && "text-destructive")}>
-                    <button
-                        type="button"
-                        className={cn("w-full px-2 py-1 text-right hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
-                        aria-label={`${rowLabel} ${p.year}年度の実績を入力${manual ? "（手入力済み）" : ""}`}
-                        onClick={() => onEditPast(p.year)}
-                    >
-                        {v == null ? "" : manCell(v)}
-                    </button>
+                    {field ? (
+                        <button
+                            type="button"
+                            className={cn("w-full px-2 py-1 text-right hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
+                            aria-label={`${rowLabel} ${p.year}年度の実績を入力${manual ? "（手入力済み）" : ""}`}
+                            onClick={() => onEditPast(p.year, field, rowLabel)}
+                        >
+                            {v == null ? "" : manCell(v)}
+                        </button>
+                    ) : (
+                        <span className="block px-2 py-1">{v == null ? "" : manCell(v)}</span>
+                    )}
                 </td>
             )
         })
@@ -941,7 +960,7 @@ function CashflowTable({
             <th scope="row" className={cn(stick, "px-2 py-1 font-normal", opts.tone === "total" && "font-semibold")}>
                 {label}
             </th>
-            {pastCells(label, opts.past, opts.pastKey)}
+            {pastCells(label, opts.past, opts.pastKey ? { kind: "entry", key: opts.pastKey } : undefined)}
             {rows.map((r, i) => {
                 if (opts.blankFuture) return <td key={r.age} className={cn("px-2 py-1", colClass(r.age, i))} />
                 const v = value(r, i)
@@ -968,7 +987,11 @@ function CashflowTable({
                     line.label
                 )}
             </th>
-            {line.key === "eventIncome" ? pastCells(line.label, (p) => p.otherIncome, "otherIncome") : pastCells(line.label)}
+            {line.key === "eventIncome"
+                ? pastCells(line.label, (p) => p.otherIncome, { kind: "entry", key: "otherIncome" })
+                : line.group === "expense" && line.key !== "eventExpense"
+                  ? pastCells(line.label, (p) => p.lines[line.key] ?? null, { kind: "line", key: line.key })
+                  : pastCells(line.label)}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
                 const manual = overrides[line.key]?.[String(r.year)] != null
@@ -996,7 +1019,7 @@ function CashflowTable({
             <th scope="row" className={cn(stick, "px-2 py-1", tone === "balance" && "bg-indigo-50 dark:bg-indigo-950", tone === "plain" && "font-normal")}>
                 {label}
             </th>
-            {pastCells(label, pastValue, pastKey)}
+            {pastCells(label, pastValue, pastKey ? { kind: "entry", key: pastKey } : undefined)}
             {rows.map((r, i) => {
                 const v = value(r)
                 return (
@@ -1039,10 +1062,8 @@ function CashflowTable({
                                 </th>
                                 {past.map((p) => (
                                     <th key={`past-${p.year}`} scope="col" className={cn("px-2 py-1 text-right font-normal", pastClass)}>
-                                        <button type="button" className="underline-offset-2 hover:underline" onClick={() => onEditPast(p.year)} aria-label={`${p.year}年度の実績を入力`}>
-                                            {p.year}年度
-                                            <span className="ml-1 text-[10px]">実績</span>
-                                        </button>
+                                        {p.year}年度
+                                        <span className="ml-1 text-[10px]">実績</span>
                                     </th>
                                 ))}
                                 {rows.map((r, i) => (
