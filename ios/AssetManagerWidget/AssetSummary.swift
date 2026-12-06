@@ -41,7 +41,7 @@ struct AssetSummary: Codable, Equatable {
     }
 }
 
-/// アプリとウィジェットの共有領域。アプリ側 `WidgetSync.swift` の `AssetSummaryStore` と同じ値にすること
+/// アプリとウィジェットの共有領域。アプリ側 `WidgetSync.swift` の `WidgetSync` と同じ値にすること
 /// （`ios/scripts/check-consistency.mjs` が照合する）
 enum AssetSummaryShared {
     static let appGroup = "group.com.gucchii.assetmanager"
