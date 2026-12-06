@@ -741,3 +741,9 @@ test("mergePastActuals: 過去年度の積立・運用益を手入力でき、�
     assert.equal(c24.investment, 1_000_000)
     assert.equal(c25.investment, 1_070_000)
 })
+
+test("mergePastActuals: 積立だけを入れた年度も、年度末評価額は前年度末＋積立で出す（運用益は0扱い）", () => {
+    const auto = [{ year: 2024, investment: 1_000_000, cash: 500_000, loan: 0, netWorth: 1_500_000 }]
+    const [, y2025] = mergePastActuals(auto, { "2025": { invested: 200_000 } }, 2026, 2)
+    assert.equal(y2025.investment, 1_200_000)
+})
