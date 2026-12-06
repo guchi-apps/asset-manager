@@ -269,10 +269,16 @@ export function describeDataFetchReason(
                 advice: "その日の評価額がすでにあり、値が違うため上書きしていません。取得した値にしたい場合は資産詳細で直してください。",
                 tone: "warn",
             }
+        case "largeDiffKept":
+            return {
+                badge: "乖離を確認済み",
+                advice: "取得した値は記録せず、いまの評価額のままにしました。次の取得でも大きく乖離していれば、また見送りに出ます。",
+                tone: "ok",
+            }
         case "largeDiff":
             return {
                 badge: "直近から大きく乖離",
-                advice: "取得ミスの可能性があるため保存を見送りました。売却・入出金で本当に変わったなら、売却は先に資産詳細で記録してから「この値で記録する」を押してください。そうでなければ対応付け先の名称が変わっていないか確認してください。",
+                advice: "取得ミスの可能性があるため保存を見送りました。売却・入出金で本当に変わったなら、売却は先に資産詳細で記録してから「この値で記録する」を押してください。いまの記録が正しければ「今の記録のままにする」を押してください。どちらでもなければ対応付け先の名称が変わっていないか確認してください。",
                 tone: "bad",
             }
         case "sourceMissing":
@@ -435,25 +441,76 @@ interface RunCountsForStatus {
     failed: number
 }
 
+/** 画面の操作で片付けた見送り（記録した・今の記録のままにした・0円にして外した。#1724・#1767）か */
+export function isHandledSkippedItem(item: { outcome: string; resolvedAt?: string | Date | null }): boolean {
+    return item.outcome === "SKIPPED" && item.resolvedAt != null
+}
+
 /**
- * 同じ値で記録済みの明細を「見送り」から「記録済み」へ移し、状態を判定し直す（#1227）。
+ * 対応の済んだ明細を「見送り」から外し、状態を判定し直す（#1227・#1767）。
  *
- * 記録（`DataFetchRun`）は書き込まなかったものをすべて見送りとして数えているが、値が同じなら
- * 反映は済んでいる。これを「一部が未反映」と出すと、何も欠けていないのに未反映を探させてしまう。
+ * 記録（`DataFetchRun`）は書き込まなかったものをすべて見送りとして数えているが、値が同じ
+ * （`alreadyRecorded`）、または画面で片付けた（`resolved`）なら、対応するものは残っていない。
+ * これを「一部が未反映」と出すと、ホームの警告が消えず、何も欠けていないのに未反映を探させてしまう。
  * 記録は変えず表示のときに直すため、過去の実行にも効く。取得元が古くて保存に進まなかった実行
  * （SKIPPED）は見送りの内訳と無関係なので状態を変えない。
  */
-export function applyAlreadyRecorded<R extends RunCountsForStatus>(
+export function applySettledSkips<R extends RunCountsForStatus>(
     run: R,
-    alreadyRecorded: number
-): R & { alreadyRecorded: number } {
-    if (run.job !== "ZAIM_VALUATION" || alreadyRecorded === 0) return { ...run, alreadyRecorded: 0 }
-    const skipped = Math.max(0, run.skipped - alreadyRecorded)
+    settled: { alreadyRecorded: number; resolved: number }
+): R & { alreadyRecorded: number; resolved: number } {
+    const { alreadyRecorded, resolved } = settled
+    if (run.job !== "ZAIM_VALUATION" || alreadyRecorded + resolved === 0) {
+        return { ...run, alreadyRecorded: 0, resolved: 0 }
+    }
+    const skipped = Math.max(0, run.skipped - alreadyRecorded - resolved)
     const status =
         run.status === "SKIPPED"
             ? run.status
             : resolveDataFetchStatus({ reflected: run.reflected, skipped, unmatched: run.unmatched, failed: run.failed })
-    return { ...run, skipped, status, alreadyRecorded }
+    return { ...run, skipped, status, alreadyRecorded, resolved }
+}
+
+/** ホームに具体的に出す、乖離して反映していない項目（#1767） */
+export interface LargeDiffAlertItem {
+    label: string
+    amount: number
+    previousValue: number | null
+}
+
+/**
+ * ホームの案内を、乖離の警告とそれ以外（汎用の案内）に分ける（#1767）。
+ *
+ * 乖離の項目は名前と金額を出すため、乖離しか残っていない実行には汎用の案内を重ねない。
+ * 渡すのは `applySettledSkips` を通したあとの実行。
+ */
+export function splitLargeDiffAlert(
+    run: RunCountsForStatus & {
+        items: readonly {
+            outcome: string
+            reason: string | null
+            label: string
+            amount: number | null
+            previousValue: number | null
+            categoryId: number | null
+            resolvedAt: string | Date | null
+        }[]
+    }
+): { largeDiffs: LargeDiffAlertItem[]; hasOtherIssues: boolean } {
+    const largeDiffs = run.items.flatMap((item) =>
+        item.outcome === "SKIPPED" &&
+        item.reason === "largeDiff" &&
+        item.resolvedAt === null &&
+        // 画面で片付けられない記録（#1724 より前）は、汎用の案内に任せる
+        item.categoryId !== null &&
+        item.amount !== null
+            ? [{ label: item.label, amount: item.amount, previousValue: item.previousValue }]
+            : []
+    )
+    const hasOtherIssues =
+        run.status === "FAILED" ||
+        (run.status === "PARTIAL" && run.skipped - largeDiffs.length + run.unmatched + run.failed > 0)
+    return { largeDiffs, hasOtherIssues }
 }
 
 export interface DataFetchCounts {
