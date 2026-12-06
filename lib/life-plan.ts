@@ -975,7 +975,7 @@ function pastInvestmentEnd(auto: readonly AutoActualPoint[], entries: LifePlanDa
  * 資産の記録の年度末残高・家計簿の年度集計（自動）に、手入力した過去の実績を重ねる。
  * 今年度（`currentYear`）の前の `maxYears` 年度を、記録が無くても空の列として必ず返す。
  * 収入計は、手入力の `income` があればそれ、無ければ給与＋一時収入（どちらか一方でもあれば）。
- * 支出は、手入力の `expense` → 行ごとの手入力（`lines`。その他支出 `eventExpense` を含む）が1つでもあればその合計 → 家計簿の年間支出（#1821・#1834）。
+ * 支出は、手入力の `expense` → 行ごとの手入力（`lines`。その他支出 `eventExpense` を含む）が `eventExpense` 以外に1つでもあればその合計（家計簿が無いときは `eventExpense` だけでもその合計。#1845） → 家計簿の年間支出（#1821・#1834）。
  * 家計簿の収入・支出は参考として `ledgerIncome`・`ledgerExpense` に別に持つ（収入計・支出計は入力した項目の合計で、家計簿とは差額で見比べる）。
  */
 export function mergePastActuals(
@@ -997,6 +997,8 @@ export function mergePastActuals(
             const manual = PAST_ENTRY_KEYS.filter((k) => e[k] != null)
             const lines = e.lines ?? {}
             const lineValues = Object.values(lines)
+            // その他支出（eventExpense）だけの手入力は、家計簿の支出計に含まれる内訳の補正なので、支出計を置き換えない（#1845）
+            const hasMainLine = Object.keys(lines).some((k) => k !== "eventExpense")
             // 年度末評価額は、手入力が無く積立か運用益があるとき「前年度末評価額＋積立＋運用益」（投資額＋運用益）で出す（#1854）
             const prevInvestment = pastInvestmentEnd(auto, entries, year - 1)
             const derivedInvestment = (e.gain != null || e.invested != null) && prevInvestment != null ? prevInvestment + (e.invested ?? 0) + (e.gain ?? 0) : null
@@ -1015,7 +1017,7 @@ export function mergePastActuals(
             const otherLinesSum = Object.entries(lines).reduce((sum, [k, v]) => (k === livingKey ? sum : sum + v), 0)
             const livingResidual = livingKey != null && lines[livingKey] == null && baseExpense != null ? Math.max(0, baseExpense - otherLinesSum) : null
             const autoLines: Record<string, number> = livingKey != null && livingResidual != null ? { [livingKey]: livingResidual } : {}
-            const expense = e.expense ?? (livingResidual != null ? otherLinesSum + livingResidual : lineValues.length > 0 ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null))
+            const expense = e.expense ?? (livingResidual != null ? otherLinesSum + livingResidual : lineValues.length > 0 && (hasMainLine || l == null) ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null))
             return { year, investment, cash, loan, borrowed: e.borrowed ?? null, repaid: e.repaid ?? null, invested: e.invested ?? null, gain: e.gain ?? null, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: l?.expense ?? null, expense, lines, autoLines, manual }
         })
 }
