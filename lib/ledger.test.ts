@@ -371,6 +371,19 @@ describe("parseAccountInput", () => {
         assert.equal(r.value.openingBalance, -12000)
         assert.equal(r.value.hasStatementFeed, false)
     })
+    it("カード特典の内容は集計するカードだけが持ち、30字まで（#1783）", () => {
+        const base = { name: "ANA JCB", kind: "CARD", rewardEnabled: true, rewardStartMonth: 2 }
+        const ok = parseAccountInput({ ...base, rewardBenefit: " 5,000マイル " })
+        assert.ok(ok.ok)
+        assert.equal(ok.value.rewardBenefit, "5,000マイル")
+        const blank = parseAccountInput({ ...base, rewardBenefit: "  " })
+        assert.ok(blank.ok)
+        assert.equal(blank.value.rewardBenefit, null)
+        assert.equal(parseAccountInput({ ...base, rewardBenefit: "あ".repeat(31) }).ok, false)
+        const off = parseAccountInput({ name: "現金", kind: "CASH", rewardBenefit: "5,000マイル" })
+        assert.ok(off.ok)
+        assert.equal(off.value.rewardBenefit, null)
+    })
     it("名前と種類は必須", () => {
         assert.equal(parseAccountInput({ name: " ", kind: "CARD" }).ok, false)
         assert.equal(parseAccountInput({ name: "x", kind: "UNKNOWN" }).ok, false)

@@ -42,7 +42,7 @@ function formatSignedDiff(value: number): string {
  * 口座の詳細画面の上部に出す、カード特典の進捗カード（#1532・#1560）。
  * 利用額と期間の経過を同じ目盛りの棒で並べ、ペースより早いか遅いかを出す。Vpassの値を入力すると、その日までは入力した値を正とする。
  */
-export function RewardProgressCard({ accountId, reward }: { accountId: number; reward: RewardProgress }) {
+export function RewardProgressCard({ accountId, reward, benefit }: { accountId: number; reward: RewardProgress; benefit?: string | null }) {
     const [inputOpen, setInputOpen] = React.useState(false)
     const achieved = reward.remaining === 0
     const ahead = reward.paceDiff >= 0
@@ -55,6 +55,14 @@ export function RewardProgressCard({ accountId, reward }: { accountId: number; r
                     {formatDate(reward.start)}〜{formatDate(reward.end)}
                 </span>
             </div>
+            {benefit && (
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    <span className="rounded-full border border-orange-300 bg-orange-50 px-2.5 py-0.5 font-semibold text-orange-700 dark:border-orange-500/40 dark:bg-orange-500/10 dark:text-orange-300">
+                        {achieved ? `${benefit}を獲得` : `達成で ${benefit}`}
+                    </span>
+                    年間{formatYen(reward.target)}の利用
+                </p>
+            )}
             <div className="flex flex-col gap-1">
                 <dl className="grid grid-cols-2 gap-3">
                     <div className="flex min-w-0 flex-col">
@@ -69,11 +77,11 @@ export function RewardProgressCard({ accountId, reward }: { accountId: number; r
                 <p className="text-xs text-muted-foreground">
                     {reward.base ? (
                         <>
-                            Vpass {formatMonthDay(reward.base.date)}時点 <span className="text-foreground tabular-nums">{formatYen(reward.base.amount)}</span> ＋ それ以降の記録{" "}
+                            公式の値 {formatMonthDay(reward.base.date)}時点 <span className="text-foreground tabular-nums">{formatYen(reward.base.amount)}</span> ＋ それ以降の記録{" "}
                             <span className="text-foreground tabular-nums">{formatYen(reward.base.after)}</span>
                         </>
                     ) : (
-                        "この家計簿の記録だけで集計（Vpassの値は未入力）"
+                        "この家計簿の記録だけで集計（公式アプリの値は未入力）"
                     )}
                 </p>
             </div>
@@ -117,10 +125,10 @@ export function RewardProgressCard({ accountId, reward }: { accountId: number; r
 
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
-                    {reward.base ? `Vpassの値: ${formatMonthDay(reward.base.date)}時点を使用` : "Vpassの値を入れると、その日までは公式の値で数えます"}
+                    {reward.base ? `公式アプリの値: ${formatMonthDay(reward.base.date)}時点を使用` : "Vpass・MyJCBなどの値を入れると、その日までは公式の値で数えます"}
                 </span>
                 <Button type="button" variant="outline" size="sm" className="max-sm:w-full" onClick={() => setInputOpen(true)}>
-                    Vpassの値を入力
+                    公式アプリの値を入力
                 </Button>
             </div>
             <RewardSnapshotDialog open={inputOpen} onClose={() => setInputOpen(false)} accountId={accountId} snapshots={reward.snapshots} />

@@ -14,6 +14,8 @@ import { paidByAccount, type PaymentPart } from "@/lib/ledger-payments"
 
 /** 目標額の既定（円）。三井住友カードの「年間100万円で10,000ポイント」 */
 export const REWARD_DEFAULT_TARGET = 1_000_000
+/** 達成でもらえる特典の内容（「5,000マイル」など）の最大文字数（#1783） */
+export const REWARD_BENEFIT_MAX_LENGTH = 30
 /** 目標額の上限（円）。入力の打ち間違いを弾く */
 export const REWARD_TARGET_MAX = 100_000_000
 
