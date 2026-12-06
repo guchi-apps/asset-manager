@@ -521,6 +521,19 @@ test("mergePastActuals: 家計簿の年度集計を自動の値にし、手入�
     assert.equal(mergePastActuals([], { "2024": { income: 1 } }, 2026, 2, ledger)[0].income, 1)
 })
 
+test("mergePastActuals: 生活費の行は支出計から他の行を引いた残りで、特別な支出を別の行へ分けても支出計は変わらない（#1849）", () => {
+    const ledger = [{ year: 2024, salary: 0, otherIncome: 0, expense: 400 }]
+    const key = "expense:1"
+    const [none] = mergePastActuals([], {}, 2026, 2, ledger, key)
+    assert.deepEqual([none.autoLines[key], none.expense], [400, 400])
+    const [split] = mergePastActuals([], { "2024": { lines: { housing: 60, eventExpense: 100 } } }, 2026, 2, ledger, key)
+    assert.deepEqual([split.autoLines[key], split.expense, split.manual.length], [240, 400, 0])
+    const [manual] = mergePastActuals([], { "2024": { lines: { [key]: 300, housing: 60 } } }, 2026, 2, ledger, key)
+    assert.deepEqual([manual.autoLines[key], manual.expense], [undefined, 360])
+    const [noLedger] = mergePastActuals([], {}, 2026, 2, [], key)
+    assert.deepEqual([noLedger.autoLines[key], noLedger.expense], [undefined, null])
+})
+
 test("mergePastActuals: 支出計は入力した行（その他支出を含む）の合計で、家計簿の値は参考として別に持つ（#1834）", () => {
     const ledger = [{ year: 2024, salary: 620, otherIncome: 80, expense: 400 }]
     const [none] = mergePastActuals([], {}, 2026, 2, ledger)

@@ -267,7 +267,12 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const [cellTarget, setCellTarget] = React.useState<CellTarget | null>(null)
     const [pastTarget, setPastTarget] = React.useState<PastTarget | null>(null)
     // 資産の記録の自動集計に、手入力した過去の実績を重ねる
-    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear, PAST_YEARS, data.ledgerYears), [data.pastActuals, data.ledgerYears, plan.pastEntries, currentYear])
+    // 年額を空にした（家計簿の実績を使う）最初の支出項目が「生活費」。過去の列では支出計から他の行を引いた残りを入れる（#1849）
+    const livingKey = React.useMemo(() => {
+        const living = plan.expenses.find((x) => x.amount == null)
+        return living ? `expense:${living.id}` : undefined
+    }, [plan.expenses])
+    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear, PAST_YEARS, data.ledgerYears, livingKey), [data.pastActuals, data.ledgerYears, plan.pastEntries, currentYear, livingKey])
 
     const persist = async (next: { birthYear?: number | null; retirementAge?: number | null; plan?: LifePlanData }): Promise<boolean> => {
         const input = {
@@ -1061,7 +1066,7 @@ function CashflowTable({
                 : line.key === salaryLineKey
                   ? pastCells(line.label, (p) => p.salary, { kind: "entry", key: "salary" })
                   : line.group === "expense"
-                  ? pastCells(line.label, (p) => p.lines[line.key] ?? null, { kind: "line", key: line.key })
+                  ? pastCells(line.label, (p) => p.lines[line.key] ?? p.autoLines[line.key] ?? null, { kind: "line", key: line.key })
                   : pastCells(line.label)}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
