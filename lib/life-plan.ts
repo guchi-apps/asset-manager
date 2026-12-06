@@ -834,21 +834,19 @@ export type AutoActualPoint = Pick<LifePlanActualPoint, "year" | "investment" | 
 
 /**
  * 資産の記録の年度末残高・家計簿の年度集計（自動）に、手入力した過去の実績を重ねる。
- * 手入力のある年度は記録が無くても列に出す。`currentYear` は今の年度で、それより前だけ出す。
+ * 今年度（`currentYear`）の前の `maxYears` 年度を、記録が無くても空の列として必ず返す。
  * 収入計は、手入力の `income` があればそれ、無ければ給与＋一時収入（どちらか一方でもあれば）。
  */
 export function mergePastActuals(
     auto: readonly AutoActualPoint[],
     entries: LifePlanData["pastEntries"],
     currentYear: number,
-    maxYears: number = 3,
+    maxYears: number = 2,
     ledger: readonly LedgerYearActual[] = []
 ): LifePlanActualPoint[] {
-    const years = new Set<number>([...auto.map((a) => a.year), ...ledger.map((l) => l.year)].filter((y) => y < currentYear))
-    for (const y of Object.keys(entries)) if (Number(y) < currentYear) years.add(Number(y))
-    return [...years]
-        .sort((a, b) => a - b)
-        .slice(-maxYears)
+    // 記録の有無によらず、今年度の前の maxYears 年度を必ず並べる（列が無い年度は入力口も無くなるため）
+    const years = Array.from({ length: maxYears }, (_, i) => currentYear - maxYears + i)
+    return years
         .map((year) => {
             const a = auto.find((p) => p.year === year)
             const l = ledger.find((p) => p.year === year)
