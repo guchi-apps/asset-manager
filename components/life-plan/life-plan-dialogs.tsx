@@ -1078,3 +1078,69 @@ export function EventDialog({
         </EditDialog>
     )
 }
+
+/* ---------------- キャッシュフロー表のセル ---------------- */
+
+export interface CellTarget {
+    /** `LifePlanLine.key` */
+    lineKey: string
+    label: string
+    year: number
+    age: number
+    /** 計算値（手入力が無いとしたときの値。円） */
+    computed: number
+    /** 手入力した値（円）。無ければ null */
+    manual: number | null
+}
+
+/** キャッシュフロー表のセルを押して、その年だけの金額（万円）を入れる。空で保存すると計算値に戻す */
+export function CellDialog({ target, onClose, onSave }: { target: CellTarget | null; onClose: () => void; onSave: (target: CellTarget, amount: number | null) => Promise<boolean> }) {
+    const [value, setValue] = React.useState("")
+    const [saving, setSaving] = React.useState(false)
+    React.useEffect(() => {
+        if (target) setValue(yenToManInput(target.manual ?? target.computed))
+    }, [target])
+    const save = async (amount: number | null) => {
+        if (!target) return
+        setSaving(true)
+        try {
+            if (await onSave(target, amount)) onClose()
+        } finally {
+            setSaving(false)
+        }
+    }
+    const submit = () => {
+        if (value.trim() === "") return void save(null)
+        const yen = manToYen(value)
+        if (yen == null || yen < 0) return void fail("金額は0以上の数字（万円）で入力してください")
+        void save(yen)
+    }
+    return (
+        <Dialog open={target != null} onOpenChange={(next) => !next && onClose()}>
+            <DialogContent className="sm:max-w-sm">
+                <DialogHeader>
+                    <DialogTitle>
+                        {target?.label} ／ {target?.year}年（{target?.age}歳）
+                    </DialogTitle>
+                    <DialogDescription>この年だけの金額を入れます。空にして保存すると計算値{target ? `（${formatManYen(target.computed)}）` : ""}に戻ります</DialogDescription>
+                </DialogHeader>
+                <Field label="金額" hint={target?.lineKey === "housing" ? "住宅ローンの元本返済・借入残高は計算どおりで、置き換わるのは住居費の支出額だけです" : "昇給・物価連動は掛けず、入れた額のまま使います"}>
+                    <NumberInput value={value} onChange={setValue} suffix="万円" decimal ariaLabel="金額（万円）" />
+                </Field>
+                <DialogFooter className="gap-2">
+                    {target?.manual != null && (
+                        <Button variant="ghost" className="sm:mr-auto" onClick={() => void save(null)} disabled={saving}>
+                            計算値に戻す
+                        </Button>
+                    )}
+                    <Button variant="outline" onClick={onClose} disabled={saving}>
+                        キャンセル
+                    </Button>
+                    <Button onClick={submit} disabled={saving}>
+                        {saving ? "保存中…" : "保存"}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    )
+}
