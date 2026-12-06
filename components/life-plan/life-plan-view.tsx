@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Download, Plus } from "lucide-react"
 import { toast } from "sonner"
-import { Bar, CartesianGrid, ComposedChart, Legend, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 import { saveLifePlan } from "@/app/actions/life-plan"
 import { Button } from "@/components/ui/button"
@@ -483,33 +483,51 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
                 {sim ? (
-                    <SectionCard title="生涯の収支と資産残高" description="棒は年度ごとの収入・支出（イベント込み）、線は年度末（3月末）の資産。● はイベントのある年" className={cn(panelHidden("table"))}>
+                    <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。● はイベントのある年" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
-                            <div className="h-64 md:h-80">
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <ComposedChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                                        <CartesianGrid vertical={false} strokeOpacity={0.3} />
-                                        <XAxis dataKey="age" tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v}歳`} interval="preserveStartEnd" minTickGap={16} />
-                                        <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
-                                        <Tooltip
-                                            cursor={{ fill: "currentColor", fillOpacity: 0.08 }}
-                                            content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: ChartPoint }[] | undefined} />}
-                                        />
-                                        <Legend wrapperStyle={{ fontSize: 12 }} />
-                                        {retirementAge != null && (
-                                            <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" label={{ value: "退職", fontSize: 10, position: "insideTopRight" }} />
-                                        )}
-                                        <ReferenceLine y={0} stroke="currentColor" strokeOpacity={0.4} />
-                                        <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85} />
-                                        <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85} />
-                                        <Line dataKey="資産残高" type="monotone" isAnimationActive={false} stroke={BALANCE_COLOR} strokeWidth={2.2} dot={false} />
-                                        {chartData
-                                            .filter((p) => p.events.length > 0)
-                                            .map((p) => (
-                                                <ReferenceDot key={p.age} x={p.age} y={0} r={3} fill={BALANCE_COLOR} stroke="none" />
-                                            ))}
-                                    </ComposedChart>
-                                </ResponsiveContainer>
+                            <div className="flex flex-col">
+                                <div className="h-40 md:h-52">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <ComposedChart data={chartData} syncId="life-plan-chart" margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                                            <CartesianGrid vertical={false} strokeOpacity={0.3} />
+                                            <XAxis dataKey="age" hide />
+                                            <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
+                                            <Tooltip cursor={{ stroke: "currentColor", strokeOpacity: 0.3 }} content={() => null} />
+                                            {retirementAge != null && (
+                                                <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" label={{ value: "退職", fontSize: 10, position: "insideTopRight" }} />
+                                            )}
+                                            <ReferenceLine y={0} stroke="currentColor" strokeOpacity={0.4} />
+                                            <Line dataKey="資産残高" type="monotone" isAnimationActive={false} stroke={BALANCE_COLOR} strokeWidth={2.2} dot={false} />
+                                        </ComposedChart>
+                                    </ResponsiveContainer>
+                                </div>
+                                <div className="h-32 md:h-40">
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <ComposedChart data={chartData} syncId="life-plan-chart" margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+                                            <CartesianGrid vertical={false} strokeOpacity={0.3} />
+                                            <XAxis dataKey="age" tick={{ fontSize: 11 }} tickFormatter={(v: number) => `${v}歳`} interval="preserveStartEnd" minTickGap={16} />
+                                            <YAxis tickFormatter={axisLabel} tick={{ fontSize: 11 }} width={52} />
+                                            <Tooltip
+                                                cursor={{ fill: "currentColor", fillOpacity: 0.08 }}
+                                                content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: ChartPoint }[] | undefined} />}
+                                            />
+                                            {retirementAge != null && <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" />}
+                                            <ReferenceLine y={0} stroke="currentColor" strokeOpacity={0.4} />
+                                            <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85} />
+                                            <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85} />
+                                            {chartData
+                                                .filter((p) => p.events.length > 0)
+                                                .map((p) => (
+                                                    <ReferenceDot key={p.age} x={p.age} y={0} r={3} fill={BALANCE_COLOR} stroke="none" />
+                                                ))}
+                                        </ComposedChart>
+                                    </ResponsiveContainer>
+                                </div>
+                                <div className="mt-1 flex justify-center gap-4 text-xs">
+                                    <span style={{ color: INCOME_COLOR }}>■ 収入</span>
+                                    <span style={{ color: EXPENSE_COLOR }}>■ 支出</span>
+                                    <span style={{ color: BALANCE_COLOR }}>● 資産残高</span>
+                                </div>
                             </div>
                         ) : (
                             <p className="py-6 text-center text-sm text-muted-foreground">何歳まで見るかが今の年齢より前です。前提を直してください</p>
@@ -1053,11 +1071,11 @@ function CashflowTable({
             {rows.length === 0 ? (
                 <p className="text-xs text-muted-foreground">試算する年がありません</p>
             ) : (
-                <div className="overflow-x-auto rounded-md border">
+                <div className="isolate overflow-x-auto rounded-md border">
                     <table className="border-separate border-spacing-0 whitespace-nowrap text-xs tabular-nums [&_td]:border-b [&_th]:border-b">
                         <thead className="text-muted-foreground">
                             <tr>
-                                <th scope="col" className={cn(stick, "bg-muted/60 px-2 py-1 font-normal")}>
+                                <th scope="col" className={cn(stick, "bg-muted px-2 py-1 font-normal")}>
                                     年度（4月〜3月）
                                 </th>
                                 {past.map((p) => (
