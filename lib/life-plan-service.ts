@@ -5,9 +5,11 @@
  */
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
-import { loadHouseholdAnalysis } from "@/lib/ledger-analysis-service"
+import { loadAnalysisEntries, loadAnalysisPeriods, loadHouseholdAnalysis } from "@/lib/ledger-analysis-service"
+import { precedingPeriods, summarizeByPeriod } from "@/lib/ledger-trend"
+import { normalizePaydaySettings } from "@/lib/pay-period"
 import { computeAssetBreakdown, type BreakdownCategory } from "@/lib/asset-breakdown"
-import { aggregateLedgerActuals, fiscalYearOfDay, ledgerYearActual, normalizeLifePlan, type LedgerCategoryTotal, type LedgerYearActual, type AutoActualPoint, type LifePlanData } from "@/lib/life-plan"
+import { aggregateLedgerActuals, fiscalYearOfDay, ledgerYearActual, normalizeLifePlan, type LedgerCategoryTotal, type LedgerMonthIncome, type LedgerYearActual, type AutoActualPoint, type LifePlanData } from "@/lib/life-plan"
 
 /** いまの資産・負債（ホームの内訳と同じ数え方。`computeAssetBreakdown`） */
 export interface LifePlanBalanceSheet {
@@ -50,6 +52,8 @@ export interface LifePlanPageData {
     pastActuals: AutoActualPoint[]
     /** 家計簿の年度ごとの収入（給与・一時収入）・支出（今年度を除く。古い順）。実績列に使う */
     ledgerYears: LedgerYearActual[]
+    /** 家計簿の期間（月）ごとの収入（今年度・去年度ぶん。今の期間を含む）。今年度の給与の見込みに使う（#1830） */
+    ledgerMonths: LedgerMonthIncome[]
     /** 今の年度（4月〜翌3月。1〜3月は前の年）。表の列・手入力のキーはこの年度で持つ */
     currentYear: number
 }
@@ -99,6 +103,36 @@ export async function loadLedgerYearActuals(userId: string): Promise<LedgerYearA
         .filter((p) => p.period.start !== analysis.period.start)
         .map((p) => ledgerYearActual(fiscalYearOfDay(p.period.start), p.summary))
         .filter((a) => a.salary !== 0 || a.otherIncome !== 0 || a.expense !== 0)
+}
+
+/** 家計簿の期間（月）ごとの給与・その他収入。今年度の見込みに、去年度の残り期間と今年度の実績を使う（#1830） */
+export async function loadLedgerMonthIncomes(userId: string): Promise<LedgerMonthIncome[]> {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { paydayDay: true, paydayHolidayRule: true } })
+    const payday = normalizePaydaySettings(user?.paydayDay, user?.paydayHolidayRule)
+    const { mode, period } = await loadAnalysisPeriods(userId, 0, "month")
+    // 今年度の期間と去年度の期間がすべて入るよう、24期間さかのぼる
+    const periods = precedingPeriods(period, 24, mode, payday)
+    const { entries, categories, kindById } = await loadAnalysisEntries(userId, periods[0].start, period.end)
+    const series = summarizeByPeriod(
+        periods,
+        entries.map((e) => ({
+            date: e.date,
+            kind: e.kind,
+            status: e.status,
+            amount: e.amount,
+            excludeFromTotals: e.excludeFromTotals,
+            special: e.special,
+            toAccountId: e.toAccountId,
+            toAccountKind: e.toAccountId != null ? kindById.get(e.toAccountId) ?? null : null,
+            advanceTotal: e.advanceTotal,
+            lines: e.lines.map((l) => ({ amount: l.amount, categoryId: l.categoryId })),
+        })),
+        categories
+    )
+    return series.map((p) => {
+        const a = ledgerYearActual(0, p.summary)
+        return { end: p.period.end, salary: a.salary, otherIncome: a.otherIncome }
+    })
 }
 
 export async function saveLifePlanRows(

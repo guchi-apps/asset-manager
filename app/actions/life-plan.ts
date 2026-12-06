@@ -8,7 +8,7 @@ import { loadAccountBalances } from "@/lib/ledger-service"
 import { getAssetTrend } from "@/app/actions/asset-trend"
 import { fiscalYearOfDay, normalizeLifePlan, yearEndActuals, type LifePlanData } from "@/lib/life-plan"
 import { getCalendarDayKey } from "@/lib/valuation-day"
-import { balanceSheet, EMPTY_LEDGER_ACTUALS, loadLedgerActuals, loadLedgerYearActuals, loadLifePlan, saveLifePlanRows, type LifePlanPageData } from "@/lib/life-plan-service"
+import { balanceSheet, EMPTY_LEDGER_ACTUALS, loadLedgerActuals, loadLedgerMonthIncomes, loadLedgerYearActuals, loadLifePlan, saveLifePlanRows, type LifePlanPageData } from "@/lib/life-plan-service"
 
 /** ライフプランの画面（`/life-plan`。Issue #1758・#1768）のデータ */
 export async function getLifePlanPageData(): Promise<LifePlanPageData | null> {
@@ -16,7 +16,7 @@ export async function getLifePlanPageData(): Promise<LifePlanPageData | null> {
     if (!userId) return null
     // 表の列は年度（4月開始・3月締め。#1812）。1〜3月は前の年の年度
     const currentYear = fiscalYearOfDay(getCalendarDayKey(new Date()))
-    const [saved, snapshot, accounts, ledger, ledgerYears, trend] = await Promise.all([
+    const [saved, snapshot, accounts, ledger, ledgerYears, ledgerMonths, trend] = await Promise.all([
         loadLifePlan(userId),
         getFinancialSnapshot(),
         // 中身の資産カテゴリが無い口座（カード・普通預金など）の残高。ホームの内訳と同じく足す（#1015）
@@ -32,6 +32,10 @@ export async function getLifePlanPageData(): Promise<LifePlanPageData | null> {
             console.error("[life-plan] Failed to load ledger year actuals:", error)
             return []
         }),
+        loadLedgerMonthIncomes(userId).catch((error) => {
+            console.error("[life-plan] Failed to load ledger month incomes:", error)
+            return []
+        }),
         getAssetTrend().catch((error) => {
             console.error("[life-plan] Failed to load asset trend:", error)
             return []
@@ -43,6 +47,7 @@ export async function getLifePlanPageData(): Promise<LifePlanPageData | null> {
         actuals: { balance: balanceSheet(items), ...ledger },
         pastActuals: yearEndActuals(trend, currentYear, 10),
         ledgerYears,
+        ledgerMonths,
         currentYear,
     }
 }

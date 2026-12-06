@@ -6,7 +6,9 @@ import {
     childCostAt,
     childStageAt,
     DEFAULT_LIFE_PLAN,
+    currentYearOtherIncome,
     firstYearBreakdown,
+    forecastCurrentSalary,
     formatManYen,
     lifePlanCsv,
     mergePastActuals,
@@ -627,4 +629,50 @@ test("normalizeLifePlan: 行ごとの実績は、いまある支出の行だけ�
     })
     assert.deepEqual(plan.pastEntries["2024"]?.lines, { "expense:a": 100 })
     assert.equal(plan.pastEntries["2025"], undefined)
+})
+
+// 2026年度 = 2026年4月〜2027年3月。今は2026年12月（期間は月ごと、終了日で年度を決める）
+const month = (end: string, salary: number, otherIncome = 0) => ({ end, salary, otherIncome })
+
+test("forecastCurrentSalary: 今年度の実績＋去年度の残り期間×(1+昇給率)（#1830）", () => {
+    const months = [
+        month("2025-11-30", 100), month("2025-12-31", 300), month("2026-01-31", 100), month("2026-02-28", 100), month("2026-03-31", 100),
+        month("2026-11-30", 110), month("2026-12-31", 0),
+    ]
+    // 今年度は11・12月まで。去年度のまだ来ていない1〜3月（計300）を昇給10%で足す: 110 + 0 + 300×1.1 = 440
+    assert.equal(Math.round(forecastCurrentSalary(months, 2026, null, 10)), 440)
+})
+
+test("forecastCurrentSalary: 今年度の実績が無ければ去年度×(1+昇給率)、どちらも無ければ0", () => {
+    assert.equal(Math.round(forecastCurrentSalary([], 2026, 4_640_000, 2)), 4_732_800)
+    assert.equal(forecastCurrentSalary([], 2026, null, 2), 0)
+})
+
+test("currentYearOtherIncome: 今年度の給与・賞与以外の実績だけを足す", () => {
+    const months = [month("2026-03-31", 0, 9), month("2026-04-30", 0, 5), month("2026-12-31", 0, 7)]
+    assert.equal(currentYearOtherIncome(months, 2026), 12)
+})
+
+test("simulateLifePlan: 金額を空にした収入は、今年度が見込み・来年度以降が前年×(1+昇給率)。その他収入に今年度の実績が入る（#1830）", () => {
+    const months = [month("2026-04-30", 400, 30), month("2025-05-31", 100)]
+    const sim = simulateLifePlan({
+        birthYear: 1990,
+        retirementAge: 65,
+        currentYear: 2026,
+        fallbackAssets: 0,
+        ledgerIncome: { previousYearSalary: 1000, months },
+        plan: plan({ endAge: 38, incomes: [{ id: "i1", name: "給与", amount: null, fromAge: 0, toAge: 60, growthRate: 10 }], events: [{ id: "e1", name: "臨時", age: 37, amount: 50 }] }),
+    })
+    // 今年度は4月の実績400に、去年度の5月（今年度にはまだ無い月）100×1.1を足す
+    assert.equal(sim.rows[0].values["income:i1"], 510)
+    assert.equal(sim.rows[1].values["income:i1"], 561)
+    assert.equal(sim.rows[0].values.eventIncome, 30)
+    assert.equal(sim.rows[1].values.eventIncome, 50)
+    assert.equal(sim.lines.find((l) => l.key === "eventIncome")?.label, "その他収入")
+})
+
+test("normalizeLifePlan: 収入の金額 null（実績から）は残し、無い・壊れた値は従来どおり", () => {
+    const p = normalizeLifePlan({ incomes: [{ id: "a", name: "給与", amount: null, startAge: 20, endAge: 60 }, { id: "b", name: "年金", amount: 100, startAge: 65, endAge: 90 }] })
+    assert.equal(p.incomes[0].amount, null)
+    assert.equal(p.incomes[1].amount, 100)
 })
