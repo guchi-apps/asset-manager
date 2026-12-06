@@ -1257,8 +1257,8 @@ function CashflowTable({
                                 "借入金",
                                 <>
                                     {flowRow("期初残高", (_r, i) => prev(i, "loan"))}
-                                    {flowRow("借入", (r) => r.borrowed, { cellKey: "flow:borrowed" })}
-                                    {flowRow("返済（元本）", (r) => r.repaid, { cellKey: "flow:repaid" })}
+                                    {flowRow("借入", (r) => r.borrowed, { past: (p) => p.borrowed, pastKey: "borrowed", cellKey: "flow:borrowed" })}
+                                    {flowRow("返済（元本）", (r) => r.repaid, { past: (p) => p.repaid, pastKey: "repaid", cellKey: "flow:repaid" })}
                                     {flowRow("利息", (r) => r.interest)}
                                     {flowRow("年度末残高", (r) => r.loan, { past: (p) => p.loan, pastKey: "loan", tone: "total", cellKey: "flow:loanEnd" })}
                                 </>
@@ -1268,9 +1268,9 @@ function CashflowTable({
                                 "投資",
                                 <>
                                     {flowRow("期初評価額", (_r, i) => prev(i, "investment"))}
-                                    {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested, { cellKey: "flow:invested" })}
+                                    {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested, { past: (p) => p.invested, pastKey: "invested", cellKey: "flow:invested" })}
                                     {flowRow("投資額（期初評価額＋積立）", (r) => r.investAmount, { fill: "bg-sky-50 dark:bg-sky-950/40" })}
-                                    {flowRow("運用益（損益）", (r) => r.gain, { cellKey: "flow:gain" })}
+                                    {flowRow("運用益（損益）", (r) => r.gain, { past: (p) => p.gain, pastKey: "gain", cellKey: "flow:gain" })}
                                     {flowRow("年度末評価額（投資額＋運用益）", (r) => r.investment, { past: (p) => p.investment, pastKey: "investment", tone: "total", cellKey: "flow:investmentEnd" })}
                                 </>
                             )}
