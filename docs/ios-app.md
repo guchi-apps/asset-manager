@@ -99,7 +99,19 @@ iPhoneのロック画面に置ける1×1（`accessoryCircular`）のウィジェ
 - **データの渡し方**: ログインのCookieは WKWebView の中にしか無く、ウィジェット（別プロセス）は叩けない。
   そこでアプリが WebView 内で `fetch('/api/widget/asset-summary')` を実行し（`WidgetSync.swift`）、JSON のまま
   App Group `group.com.gucchii.assetmanager` の UserDefaults（キー `assetSummary`）へ保存して `reloadTimelines` する。
-  ウィジェットは `AssetSummaryShared.load()` で読む。**更新はアプリを開いたとき**（画面の読み込み完了・前面復帰。前回の試行から5分以内は取り直さない）
+  ウィジェットは `AssetSummaryShared.load()` で読む。**更新はアプリを開いたとき**（画面の読み込み完了・前面復帰。前回の**成功**から5分以内は取り直さない）
+- **取得中に画面が切り替わると `fetch` は中断される**（#1808）。ウィジェットのタップで前面へ戻ると、前面復帰の取得と
+  ディープリンク（`/`）の読み込みが重なり、取得は `TypeError: Load failed` で落ちる。以前は「試行」から5分を数え、
+  実行中に来た読み込み完了時の依頼も捨てていたため、ウィジェットからアプリを開くたびに取得が失敗し、ウィジェットは
+  「アプリを開くと資産を表示します」のままだった。いまは間隔を成功から数え、実行中に来た依頼があれば失敗後に1回だけ取り直す。
+  WebView内で実行する取得（`callAsyncJavaScript`）を足すときは、ページの切り替えで中断される前提で書く
+- **シミュレーターでの確かめ方**（#1808）: Macで `ios/` を一時ディレクトリへ複製し、`AppConfig.baseURL` を
+  `ssh -R` で転送したsubpcの開発サーバー（`http://localhost:<ポート>/`）へ、`Info-URLTypes.plist` に
+  `NSAllowsArbitraryLoads` を足し、`startIfNeeded` で開発用ログインのCookie（`asset-manager-dev-auth`）を
+  `httpCookieStore` へ入れてから読み込む。`CODE_SIGN_IDENTITY=-` でシミュレーター向けにビルドすれば App Group も使え、
+  保存結果は `xcrun simctl get_app_container <端末> com.gucchii.assetmanager group.com.gucchii.assetmanager` 配下の
+  `Library/Preferences/group.com.gucchii.assetmanager.plist` で見られる。`xcrun simctl openurl` は確認ダイアログを出し、
+  閉じるまでアプリが前面（active）にならないので、前面復帰は `simctl launch` で他のアプリと行き来して作る
 - **取れなかったとき**: 未ログイン・307・503・通信不達では保存済みの値を消さない。ウィジェットの「取得 12/06 14:20」は
   評価額の取得時刻で、24時間以上古いと橙色（Web版 `isStale` と同じ）
 - **サーバー**: `lib/widget-asset-summary.ts` がホームと同じ入力（`homeBreakdownItems`：トップレベル＋中身の無い口座）から
