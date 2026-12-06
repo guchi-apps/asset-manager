@@ -123,6 +123,7 @@ import {
 } from "@/lib/ledger-input"
 import { normalizePeriodMode, type LedgerPeriodMode } from "@/lib/ledger-period"
 import { loadLedgerSummary, type LedgerSummaryPageData } from "@/lib/ledger-summary-service"
+import { loadCategoryDetail, type CategoryDetail } from "@/lib/ledger-category-detail-service"
 import { loadHouseholdAnalysis,type AnalysisUnit, type HouseholdAnalysis } from "@/lib/ledger-analysis-service"
 import {
     deleteOffsettingAdjustmentPairs,
@@ -1091,6 +1092,14 @@ export async function getHouseholdAnalysis(
     const userId = await getCurrentUserId()
     if (!userId) return null
     return loadHouseholdAnalysis(userId, offset, excludeWork === true, unit)
+}
+
+/** 家計簿「カテゴリ」タブの詳細（#1757）。`topKey` は大分類の id か未分類の "none" */
+export async function getCategoryDetail(topKey: string, kind: "expense" | "income"): Promise<CategoryDetail | null> {
+    const userId = await getCurrentUserId()
+    if (!userId) return null
+    if (typeof topKey !== "string" || !/^(\d+|none)$/.test(topKey)) return null
+    return loadCategoryDetail(userId, topKey, kind === "income" ? "income" : "expense")
 }
 
 /* レシート・メールを家計簿へ（Issue #818） */
