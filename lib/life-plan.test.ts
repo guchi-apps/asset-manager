@@ -483,3 +483,53 @@ test("yearEndActuals: 今年より前の各年の最後の期間の値を、古�
         [[2022, 3, 10, 5, 8], [2023, 4, 10, 5, 9], [2024, 5, 10, 5, 10]]
     )
 })
+
+test("simulateLifePlan: 手入力したセルはその年・項目だけ計算値の代わりになり、合計と資産へ反映される", () => {
+    const base = {
+        birthYear: 1990,
+        retirementAge: null,
+        currentYear: 2025,
+        fallbackAssets: null,
+        plan: plan({
+            endAge: 37,
+            currentAssets: 0,
+            incomes: [{ id: "i", name: "給与", amount: 500_000, fromAge: 35, toAge: 37, growthRate: 10 }],
+            expenses: [{ id: "x", name: "生活費", amount: 300_000, fromAge: 0, toAge: 120, inflate: true }],
+        }),
+    }
+    const without = simulateLifePlan(base)
+    // 2026年の給与を 40万円（昇給した計算値 55万円の代わり）、2027年の生活費を 0 円にする
+    const sim = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "income:i": { "2026": 400_000 }, "expense:x": { "2027": 0 } } } })
+    assert.deepEqual(sim.rows.map((r) => r.values["income:i"]), [500_000, 400_000, 605_000])
+    assert.deepEqual(sim.rows.map((r) => r.values["expense:x"]), [300_000, 300_000, 0])
+    assert.equal(sim.rows[0].balance, without.rows[0].balance)
+    assert.equal(sim.rows[1].income, 400_000)
+    // 2026年は収入が15万円少なく、2027年は支出が30万円少ない。期末の資産へ積み上がる
+    assert.equal(sim.rows[2].balance, without.rows[2].balance - 150_000 + 300_000)
+})
+
+test("simulateLifePlan: 住居費を手入力しても住宅ローンの元本返済・残高は計算値のまま", () => {
+    const housing = [{ id: "h", kind: "own" as const, fromAge: 30, toAge: 40, monthlyRent: 0, price: 30_000_000, downPayment: 3_000_000, costRate: 0, loanYears: 30, loanRate: 1, upkeep: 0 }]
+    const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, plan: plan({ endAge: 31, currentAssets: 0, housing }) }
+    const without = simulateLifePlan(base)
+    const sim = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { housing: { "2031": 1_000_000 } } } })
+    assert.equal(sim.rows[1].values.housing, 1_000_000)
+    assert.equal(sim.rows[1].repaid, without.rows[1].repaid)
+    assert.equal(sim.rows[1].loan, without.rows[1].loan)
+})
+
+test("normalizeLifePlan: 手入力のセルは、いまある項目・整数の西暦年・0以上だけ残す", () => {
+    const p = normalizeLifePlan({
+        incomes: [{ id: "i", name: "給与", amount: 1, fromAge: 30, toAge: 60 }],
+        cellOverrides: {
+            "income:i": { "2030": "4000000.4", "20x0": 1, "2030.5": 1, "1800": 1, "2031": -5, "2032": null },
+            "income:gone": { "2030": 1 },
+            housing: { "2030": 1 },
+            "child:c": { "2030": 1 },
+        },
+    })
+    assert.deepEqual(p.cellOverrides, { "income:i": { "2030": 4_000_000, "2031": 0 } })
+    assert.deepEqual(normalizeLifePlan({ cellOverrides: "x" }).cellOverrides, {})
+    // 旧データ（cellOverrides が無い）は空
+    assert.deepEqual(normalizeLifePlan({ endAge: 90 }).cellOverrides, {})
+})
