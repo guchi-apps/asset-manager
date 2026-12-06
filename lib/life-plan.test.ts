@@ -676,3 +676,33 @@ test("normalizeLifePlan: 収入の金額 null（実績から）は残し、無�
     assert.equal(p.incomes[0].amount, null)
     assert.equal(p.incomes[1].amount, 100)
 })
+
+test("simulateLifePlan: 借入・投資・現金の手入力（運用益・積立・年度末）が翌年度へ引き継がれる（#1839）", () => {
+    const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, startActual: { investment: 10_000_000, cash: 1_000_000, loan: 5_000_000 }, plan: plan({ endAge: 32, currentAssets: null, returnRate: 5, annualInvestment: 0 }) }
+    const without = simulateLifePlan(base)
+    assert.equal(without.rows[0].investAmount, 10_000_000)
+    assert.equal(without.rows[0].gain, 500_000)
+    // 運用益を手入力すると、年度末評価額は投資額＋運用益になり、翌年へ引き継がれる
+    const gain = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:gain": { "2030": -1_000_000 }, "flow:invested": { "2030": 600_000 } } } })
+    assert.equal(gain.rows[0].investAmount, 10_600_000)
+    assert.equal(gain.rows[0].investment, 9_600_000)
+    assert.equal(gain.rows[0].cash, 400_000)
+    assert.equal(gain.rows[1].investAmount, 9_600_000)
+    // 返済・借入と年度末残高の手入力は借入残高へ持ち越される
+    const loan = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:repaid": { "2030": 1_000_000 }, "flow:loanEnd": { "2031": 2_000_000 } } } })
+    assert.equal(loan.rows[0].loan, 4_000_000)
+    assert.equal(loan.rows[0].cash, 0)
+    assert.equal(loan.rows[1].loan, 2_000_000)
+    assert.equal(loan.rows[2].loan, 2_000_000)
+    // 現金・投資の年度末の手入力
+    const end = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:cashEnd": { "2030": 3_000_000 }, "flow:investmentEnd": { "2030": 12_000_000 } } } })
+    assert.equal(end.rows[0].cash, 3_000_000)
+    assert.equal(end.rows[0].investment, 12_000_000)
+    assert.equal(end.rows[0].balance, 12_000_000 + 3_000_000 - 5_000_000)
+    assert.equal(end.rows[1].investAmount, 12_000_000)
+})
+
+test("normalizeLifePlan: 借入・投資・現金の行の手入力は残し、積立・運用益・年度末はマイナスも許す（#1839）", () => {
+    const p = normalizeLifePlan({ cellOverrides: { "flow:gain": { "2030": -5 }, "flow:repaid": { "2030": -5 }, "flow:bogus": { "2030": 1 } } })
+    assert.deepEqual(p.cellOverrides, { "flow:gain": { "2030": -5 }, "flow:repaid": { "2030": 0 } })
+})
