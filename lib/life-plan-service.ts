@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { loadHouseholdAnalysis } from "@/lib/ledger-analysis-service"
 import { computeAssetBreakdown, type BreakdownCategory } from "@/lib/asset-breakdown"
-import { aggregateLedgerActuals, normalizeLifePlan, type LedgerCategoryTotal, type AutoActualPoint, type LifePlanData } from "@/lib/life-plan"
+import { aggregateLedgerActuals, fiscalYearOfDay, ledgerYearActual, normalizeLifePlan, type LedgerCategoryTotal, type LedgerYearActual, type AutoActualPoint, type LifePlanData } from "@/lib/life-plan"
 
 /** いまの資産・負債（ホームの内訳と同じ数え方。`computeAssetBreakdown`） */
 export interface LifePlanBalanceSheet {
@@ -31,6 +31,8 @@ export interface LifePlanActuals {
     balance: LifePlanBalanceSheet | null
     /** 家計簿の直近12期間（今の期間を除く）の収入の合計。取引が無ければ null */
     annualIncome: number | null
+    /** 同じ12期間の収入のうち給与（給与＋賞与）。取引が無ければ null（#1812） */
+    annualSalary: number | null
     /** 同じ12期間の支出の合計（特別な支出を除く）。取引が無ければ null */
     annualExpense: number | null
     /** 同じ12期間の支出の大分類ごとの合計（年額）。住居費の実績を出すのに使う */
@@ -44,8 +46,11 @@ export interface LifePlanPageData {
     retirementAge: number | null
     plan: LifePlanData
     actuals: LifePlanActuals
-    /** 今年より前の各年の年末の投資・現金・借入（資産の記録）。古い順（手入力を重ねるのは画面側） */
+    /** 今年度より前の各年度の年度末（3月末）の投資・現金・借入（資産の記録）。古い順（手入力を重ねるのは画面側） */
     pastActuals: AutoActualPoint[]
+    /** 家計簿の年度ごとの収入（給与・一時収入）・支出（今年度を除く。古い順）。実績列に使う */
+    ledgerYears: LedgerYearActual[]
+    /** 今の年度（4月〜翌3月。1〜3月は前の年）。表の列・手入力のキーはこの年度で持つ */
     currentYear: number
 }
 
@@ -79,12 +84,21 @@ export function balanceSheet(items: BreakdownCategory[]): LifePlanBalanceSheet |
     }
 }
 
-export const EMPTY_LEDGER_ACTUALS: Omit<LifePlanActuals, "balance"> = { annualIncome: null, annualExpense: null, expenseByCategory: [], months: 0 }
+export const EMPTY_LEDGER_ACTUALS: Omit<LifePlanActuals, "balance"> = { annualIncome: null, annualSalary: null, annualExpense: null, expenseByCategory: [], months: 0 }
 
 /** 家計簿の直近12期間（今の期間は途中なので除く）の収入・支出と、支出の大分類ごとの合計 */
 export async function loadLedgerActuals(userId: string): Promise<Omit<LifePlanActuals, "balance">> {
     const analysis = await loadHouseholdAnalysis(userId, -1, false, "month")
     return aggregateLedgerActuals(analysis.series.map((p) => p.summary))
+}
+
+/** 家計簿の年度（4月分〜翌3月分）ごとの収入・支出。今の年度は途中なので除く。収入計・支出計は家計簿の収入・支出と一致する（#1812） */
+export async function loadLedgerYearActuals(userId: string): Promise<LedgerYearActual[]> {
+    const analysis = await loadHouseholdAnalysis(userId, 0, false, "year")
+    return analysis.series
+        .filter((p) => p.period.start !== analysis.period.start)
+        .map((p) => ledgerYearActual(fiscalYearOfDay(p.period.start), p.summary))
+        .filter((a) => a.salary !== 0 || a.otherIncome !== 0 || a.expense !== 0)
 }
 
 export async function saveLifePlanRows(

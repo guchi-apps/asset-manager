@@ -138,8 +138,11 @@ export interface LifePlanData {
     pastEntries: Record<string, LifePlanPastEntry>
 }
 
-/** 過去の年の実績の項目。借入は正の値。入れていない項目は含めない */
-export const PAST_ENTRY_KEYS = ["income", "expense", "investment", "cash", "loan"] as const
+/**
+ * 過去の年度の実績の項目。借入は正の値。入れていない項目は含めない。
+ * `salary`（給与＋賞与）と `otherIncome`（一時収入）は #1812 で足した。`income` は収入計を直接入れる口（旧データも読める）
+ */
+export const PAST_ENTRY_KEYS = ["salary", "otherIncome", "income", "expense", "investment", "cash", "loan"] as const
 export type PastEntryKey = (typeof PAST_ENTRY_KEYS)[number]
 export type LifePlanPastEntry = Partial<Record<PastEntryKey, number>>
 
@@ -773,10 +776,43 @@ export function simulateLifePlan(input: SimulateInput): LifePlanSimulation {
     }
 }
 
-/* ---------------- 過去の実績（資産の記録の年末残高） ---------------- */
+/* ---------------- 年度（4月開始・3月締め。#1812） ---------------- */
 
-/** 過去の年末の投資・現金・借入（実績）。キャッシュフロー表に灰色の列で並べる */
+/** 年度の始まりの月。家計簿の年（`lib/ledger-period.ts` の `FISCAL_START_MONTH`）と同じ4月 */
+export const FISCAL_START_MONTH = 4
+
+/** `YYYY-MM-DD`（JST）の日が属する年度。1〜3月は前の年の年度 */
+export function fiscalYearOfDay(day: string): number {
+    const year = Number(day.slice(0, 4))
+    return Number(day.slice(5, 7)) >= FISCAL_START_MONTH ? year : year - 1
+}
+
+/** 家計簿の収入のうち「給与」として数える大分類の名前（賞与を含む。#1812）。名前を変えると一時収入へ回る */
+export const SALARY_CATEGORY_NAMES: readonly string[] = ["給与", "賞与"]
+
+/** 家計簿の年度ごとの収入・支出（実績列に使う）。収入計・支出計は家計簿の収入・支出と一致する（特別な支出を含む） */
+export interface LedgerYearActual {
+    /** 年度（4月分〜翌3月分） */
+    year: number
+    /** 給与＋賞与 */
+    salary: number
+    /** 収入のうち給与・賞与以外 */
+    otherIncome: number
+    /** 支出（特別な支出を含む） */
+    expense: number
+}
+
+/** 家計簿の年度の集計から、給与（給与＋賞与の大分類）・一時収入（それ以外）・支出に分ける */
+export function ledgerYearActual(year: number, summary: { income: number; expense: number; incomeByCategory: readonly { name: string; amount: number }[] }): LedgerYearActual {
+    const salary = summary.incomeByCategory.filter((c) => SALARY_CATEGORY_NAMES.includes(c.name)).reduce((sum, c) => sum + c.amount, 0)
+    return { year, salary, otherIncome: summary.income - salary, expense: summary.expense }
+}
+
+/* ---------------- 過去の実績（資産の記録の年度末残高） ---------------- */
+
+/** 過去の年度末（3月末）の投資・現金・借入（実績）。キャッシュフロー表に灰色の列で並べる */
 export interface LifePlanActualPoint {
+    /** 年度 */
     year: number
     /** 自動集計も手入力も無い項目は null */
     investment: number | null
@@ -784,30 +820,38 @@ export interface LifePlanActualPoint {
     /** 借入（クレジットカード含む）。正の値 */
     loan: number | null
     netWorth: number | null
-    /** 年間の収入・支出。手入力したときだけ値が入る */
+    /** 年度の給与（給与＋賞与）・一時収入・収入計・支出。家計簿の自動集計か手入力。どちらも無ければ null */
+    salary: number | null
+    otherIncome: number | null
     income: number | null
     expense: number | null
     /** 手入力した値を使っている項目 */
     manual: PastEntryKey[]
 }
 
-/** 資産の記録から集計した年末の値（手入力を重ねる前） */
-export type AutoActualPoint = Omit<LifePlanActualPoint, "income" | "expense" | "manual">
+/** 資産の記録から集計した年度末の値（手入力を重ねる前） */
+export type AutoActualPoint = Pick<LifePlanActualPoint, "year" | "investment" | "cash" | "loan" | "netWorth">
 
-/** 資産の記録の年末残高（自動集計）に、手入力した過去の実績を重ねる。手入力のある年は記録が無くても列に出す */
+/**
+ * 資産の記録の年度末残高・家計簿の年度集計（自動）に、手入力した過去の実績を重ねる。
+ * 手入力のある年度は記録が無くても列に出す。`currentYear` は今の年度で、それより前だけ出す。
+ * 収入計は、手入力の `income` があればそれ、無ければ給与＋一時収入（どちらか一方でもあれば）。
+ */
 export function mergePastActuals(
     auto: readonly AutoActualPoint[],
     entries: LifePlanData["pastEntries"],
     currentYear: number,
-    maxYears: number = 3
+    maxYears: number = 3,
+    ledger: readonly LedgerYearActual[] = []
 ): LifePlanActualPoint[] {
-    const years = new Set<number>(auto.filter((a) => a.year < currentYear).map((a) => a.year))
+    const years = new Set<number>([...auto.map((a) => a.year), ...ledger.map((l) => l.year)].filter((y) => y < currentYear))
     for (const y of Object.keys(entries)) if (Number(y) < currentYear) years.add(Number(y))
     return [...years]
         .sort((a, b) => a - b)
         .slice(-maxYears)
         .map((year) => {
             const a = auto.find((p) => p.year === year)
+            const l = ledger.find((p) => p.year === year)
             const e = entries[String(year)] ?? {}
             const manual = PAST_ENTRY_KEYS.filter((k) => e[k] != null)
             const investment = e.investment ?? a?.investment ?? null
@@ -816,23 +860,31 @@ export function mergePastActuals(
             const balanceEdited = e.investment != null || e.cash != null || e.loan != null
             // 残高を手で変えたときは、3つがそろったときだけ純資産を出し直す（記録の純資産とずれるため）
             const netWorth = balanceEdited ? (investment != null && cash != null && loan != null ? investment + cash - loan : null) : (a?.netWorth ?? null)
-            return { year, investment, cash, loan, netWorth, income: e.income ?? null, expense: e.expense ?? null, manual }
+            const salary = e.salary ?? l?.salary ?? null
+            const otherIncome = e.otherIncome ?? l?.otherIncome ?? null
+            const income = e.income ?? (salary != null || otherIncome != null ? (salary ?? 0) + (otherIncome ?? 0) : null)
+            return { year, investment, cash, loan, netWorth, salary, otherIncome, income, expense: e.expense ?? l?.expense ?? null, manual }
         })
 }
 
-/** 資産の内訳の月次推移から、今年より前の各年の年末の値を最大 `maxYears` 年ぶん（古い順）取り出す */
+/**
+ * 資産の内訳の月次推移（`end` は期間の終了日）から、今年度より前の各年度の年度末（3月分の期間）の値を
+ * 最大 `maxYears` 年度ぶん（古い順）取り出す。年度は期間の終了日の月で決め、1〜3月は前の年の年度（#1812）。
+ * 資産の期間は常に給料日区切りなので、家計簿が暦月のときは締め日が給料日のぶんだけずれうる
+ */
 export function yearEndActuals(
-    points: readonly { year: number; isCurrent: boolean; values: { investment: number; emergency: number; savings: number; living: number; liability: number; creditCard: number }; netWorth: number }[],
+    points: readonly { end: string; isCurrent: boolean; values: { investment: number; emergency: number; savings: number; living: number; liability: number; creditCard: number }; netWorth: number }[],
     currentYear: number,
     maxYears: number = 3
 ): AutoActualPoint[] {
     const byYear = new Map<number, AutoActualPoint>()
     for (const p of points) {
-        if (p.isCurrent || p.year >= currentYear) continue
+        const year = fiscalYearOfDay(p.end)
+        if (p.isCurrent || year >= currentYear) continue
         const v = p.values
-        // 同じ年は後ろ（期間末が遅い）の点で上書きする
-        byYear.set(p.year, {
-            year: p.year,
+        // 同じ年度は後ろ（期間末が遅い＝3月分）の点で上書きする
+        byYear.set(year, {
+            year,
             investment: Math.round(v.investment),
             cash: Math.round(v.emergency + v.savings + v.living),
             loan: Math.round(v.liability + v.creditCard),
@@ -855,6 +907,8 @@ export interface LedgerCategoryTotal {
 export interface LedgerPeriodTotals {
     income: number
     expense: number
+    /** 収入の大分類ごとの金額。あれば給与（給与＋賞与）を分けて出す（#1812） */
+    incomeByCategory?: readonly { name: string; amount: number }[]
     /** 特別な支出（実績の支出からは除く） */
     expenseSpecial: number
     expenseByCategory: readonly LedgerCategoryTotal[]
@@ -868,12 +922,14 @@ export interface LedgerPeriodTotals {
  */
 export function aggregateLedgerActuals(periods: readonly LedgerPeriodTotals[]): {
     annualIncome: number | null
+    /** 収入のうち給与（給与＋賞与）の年額。収入の大分類が渡されていなければ null */
+    annualSalary: number | null
     annualExpense: number | null
     expenseByCategory: LedgerCategoryTotal[]
     months: number
 } {
     const used = periods.filter((p) => p.income !== 0 || p.expense !== 0)
-    if (used.length === 0) return { annualIncome: null, annualExpense: null, expenseByCategory: [], months: 0 }
+    if (used.length === 0) return { annualIncome: null, annualSalary: null, annualExpense: null, expenseByCategory: [], months: 0 }
     const scale = periods.length / used.length
     const income = used.reduce((sum, p) => sum + p.income, 0)
     const expense = used.reduce((sum, p) => sum + p.expense - p.expenseSpecial, 0)
@@ -897,7 +953,14 @@ export function aggregateLedgerActuals(periods: readonly LedgerPeriodTotals[]): 
         .map((c) => ({ ...c, amount: Math.round(c.amount * scale) }))
         .filter((c) => c.amount !== 0)
         .sort((a, b) => b.amount - a.amount)
-    return { annualIncome: Math.round(income * scale), annualExpense: Math.round(expense * scale), expenseByCategory, months: used.length }
+    const salary = used.reduce((sum, p) => sum + (p.incomeByCategory ?? []).filter((c) => SALARY_CATEGORY_NAMES.includes(c.name)).reduce((acc, c) => acc + c.amount, 0), 0)
+    return {
+        annualIncome: Math.round(income * scale),
+        annualSalary: used.some((p) => p.incomeByCategory) ? Math.round(salary * scale) : null,
+        annualExpense: Math.round(expense * scale),
+        expenseByCategory,
+        months: used.length,
+    }
 }
 
 /** 住居費とみなす大分類。指定が無ければ名前に「住」を含む大分類 */
@@ -919,7 +982,7 @@ export function splitActualExpense(
 }
 
 /** 計画の1年目を、実績と並べる区分（収入・生活費とその他・住居費）に分ける */
-export function firstYearBreakdown(sim: LifePlanSimulation): { income: number; living: number; housing: number } | null {
+export function firstYearBreakdown(sim: LifePlanSimulation): { income: number; otherIncome: number; living: number; housing: number } | null {
     const row = sim.rows[0]
     if (!row) return null
     let income = 0
@@ -930,7 +993,7 @@ export function firstYearBreakdown(sim: LifePlanSimulation): { income: number; l
         if (line.group === "income") income += value
         else living += value
     }
-    return { income, living, housing: row.values.housing ?? 0 }
+    return { income, otherIncome: row.values.eventIncome ?? 0, living, housing: row.values.housing ?? 0 }
 }
 
 /* ---------------- 表示 ---------------- */
