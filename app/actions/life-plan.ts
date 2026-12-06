@@ -35,7 +35,7 @@ export async function getLifePlanPageData(): Promise<LifePlanPageData | null> {
     return {
         ...saved,
         actuals: { balance: balanceSheet(items), ...ledger },
-        pastActuals: yearEndActuals(trend, currentYear),
+        pastActuals: yearEndActuals(trend, currentYear, 10),
         currentYear,
     }
 }
