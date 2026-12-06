@@ -109,7 +109,7 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { paylo
     return (
         <div className="min-w-44 rounded-md border bg-background px-2.5 py-1.5 text-xs shadow-md tabular-nums">
             <div className="text-muted-foreground">
-                {p.year}年（{p.age}歳）
+                {p.year}年度（{p.age}歳）
             </div>
             <div className="flex justify-between gap-4">
                 <span>収入</span>
@@ -120,7 +120,7 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { paylo
                 <span>{formatManYen(p.支出)}</span>
             </div>
             <div className="flex justify-between gap-4 font-medium">
-                <span>年末資産</span>
+                <span>年度末資産</span>
                 <span className={cn(p.資産残高 < 0 && "text-destructive")}>{formatManYen(p.資産残高)}</span>
             </div>
             {p.events.length > 0 && <div className="mt-1 text-muted-foreground">{p.events.join("・")}</div>}
@@ -255,7 +255,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     const [cellTarget, setCellTarget] = React.useState<CellTarget | null>(null)
     const [pastTarget, setPastTarget] = React.useState<PastTarget | null>(null)
     // 資産の記録の自動集計に、手入力した過去の実績を重ねる
-    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear), [data.pastActuals, plan.pastEntries, currentYear])
+    const past = React.useMemo(() => mergePastActuals(data.pastActuals, plan.pastEntries, currentYear, 3, data.ledgerYears), [data.pastActuals, data.ledgerYears, plan.pastEntries, currentYear])
 
     const persist = async (next: { birthYear?: number | null; retirementAge?: number | null; plan?: LifePlanData }): Promise<boolean> => {
         const input = {
@@ -383,7 +383,13 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     /** 過去の実績の列を押して、その年の実績を入れる */
     const editPast = (year: number) => {
         const auto = data.pastActuals.find((p) => p.year === year)
-        setPastTarget({ year, auto: auto ? { investment: auto.investment, cash: auto.cash, loan: auto.loan } : null, entry: plan.pastEntries[String(year)] ?? {} })
+        const ledger = data.ledgerYears.find((p) => p.year === year)
+        setPastTarget({
+            year,
+            auto: auto ? { investment: auto.investment, cash: auto.cash, loan: auto.loan } : null,
+            ledger: ledger ? { salary: ledger.salary, otherIncome: ledger.otherIncome, expense: ledger.expense } : null,
+            entry: plan.pastEntries[String(year)] ?? {},
+        })
     }
     const savePast = (year: number, entry: LifePlanPastEntry) => {
         const pastEntries = { ...plan.pastEntries }
@@ -418,7 +424,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     <Kpi
                         label={retirementAge != null ? `退職時（${retirementAge}歳）の資産` : "退職時の資産"}
                         value={sim.atRetirement ? formatManYen(sim.atRetirement.balance) : "—"}
-                        sub={sim.atRetirement ? `${sim.atRetirement.year}年末` : retirementAge == null ? "退職年齢が未設定です" : "試算の範囲外です"}
+                        sub={sim.atRetirement ? `${sim.atRetirement.year}年度末` : retirementAge == null ? "退職年齢が未設定です" : "試算の範囲外です"}
                         warn={(sim.atRetirement?.balance ?? 0) < 0}
                     />
                     <Kpi label="資産のピーク" value={sim.peak ? formatManYen(sim.peak.balance) : "—"} sub={sim.peak ? `${sim.peak.age}歳（${sim.peak.year}年）` : undefined} />
@@ -460,7 +466,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
                 {sim ? (
-                    <SectionCard title="生涯の収支と資産残高" description="棒は年ごとの収入・支出（イベント込み）、線は年末の資産。● はイベントのある年" className={cn(panelHidden("table"))}>
+                    <SectionCard title="生涯の収支と資産残高" description="棒は年度ごとの収入・支出（イベント込み）、線は年度末（3月末）の資産。● はイベントのある年" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
                             <div className="h-64 md:h-80">
                                 <ResponsiveContainer width="100%" height="100%">
@@ -785,7 +791,12 @@ function ActualCard({
     const first = sim ? firstYearBreakdown(sim) : null
     const actualSaving = actuals.annualIncome != null && actuals.annualExpense != null ? actuals.annualIncome - actuals.annualExpense : null
     const compare: { label: string; actual: number | null; planned: number | null }[] = [
-        { label: "収入", actual: actuals.annualIncome, planned: first?.income ?? null },
+        ...(actuals.annualSalary != null
+            ? [
+                  { label: "給与（賞与込み）", actual: actuals.annualSalary, planned: first?.income ?? null },
+                  { label: "一時収入", actual: (actuals.annualIncome ?? 0) - actuals.annualSalary, planned: first?.otherIncome ?? null },
+              ]
+            : [{ label: "収入", actual: actuals.annualIncome, planned: (first?.income ?? 0) + (first?.otherIncome ?? 0) }]),
         { label: "生活費・その他（子ども含む）", actual: actualSplit.living, planned: first?.living ?? null },
         { label: "住居費", actual: actualSplit.housing, planned: first?.housing ?? null },
         { label: "年間の貯蓄額", actual: actualSaving, planned: first ? first.income - first.living - first.housing : null },
@@ -828,7 +839,7 @@ function ActualCard({
                     <tr className="text-muted-foreground">
                         <th className="py-1 text-left font-normal">年額</th>
                         <th className="py-1 text-right font-normal">実績</th>
-                        <th className="py-1 text-right font-normal">計画（{currentYear}年）</th>
+                        <th className="py-1 text-right font-normal">計画（{currentYear}年度）</th>
                         <th className="py-1 text-right font-normal">差</th>
                     </tr>
                 </thead>
@@ -845,7 +856,7 @@ function ActualCard({
             </table>
             <p className="mt-1.5 text-[11px] text-muted-foreground">
                 差は計画−実績。住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("・")}」` : "住居費のカテゴリ（未設定）"}
-                を数え、生活費は特別な支出・住居費を除いた額です{actualMonths}
+                を数え、生活費は特別な支出・住居費を除いた通常の支出です（キャッシュフロー表の実績列の支出は、家計簿と同じく特別な支出を含みます）{actualMonths}
             </p>
         </SectionCard>
     )
@@ -865,7 +876,7 @@ function CashflowTable({
     onDownload,
 }: {
     sim: LifePlanSimulation
-    /** 今年より前の年末の実績（古い順）。灰色の列で並べる */
+    /** 今年度より前の年度末（3月末）の実績（古い順）。灰色の列で並べる */
     past: LifePlanActualPoint[]
     childNames: string[]
     retirementAge: number | null
@@ -873,9 +884,9 @@ function CashflowTable({
     onEditLine: (key: string) => void
     /** セルを押したとき（項目キー・項目名・行の位置） */
     onEditCell: (key: string, label: string, rowIndex: number) => void
-    /** 過去の実績の列を押したとき（西暦年） */
+    /** 過去の実績の列を押したとき（年度） */
     onEditPast: (year: number) => void
-    /** 手入力したセル（項目キー → 西暦年 → 円） */
+    /** 手入力したセル（項目キー → 年度 → 円） */
     overrides: LifePlanData["cellOverrides"]
     onDownload: () => void
 }) {
@@ -895,7 +906,7 @@ function CashflowTable({
                         <button
                             type="button"
                             className={cn("w-full px-2 py-1 text-right hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
-                            aria-label={`${p.year}年の実績を入力${manual ? "（手入力済み）" : ""}`}
+                            aria-label={`${p.year}年度の実績を入力${manual ? "（手入力済み）" : ""}`}
                             onClick={() => onEditPast(p.year)}
                         >
                             {v == null ? "" : manCell(v)}
@@ -959,7 +970,7 @@ function CashflowTable({
                     line.label
                 )}
             </th>
-            {pastCells()}
+            {line.key === "eventIncome" ? pastCells((p) => p.otherIncome, "otherIncome") : pastCells()}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
                 const manual = overrides[line.key]?.[String(r.year)] != null
@@ -969,7 +980,7 @@ function CashflowTable({
                             <button
                                 type="button"
                                 className={cn("w-full px-2 py-1 text-right hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", manual && "font-semibold text-orange-700 underline decoration-dotted underline-offset-2 dark:text-orange-400")}
-                                aria-label={`${line.label} ${r.year}年の金額を入力${manual ? "（手入力済み）" : ""}`}
+                                aria-label={`${line.label} ${r.year}年度の金額を入力${manual ? "（手入力済み）" : ""}`}
                                 onClick={() => onEditCell(line.key, line.label, i)}
                             >
                                 {manCell(v)}
@@ -1009,7 +1020,7 @@ function CashflowTable({
     return (
         <SectionCard
             title="キャッシュフロー表"
-            description="単位：万円。項目名を押すと項目の編集、数値を押すとその年だけの金額を変えられます（手入力した値はオレンジ色）。灰色の「実績」の列を押すと、過去の年の実績を入力できます。左右にスクロールすると最後の年まで続きます"
+            description="単位：万円。年度は4月〜翌3月で、期末は3月末です。項目名を押すと項目の編集、数値を押すとその年度だけの金額を変えられます（手入力した値はオレンジ色）。灰色の「実績」の列は家計簿と資産の記録から自動で入り、押すと過去の年度の実績を入力できます（実績の支出は特別な支出を含みます）。左右にスクロールすると最後の年度まで続きます"
             className={className}
             action={
                 <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs max-md:hidden" onClick={onDownload}>
@@ -1026,19 +1037,19 @@ function CashflowTable({
                         <thead className="text-muted-foreground">
                             <tr>
                                 <th scope="col" className={cn(stick, "bg-muted/60 px-2 py-1 font-normal")}>
-                                    年
+                                    年度（4月〜3月）
                                 </th>
                                 {past.map((p) => (
                                     <th key={`past-${p.year}`} scope="col" className={cn("px-2 py-1 text-right font-normal", pastClass)}>
-                                        <button type="button" className="underline-offset-2 hover:underline" onClick={() => onEditPast(p.year)} aria-label={`${p.year}年の実績を入力`}>
-                                            {p.year}
+                                        <button type="button" className="underline-offset-2 hover:underline" onClick={() => onEditPast(p.year)} aria-label={`${p.year}年度の実績を入力`}>
+                                            {p.year}年度
                                             <span className="ml-1 text-[10px]">実績</span>
                                         </button>
                                     </th>
                                 ))}
                                 {rows.map((r, i) => (
                                     <th key={r.age} scope="col" className={cn("bg-muted/30 px-2 py-1 text-right font-normal", colClass(r.age, i))}>
-                                        {r.year}
+                                        {r.year}年度
                                     </th>
                                 ))}
                             </tr>
@@ -1087,6 +1098,7 @@ function CashflowTable({
                         </thead>
                         <tbody>
                             {section("収入")}
+                            {past.length > 0 && flowRow("給与（実績・給与＋賞与）", () => 0, { past: (p) => p.salary, pastKey: "salary", blankFuture: true })}
                             {lines.filter((l) => l.group === "income").map(lineRow)}
                             {totalRow("収入計", (r) => r.income, "sum", (p) => p.income, "income")}
                             {section("支出")}
@@ -1101,7 +1113,7 @@ function CashflowTable({
                                     {flowRow("借入（住宅購入）", (r) => r.borrowed)}
                                     {flowRow("返済（元本）", (r) => r.repaid)}
                                     {flowRow("住宅ローンの利息（住居費に含む）", (r) => r.interest)}
-                                    {flowRow("期末残高", (r) => r.loan, { past: (p) => p.loan, pastKey: "loan", tone: "total" })}
+                                    {flowRow("年度末残高", (r) => r.loan, { past: (p) => p.loan, pastKey: "loan", tone: "total" })}
                                 </>
                             )}
                             {block(
@@ -1111,7 +1123,7 @@ function CashflowTable({
                                     {flowRow("期初評価額", (_r, i) => prev(i, "investment"))}
                                     {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested)}
                                     {flowRow("運用益", (r) => r.gain)}
-                                    {flowRow("期末評価額", (r) => r.investment, { past: (p) => p.investment, pastKey: "investment", tone: "total" })}
+                                    {flowRow("年度末評価額", (r) => r.investment, { past: (p) => p.investment, pastKey: "investment", tone: "total" })}
                                 </>
                             )}
                             {block(
@@ -1122,7 +1134,7 @@ function CashflowTable({
                                     {flowRow("年間収支", (r) => r.income - r.expense)}
                                     {flowRow("投資へ積立", (r) => -r.invested)}
                                     {flowRow("借入の元本返済", (r) => -r.repaid)}
-                                    {flowRow("期末", (r) => r.cash, { past: (p) => p.cash, pastKey: "cash", tone: "total" })}
+                                    {flowRow("年度末", (r) => r.cash, { past: (p) => p.cash, pastKey: "cash", tone: "total" })}
                                 </>
                             )}
                             {block(
@@ -1130,8 +1142,8 @@ function CashflowTable({
                                 "純資産（投資＋現金−借入）",
                                 <>
                                     {flowRow("期初", (_r, i) => prev(i, "balance"))}
-                                    {flowRow("期末（推定）", (r) => r.balance, { tone: "total", fill: "bg-indigo-50 dark:bg-indigo-950/60" })}
-                                    {flowRow("期末（実績）", () => 0, { past: (p) => p.netWorth, blankFuture: true })}
+                                    {flowRow("年度末（推定）", (r) => r.balance, { tone: "total", fill: "bg-indigo-50 dark:bg-indigo-950/60" })}
+                                    {flowRow("年度末（実績）", () => 0, { past: (p) => p.netWorth, blankFuture: true })}
                                 </>
                             )}
                         </tbody>

@@ -16,6 +16,8 @@ import {
     simulateLifePlan,
     resolveStart,
     yearEndActuals,
+    fiscalYearOfDay,
+    ledgerYearActual,
     splitActualExpense,
     yenToManInput,
     type LifePlanChild,
@@ -337,7 +339,7 @@ test("firstYearBreakdown: 1年目を収入・生活費とその他（子ども�
             events: [{ id: "e", name: "車", age: 40, amount: -1_000_000 }],
         }),
     })
-    assert.deepEqual(firstYearBreakdown(sim), { income: 5_000_000, living: 2_000_000 + 700_000 + 170_000, housing: 1_200_000 })
+    assert.deepEqual(firstYearBreakdown(sim), { income: 5_000_000, otherIncome: 0, living: 2_000_000 + 700_000 + 170_000, housing: 1_200_000 })
 })
 
 test("aggregateLedgerActuals: 大分類別の額からも特別な支出を除く（住居費の特別な支出を二重に引かない）", () => {
@@ -381,7 +383,7 @@ test("aggregateLedgerActuals: 取引の無い期間を除いて年額にそろ�
         { id: 1, name: "食費", amount: 600_000 },
         { id: 2, name: "住まい", amount: 400_000 },
     ])
-    assert.deepEqual(aggregateLedgerActuals([empty]), { annualIncome: null, annualExpense: null, expenseByCategory: [], months: 0 })
+    assert.deepEqual(aggregateLedgerActuals([empty]), { annualIncome: null, annualSalary: null, annualExpense: null, expenseByCategory: [], months: 0 })
 })
 
 test("simulateLifePlan: 住宅ローンの元本は支出に入れず、借入の残高と返済に出る（純資産は購入年に元本ぶん下がり、返済では動かない）", () => {
@@ -475,14 +477,46 @@ test("resolveStart: 実績はそのまま、入力した純資産は実績の投
     assert.deepEqual(resolveStart({ currentAssets: null }, 800_000, null), { investment: 800_000, cash: 0, loan: 0 })
 })
 
-test("yearEndActuals: 今年より前の各年の最後の期間の値を、古い順に最大3年ぶん返す", () => {
+test("yearEndActuals: 年度（4月〜3月）ごとの最後の期間（3月分）の値を、古い順に最大3年度ぶん返す", () => {
     const v = (investment: number, cash: number, loan: number) => ({ investment, emergency: cash, savings: 0, living: 0, liability: loan, creditCard: 0 })
-    const pt = (year: number, isCurrent: boolean, investment: number) => ({ year, isCurrent, values: v(investment, 10, 5), netWorth: investment + 5 })
-    const points = [pt(2021, false, 1), pt(2022, false, 2), pt(2022, false, 3), pt(2023, false, 4), pt(2024, false, 5), pt(2025, false, 6), pt(2025, true, 7)]
+    const pt = (end: string, isCurrent: boolean, investment: number) => ({ end, isCurrent, values: v(investment, 10, 5), netWorth: investment + 5 })
+    const points = [
+        pt("2021-03-31", false, 1), // 2020年度末
+        pt("2022-02-24", false, 99), // 2021年度の途中。同じ年度は後ろの点で上書き
+        pt("2022-03-24", false, 2), // 2021年度の3月分（給料日区切り）
+        pt("2022-04-24", false, 3), // 2022年度の始まり。2021年度には入らない
+        pt("2023-03-31", false, 4),
+        pt("2024-03-31", false, 5),
+        pt("2025-03-31", false, 6),
+        pt("2025-12-31", false, 7), // 2025年度の途中
+        pt("2026-03-31", true, 8),
+    ]
+    // 今年度が2025なら、2025年度は過去に入れず、4月以降の点は次の年度へ数える
     assert.deepEqual(
-        yearEndActuals(points, 2025).map((p) => [p.year, p.investment, p.cash, p.loan, p.netWorth]),
-        [[2022, 3, 10, 5, 8], [2023, 4, 10, 5, 9], [2024, 5, 10, 5, 10]]
+        yearEndActuals(points, 2025).map((p) => [p.year, p.investment]),
+        [[2022, 4], [2023, 5], [2024, 6]]
     )
+})
+
+test("fiscalYearOfDay: 1〜3月は前の年の年度", () => {
+    assert.equal(fiscalYearOfDay("2026-03-31"), 2025)
+    assert.equal(fiscalYearOfDay("2026-04-01"), 2026)
+    assert.equal(fiscalYearOfDay("2026-12-06"), 2026)
+    assert.equal(fiscalYearOfDay("2027-01-01"), 2026)
+})
+
+test("ledgerYearActual: 給与（給与＋賞与）と、それ以外の一時収入に分ける", () => {
+    const summary = { income: 700, expense: 400, incomeByCategory: [{ name: "給与", amount: 500 }, { name: "賞与", amount: 120 }, { name: "副業", amount: 80 }] }
+    assert.deepEqual(ledgerYearActual(2025, summary), { year: 2025, salary: 620, otherIncome: 80, expense: 400 })
+})
+
+test("mergePastActuals: 家計簿の年度集計を自動の値にし、手入力が優先。収入計は給与＋一時収入（家計簿の収入と一致）", () => {
+    const ledger = [{ year: 2024, salary: 620, otherIncome: 80, expense: 400 }]
+    const [auto] = mergePastActuals([], {}, 2026, 3, ledger)
+    assert.deepEqual([auto.salary, auto.otherIncome, auto.income, auto.expense, auto.manual.length], [620, 80, 700, 400, 0])
+    const [manual] = mergePastActuals([], { "2024": { salary: 600 } }, 2026, 3, ledger)
+    assert.deepEqual([manual.salary, manual.income, manual.manual.join()], [600, 680, "salary"])
+    assert.equal(mergePastActuals([], { "2024": { income: 1 } }, 2026, 3, ledger)[0].income, 1)
 })
 
 test("mergePastActuals: 手入力は自動集計より優先し、記録の無い年も列に出す", () => {
