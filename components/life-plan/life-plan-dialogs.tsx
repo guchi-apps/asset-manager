@@ -17,6 +17,7 @@ import {
     CHILD_STAGE_LABELS,
     CHILD_STAGES,
     childStageEstimate,
+    allowsNegativeCell,
     formatManYen,
     LIFE_PLAN_LIMITS,
     manToYen,
@@ -1124,7 +1125,8 @@ export function CellDialog({ target, onClose, onSave }: { target: CellTarget | n
     const submit = () => {
         if (value.trim() === "") return void save(null)
         const yen = manToYen(value)
-        if (yen == null || yen < 0) return void fail("金額は0以上の数字（万円）で入力してください")
+        const negative = target != null && allowsNegativeCell(target.lineKey)
+        if (yen == null || (yen < 0 && !negative)) return void fail(negative ? "金額は数字（万円）で入力してください" : "金額は0以上の数字（万円）で入力してください")
         void save(yen)
     }
     return (
@@ -1136,7 +1138,15 @@ export function CellDialog({ target, onClose, onSave }: { target: CellTarget | n
                     </DialogTitle>
                     <DialogDescription>この年だけの金額を入れます。空にして保存すると計算値{target ? `（${formatManYen(target.computed)}）` : ""}に戻ります</DialogDescription>
                 </DialogHeader>
-                <Field label="金額" hint={target?.lineKey === "housing" ? "住宅ローンの元本返済・借入残高は計算どおりで、置き換わるのは住居費の支出額だけです" : "昇給・物価連動は掛けず、入れた額のまま使います"}>
+                <Field label="金額" hint={
+                        target?.lineKey === "housing"
+                            ? "住宅ローンの元本返済・借入残高は計算どおりで、置き換わるのは住居費の支出額だけです"
+                            : target?.lineKey.startsWith("flow:")
+                              ? target.lineKey.endsWith("End")
+                                  ? "入れた額をその年度末の残高にして、翌年度の期初へ引き継ぎます"
+                                  : "入れた額をその年度の値として使い、年度末の残高へ反映します"
+                              : "昇給・物価連動は掛けず、入れた額のまま使います"
+                    }>
                     <NumberInput value={value} onChange={setValue} suffix="万円" decimal ariaLabel="金額（万円）" />
                 </Field>
                 <DialogFooter className="gap-2">
