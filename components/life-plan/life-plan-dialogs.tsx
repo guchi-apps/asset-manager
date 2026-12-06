@@ -426,6 +426,7 @@ export function IncomeDialog({
     onDelete: (id: string) => Promise<boolean>
 }) {
     const [name, setName] = React.useState("")
+    const [useActual, setUseActual] = React.useState(false)
     const [amount, setAmount] = React.useState("")
     const [fromAge, setFromAge] = React.useState("")
     const [toAge, setToAge] = React.useState("")
@@ -434,7 +435,8 @@ export function IncomeDialog({
     React.useEffect(() => {
         if (target === undefined) return
         setName(target?.name ?? "")
-        setAmount(target ? yenToManInput(target.amount) : "")
+        setUseActual(target != null && target.amount == null)
+        setAmount(target?.amount != null ? yenToManInput(target.amount) : "")
         setFromAge(String(target?.fromAge ?? defaultFromAge))
         setToAge(String(target?.toAge ?? defaultToAge))
         setGrowth(String(target?.growthRate ?? 0))
@@ -442,12 +444,12 @@ export function IncomeDialog({
 
     const save = async () => {
         const trimmed = name.trim()
-        const yen = manToYen(amount)
+        const yen = useActual ? null : manToYen(amount)
         const from = parseInteger(fromAge)
         const to = parseInteger(toAge)
         const rate = parseRate(growth) ?? 0
         if (!trimmed) return fail("名前を入力してください")
-        if (yen == null || yen < 0) return fail("年額は0以上の数字で入力してください")
+        if (!useActual && (yen == null || yen < 0)) return fail("年額は0以上の数字で入力してください")
         const ageError = validAgeRange(from, to)
         if (ageError) return fail(ageError)
         if (Number.isNaN(rate) || rate < LIFE_PLAN_LIMITS.minRate || rate > LIFE_PLAN_LIMITS.maxRate) {
@@ -472,13 +474,22 @@ export function IncomeDialog({
                 <Field label="名前" className="col-span-2">
                     <Input value={name} maxLength={LIFE_PLAN_LIMITS.maxNameLength} onChange={(e) => setName(e.target.value)} placeholder="例: 給与（手取り）" className="h-9" />
                 </Field>
-                <Field
-                    label="年額（始まった年。今年より前から続くなら今年の額）"
-                    className="col-span-2"
-                    hint={actualAnnual != null ? <ActualLink label={`直近12か月の家計簿の収入: 年 ${formatManYen(actualAnnual)}`} onUse={() => setAmount(yenToManInput(actualAnnual))} /> : undefined}
-                >
-                    <NumberInput value={amount} onChange={setAmount} suffix="万円/年" decimal />
-                </Field>
+                <label className="col-span-2 flex items-center justify-between gap-3 text-sm">
+                    <span className="flex flex-col">
+                        家計簿の給与の実績から計算する
+                        <span className="text-[11px] text-muted-foreground">今年度は今年の実績からの見込み、来年度以降は前年×昇給率</span>
+                    </span>
+                    <Switch checked={useActual} onCheckedChange={setUseActual} />
+                </label>
+                {!useActual && (
+                    <Field
+                        label="年額（始まった年。今年より前から続くなら今年の額）"
+                        className="col-span-2"
+                        hint={actualAnnual != null ? <ActualLink label={`直近12か月の家計簿の収入: 年 ${formatManYen(actualAnnual)}`} onUse={() => setAmount(yenToManInput(actualAnnual))} /> : undefined}
+                    >
+                        <NumberInput value={amount} onChange={setAmount} suffix="万円/年" decimal />
+                    </Field>
+                )}
                 <Field label="何歳から">
                     <NumberInput value={fromAge} onChange={setFromAge} suffix="歳" />
                 </Field>
@@ -1160,6 +1171,8 @@ export interface PastTarget {
     auto: number | null
     /** 手入力済みの値（円）。無ければ null */
     manual: number | null
+    /** ダイアログに添える目安（家計簿との差額など）。無ければ null */
+    note?: string | null
 }
 
 /** 実績列のセルを押して、その年度のその項目だけの実績（万円）を入れる。空で保存すると自動集計に戻る */
@@ -1194,6 +1207,7 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
                     </DialogTitle>
                     <DialogDescription>
                         {target?.year}年4月〜{target ? target.year + 1 : ""}年3月の実績だけを入れます。空にして保存すると{back}に戻ります
+                        {target?.note && <span className="mt-1 block">{target.note}</span>}
                     </DialogDescription>
                 </DialogHeader>
                 <Field label="金額" hint={target?.field.kind === "entry" && target.field.key === "loan" ? "プラスの金額で入れます" : undefined}>

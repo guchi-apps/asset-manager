@@ -100,15 +100,22 @@ const INPUT_TABS: { value: InputTab; label: string }[] = [
 interface ChartPoint {
     age: number
     year: number
-    収入: number
-    支出: number
-    資産残高: number
+    収入: number | null
+    支出: number | null
+    資産残高: number | null
     events: string[]
+    /** 25歳からそろえるための空白行（シミュレーション開始前）。ツールチップは出さない */
+    blank?: boolean
 }
+
+/** グラフの左端の年齢。シミュレーションの開始がこれより後でも、ここから軸を始める */
+const CHART_START_AGE = 25
+/** スマホで画面幅に収める年数。これより長い期間は横スクロールで見る */
+const CHART_MOBILE_VISIBLE_YEARS = 50
 
 function ChartTooltip({ active, payload }: { active?: boolean; payload?: { payload: ChartPoint }[] }) {
     const p = payload?.[0]?.payload
-    if (!active || !p) return null
+    if (!active || !p || p.blank) return null
     return (
         <div className="min-w-44 rounded-md border bg-background px-2.5 py-1.5 text-xs shadow-md tabular-nums">
             <div className="text-muted-foreground">
@@ -116,15 +123,15 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { paylo
             </div>
             <div className="flex justify-between gap-4">
                 <span>収入</span>
-                <span>{formatManYen(p.収入)}</span>
+                <span>{formatManYen(p.収入 ?? 0)}</span>
             </div>
             <div className="flex justify-between gap-4">
                 <span>支出</span>
-                <span>{formatManYen(p.支出)}</span>
+                <span>{formatManYen(p.支出 ?? 0)}</span>
             </div>
             <div className="flex justify-between gap-4 font-medium">
                 <span>年度末資産</span>
-                <span className={cn(p.資産残高 < 0 && "text-destructive")}>{formatManYen(p.資産残高)}</span>
+                <span className={cn((p.資産残高 ?? 0) < 0 && "text-destructive")}>{formatManYen(p.資産残高 ?? 0)}</span>
             </div>
             {p.events.length > 0 && <div className="mt-1 text-muted-foreground">{p.events.join("・")}</div>}
         </div>
@@ -287,26 +294,41 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         [actuals.balance]
     )
 
+    // 金額を空にした収入項目と今年度のその他収入に使う、家計簿の収入の実績（#1830）
+    const ledgerIncome = React.useMemo(
+        () => ({ previousYearSalary: past.find((p) => p.year === currentYear - 1)?.salary ?? null, months: data.ledgerMonths }),
+        [past, currentYear, data.ledgerMonths]
+    )
+
     const currentAge = birthYear != null ? currentYear - birthYear : null
     const sim = React.useMemo(
         () =>
             birthYear != null
-                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, plan })
+                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, ledgerIncome, plan })
                 : null,
-        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, plan]
+        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, ledgerIncome, plan]
     )
     // 手入力を除いた計算値（セルの「計算値に戻す」・空欄保存で戻る値の表示用）
     const computedSim = React.useMemo(
         () =>
             birthYear != null && Object.keys(plan.cellOverrides).length > 0
-                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, plan: { ...plan, cellOverrides: {} } })
+                ? simulateLifePlan({ birthYear, retirementAge, currentYear, fallbackAssets: netWorth, startActual, actualLiving: actualSplit.living, ledgerIncome, plan: { ...plan, cellOverrides: {} } })
                 : sim,
-        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, plan, sim]
+        [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, ledgerIncome, plan, sim]
     )
-    const chartData: ChartPoint[] = React.useMemo(
-        () => (sim?.rows ?? []).map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events })),
-        [sim]
-    )
+    const chartData: ChartPoint[] = React.useMemo(() => {
+        const rows = sim?.rows ?? []
+        const points: ChartPoint[] = rows.map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events }))
+        if (rows.length === 0) return points
+        const first = rows[0]
+        const blanks: ChartPoint[] = []
+        for (let age = CHART_START_AGE; age < first.age; age++) {
+            blanks.push({ age, year: first.year - (first.age - age), 収入: null, 支出: null, 資産残高: null, events: [], blank: true })
+        }
+        return [...blanks, ...points]
+    }, [sim])
+    // スマホでは50年分が画面幅に収まる幅で描き、これを超える期間は横スクロールで見る
+    const chartScrollWidth = `${Math.max(100, (chartData.length / CHART_MOBILE_VISIBLE_YEARS) * 100)}%`
 
     const premise: PremiseValues = React.useMemo(
         () => ({
@@ -396,7 +418,13 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                   : field.key === "salary" || field.key === "otherIncome" || field.key === "expense"
                     ? (ledger?.[field.key] ?? null)
                     : null
-        setPastTarget({ year, field, label, auto: autoValue, manual: (field.kind === "line" ? entry?.lines?.[field.key] : entry?.[field.key]) ?? null })
+        // その他支出は、家計簿の支出との差額を埋めるための行。他の行の合計から、入れると一致する額を目安に出す
+        let note: string | null = null
+        if (field.kind === "line" && field.key === "eventExpense" && ledger) {
+            const others = Object.entries(entry?.lines ?? {}).filter(([k]) => k !== "eventExpense").reduce((sum, [, v]) => sum + v, 0)
+            note = `家計簿の支出は${formatManYen(ledger.expense)}、他の行の合計は${formatManYen(others)}。その他支出に${formatManYen(Math.max(0, ledger.expense - others))}を入れると一致します`
+        }
+        setPastTarget({ year, field, label, note, auto: autoValue, manual: (field.kind === "line" ? entry?.lines?.[field.key] : entry?.[field.key]) ?? null })
     }
     const savePast = (target: PastTarget, amount: number | null) => {
         const year = String(target.year)
@@ -485,7 +513,9 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 {sim ? (
                     <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。● はイベントのある年" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
-                            <div className="flex flex-col">
+                            <div>
+                                <div className="overflow-x-auto md:overflow-visible">
+                                <div className="flex flex-col max-md:w-[var(--chart-w)]" style={{ "--chart-w": chartScrollWidth } as React.CSSProperties}>
                                 <div className="h-40 md:h-52">
                                     <ResponsiveContainer width="100%" height="100%">
                                         <ComposedChart data={chartData} syncId="life-plan-chart" margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
@@ -522,6 +552,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                                 ))}
                                         </ComposedChart>
                                     </ResponsiveContainer>
+                                </div>
+                                </div>
                                 </div>
                                 <div className="mt-1 flex justify-center gap-4 text-xs">
                                     <span style={{ color: INCOME_COLOR }}>■ 収入</span>
@@ -573,7 +605,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                             key: s.id,
                             label: s.name,
                             onEdit: () => setIncomeTarget(s),
-                            cells: [s.name, formatManYen(s.amount), `${s.fromAge}〜${s.toAge}歳`, `${s.growthRate}%`],
+                            cells: [s.name, s.amount == null ? "実績から" : formatManYen(s.amount), `${s.fromAge}〜${s.toAge}歳`, `${s.growthRate}%`],
                         }))}
                     />
                     {actuals.annualIncome != null && (
@@ -829,7 +861,7 @@ function ActualCard({
         ...(actuals.annualSalary != null
             ? [
                   { label: "給与（賞与込み）", actual: actuals.annualSalary, planned: first?.income ?? null },
-                  { label: "一時収入", actual: (actuals.annualIncome ?? 0) - actuals.annualSalary, planned: first?.otherIncome ?? null },
+                  { label: "その他収入", actual: (actuals.annualIncome ?? 0) - actuals.annualSalary, planned: first?.otherIncome ?? null },
               ]
             : [{ label: "収入", actual: actuals.annualIncome, planned: (first?.income ?? 0) + (first?.otherIncome ?? 0) }]),
         { label: "生活費・その他（子ども含む）", actual: actualSplit.living, planned: first?.living ?? null },
@@ -931,9 +963,10 @@ function CashflowTable({
     const stick = "sticky left-0 z-10 border-r bg-card text-left max-md:w-24 max-md:min-w-24 max-md:max-w-24 max-md:whitespace-normal max-md:break-words"
     const pastClass = "bg-muted/50 text-muted-foreground"
     /** 過去の実績の列（灰色）。値が無い行は空欄 */
-    const pastCells = (rowLabel: string, render?: (p: LifePlanActualPoint) => number | null, field?: PastField) =>
+    const pastCells = (rowLabel: string, render?: (p: LifePlanActualPoint) => number | null, fieldOrFn?: PastField | ((p: LifePlanActualPoint) => PastField | undefined)) =>
         past.map((p) => {
             const v = render ? render(p) : null
+            const field = typeof fieldOrFn === "function" ? fieldOrFn(p) : fieldOrFn
             const manual = field != null && (field.kind === "line" ? p.lines[field.key] != null : p.manual.includes(field.key))
             return (
                 <td key={`past-${p.year}`} className={cn("p-0 text-right", pastClass, v != null && v < 0 && "text-destructive")}>
@@ -991,6 +1024,9 @@ function CashflowTable({
         </tr>
     )
     const colClass = (age: number, i: number) => cn(i === 0 && "bg-amber-50 dark:bg-amber-950/30", retirementAge === age && "border-l-2 border-l-muted-foreground/40")
+    // 収入の行は、給与（先頭の収入項目）に過去の実績を並べて1行にする。収入項目が無いときは過去列だけの「給与」行を出す（#1830）
+    const salaryLineKey = lines.find((l) => l.group === "income" && l.key.startsWith("income:"))?.key
+    const forecastClass = "bg-sky-50 dark:bg-sky-950/40"
     const editable = (key: string) => key !== "eventIncome" && key !== "eventExpense"
     const cellEditable = editable
     const lineRow = (line: (typeof lines)[number]) => (
@@ -1007,14 +1043,16 @@ function CashflowTable({
             </th>
             {line.key === "eventIncome"
                 ? pastCells(line.label, (p) => p.otherIncome, { kind: "entry", key: "otherIncome" })
-                : line.group === "expense" && line.key !== "eventExpense"
+                : line.key === salaryLineKey
+                  ? pastCells(line.label, (p) => p.salary, { kind: "entry", key: "salary" })
+                  : line.group === "expense"
                   ? pastCells(line.label, (p) => p.lines[line.key] ?? null, { kind: "line", key: line.key })
                   : pastCells(line.label)}
             {rows.map((r, i) => {
                 const v = r.values[line.key] ?? 0
                 const manual = overrides[line.key]?.[String(r.year)] != null
                 return (
-                    <td key={r.age} className={cn("p-0 text-right", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i))}>
+                    <td key={r.age} className={cn("p-0 text-right", Math.round(v / 10_000) === 0 && "text-muted-foreground/50", colClass(r.age, i), line.group === "income" && forecastClass)}>
                         {cellEditable(line.key) ? (
                             <button
                                 type="button"
@@ -1037,7 +1075,8 @@ function CashflowTable({
             <th scope="row" className={cn(stick, "px-2 py-1", tone === "balance" && "bg-indigo-50 dark:bg-indigo-950", tone === "plain" && "font-normal")}>
                 {label}
             </th>
-            {pastCells(label, pastValue, pastKey ? { kind: "entry", key: pastKey } : undefined)}
+            {/* 収入計・支出計は入力した項目の合計。手入力の値が残っている年度だけ押せて、消して合計へ戻せる（#1834） */}
+            {pastCells(label, pastValue, pastKey ? (p) => (p.manual.includes(pastKey) ? { kind: "entry", key: pastKey } : undefined) : undefined)}
             {rows.map((r, i) => {
                 const v = value(r)
                 return (
@@ -1046,6 +1085,28 @@ function CashflowTable({
                     </td>
                 )
             })}
+        </tr>
+    )
+    /** 収入計・支出計の直下に、家計簿の値と差額（入力した合計−家計簿）を参考として出す。未来の列は空欄 */
+    const ledgerRefRow = (label: string, ledger: (p: LifePlanActualPoint) => number | null, total: (p: LifePlanActualPoint) => number | null) => (
+        <tr className="text-[11px] text-muted-foreground">
+            <th scope="row" className={cn(stick, "bg-blue-50 px-2 py-0.5 font-normal dark:bg-blue-950/40")}>
+                └ {label}／差額
+            </th>
+            {past.map((p) => {
+                const l = ledger(p)
+                const t = total(p)
+                const diff = l != null && t != null ? Math.round(t / 10_000) - Math.round(l / 10_000) : null
+                return (
+                    <td key={`past-${p.year}`} className={cn("bg-blue-50 px-2 py-0.5 text-right dark:bg-blue-950/40")}>
+                        {l == null ? "" : manCell(l)}
+                        {diff != null && (diff === 0 ? <span className="ml-1 text-emerald-600 dark:text-emerald-400">✓一致</span> : <span className="ml-1 text-destructive">差 {diff > 0 ? "+" : "−"}{Math.abs(diff).toLocaleString()}</span>)}
+                    </td>
+                )
+            })}
+            {rows.map((r, i) => (
+                <td key={r.age} className={cn("bg-blue-50 dark:bg-blue-950/40", colClass(r.age, i))} />
+            ))}
         </tr>
     )
     const section = (label: string) => (
@@ -1135,12 +1196,14 @@ function CashflowTable({
                         </thead>
                         <tbody>
                             {section("収入")}
-                            {past.length > 0 && flowRow("給与（実績・給与＋賞与）", () => 0, { past: (p) => p.salary, pastKey: "salary", blankFuture: true })}
+                            {past.length > 0 && salaryLineKey == null && flowRow("給与", () => 0, { past: (p) => p.salary, pastKey: "salary", blankFuture: true })}
                             {lines.filter((l) => l.group === "income").map(lineRow)}
                             {totalRow("収入計", (r) => r.income, "sum", (p) => p.income, "income")}
+                            {ledgerRefRow("家計簿の収入", (p) => p.ledgerIncome, (p) => p.income)}
                             {section("支出")}
                             {lines.filter((l) => l.group === "expense").map(lineRow)}
                             {totalRow("支出計", (r) => r.expense, "sum", (p) => p.expense, "expense")}
+                            {ledgerRefRow("家計簿の支出", (p) => p.ledgerExpense, (p) => p.expense)}
                             {totalRow("年間収支", (r) => r.income - r.expense, "sum", (p) => (p.income != null && p.expense != null ? p.income - p.expense : null))}
                             {block(
                                 "loan",
