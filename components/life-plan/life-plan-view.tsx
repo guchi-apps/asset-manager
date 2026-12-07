@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Download, Plus } from "lucide-react"
 import { toast } from "sonner"
-import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 import { saveLifePlan } from "@/app/actions/life-plan"
 import { Button } from "@/components/ui/button"
@@ -34,11 +34,13 @@ import {
     flowComputedValue,
     simulateLifePlan,
     splitActualExpense,
+    lifePlanChartPoints,
     mergePastActuals,
     confirmPastYear,
     pastFieldValue,
     setPastValue,
     unconfirmPastYear,
+    type LifePlanChartPoint,
     type LifePlanActualPoint,
     type FlowOverrideKey,
     type PastEntryKey,
@@ -56,6 +58,8 @@ import { cn } from "@/lib/utils"
 const INCOME_COLOR = "#16a34a"
 const EXPENSE_COLOR = "#f97316"
 const BALANCE_COLOR = "#6366f1"
+/** グラフの実績（今年度より前）の棒の濃さ */
+const ACTUAL_BAR_OPACITY = 0.4
 /** キャッシュフロー表に並べる過去の実績の年度数（今年度の前の2年度） */
 const PAST_YEARS = 2
 
@@ -104,42 +108,33 @@ const INPUT_TABS: { value: InputTab; label: string }[] = [
     { value: "premise", label: "前提" },
 ]
 
-interface ChartPoint {
-    age: number
-    year: number
-    収入: number | null
-    支出: number | null
-    資産残高: number | null
-    events: string[]
-    /** 25歳からそろえるための空白行（シミュレーション開始前）。ツールチップは出さない */
-    blank?: boolean
-}
-
 /** グラフの左端の年齢。シミュレーションの開始がこれより後でも、ここから軸を始める */
 const CHART_START_AGE = 25
 /** スマホでの1年あたりの幅（px）。棒が細くならない幅にして、はみ出る分は横スクロールで見る */
 const CHART_MOBILE_YEAR_WIDTH = 28
 
-function ChartTooltip({ active, payload }: { active?: boolean; payload?: { payload: ChartPoint }[] }) {
+function ChartTooltip({ active, payload }: { active?: boolean; payload?: { payload: LifePlanChartPoint }[] }) {
     const p = payload?.[0]?.payload
     if (!active || !p || p.blank) return null
     return (
         <div className="min-w-44 rounded-md border bg-background px-2.5 py-1.5 text-xs shadow-md tabular-nums">
             <div className="text-muted-foreground">
-                {p.year}年度（{p.age}歳）
+                {p.year}年度（{p.age}歳）{p.actual && <Chip tone="actual">実績</Chip>}
             </div>
             <div className="flex justify-between gap-4">
                 <span>収入</span>
-                <span>{formatManYen(p.収入 ?? 0)}</span>
+                <span>{p.収入 != null ? formatManYen(p.収入) : "—"}</span>
             </div>
             <div className="flex justify-between gap-4">
                 <span>支出</span>
-                <span>{formatManYen(p.支出 ?? 0)}</span>
+                <span>{p.支出 != null ? formatManYen(p.支出) : "—"}</span>
             </div>
-            <div className="flex justify-between gap-4 font-medium">
-                <span>年度末資産</span>
-                <span className={cn((p.資産残高 ?? 0) < 0 && "text-destructive")}>{formatManYen(p.資産残高 ?? 0)}</span>
-            </div>
+            {!p.actual && (
+                <div className="flex justify-between gap-4 font-medium">
+                    <span>年度末資産</span>
+                    <span className={cn((p.資産残高 ?? 0) < 0 && "text-destructive")}>{formatManYen(p.資産残高 ?? 0)}</span>
+                </div>
+            )}
             {p.events.length > 0 && <div className="mt-1 text-muted-foreground">{p.events.join("・")}</div>}
         </div>
     )
@@ -327,17 +322,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 : sim,
         [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, ledgerIncome, plan, sim]
     )
-    const chartData: ChartPoint[] = React.useMemo(() => {
-        const rows = sim?.rows ?? []
-        const points: ChartPoint[] = rows.map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events }))
-        if (rows.length === 0) return points
-        const first = rows[0]
-        const blanks: ChartPoint[] = []
-        for (let age = CHART_START_AGE; age < first.age; age++) {
-            blanks.push({ age, year: first.year - (first.age - age), 収入: null, 支出: null, 資産残高: null, events: [], blank: true })
-        }
-        return [...blanks, ...points]
-    }, [sim])
+    const chartData = React.useMemo(() => lifePlanChartPoints(sim?.rows ?? [], past, CHART_START_AGE), [sim, past])
     // スマホでは50年分が画面幅に収まる幅で描き、これを超える期間は横スクロールで見る
     const chartScrollWidth = `${chartData.length * CHART_MOBILE_YEAR_WIDTH}px`
 
@@ -517,7 +502,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
                 {sim ? (
-                    <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。● はイベントのある年" className={cn(panelHidden("table"))}>
+                    <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。薄い色の棒は今年度より前の実績。● はイベントのある年" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
                             <div>
                                 <div className="flex">
@@ -569,12 +554,20 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                             <YAxis hide />
                                             <Tooltip
                                                 cursor={{ fill: "currentColor", fillOpacity: 0.08 }}
-                                                content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: ChartPoint }[] | undefined} />}
+                                                content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: LifePlanChartPoint }[] | undefined} />}
                                             />
                                             {retirementAge != null && <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" />}
                                             <ReferenceLine y={0} stroke="currentColor" strokeOpacity={0.4} />
-                                            <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85} />
-                                            <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85} />
+                                            <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85}>
+                                                {chartData.map((p) => (
+                                                    <Cell key={p.age} fillOpacity={p.actual ? ACTUAL_BAR_OPACITY : 0.85} />
+                                                ))}
+                                            </Bar>
+                                            <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85}>
+                                                {chartData.map((p) => (
+                                                    <Cell key={p.age} fillOpacity={p.actual ? ACTUAL_BAR_OPACITY : 0.85} />
+                                                ))}
+                                            </Bar>
                                             {chartData
                                                 .filter((p) => p.events.length > 0)
                                                 .map((p) => (
@@ -590,6 +583,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                     <span style={{ color: INCOME_COLOR }}>■ 収入</span>
                                     <span style={{ color: EXPENSE_COLOR }}>■ 支出</span>
                                     <span style={{ color: BALANCE_COLOR }}>● 資産残高</span>
+                                    {chartData.some((p) => p.actual) && <span className="text-muted-foreground">薄い色＝実績</span>}
                                 </div>
                             </div>
                         ) : (

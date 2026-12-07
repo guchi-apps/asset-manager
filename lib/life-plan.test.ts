@@ -11,6 +11,7 @@ import {
     forecastCurrentSalary,
     formatManYen,
     lifePlanCsv,
+    lifePlanChartPoints,
     mergePastActuals,
     confirmPastYear,
     setPastValue,
@@ -803,4 +804,22 @@ test("confirmPastYear: 生活費の行が無ければ支出計を固定し、古
 test("normalizeLifePlan: 確定の印は、値が残っている項目と行だけ保存する（#1867）", () => {
     const p = normalizeLifePlan({ pastEntries: { "2024": { loanStart: 10, investmentStart: -5, lines: { eventExpense: 3 }, confirmed: ["loanStart", "salary", "line:eventExpense", "line:ghost", 1] } } })
     assert.deepEqual(p.pastEntries["2024"], { loanStart: 10, investmentStart: -5, lines: { eventExpense: 3 }, confirmed: ["loanStart", "line:eventExpense"] })
+})
+
+test("lifePlanChartPoints: 過去の実績の年度は収入・支出を入れ、値の無い年度は空白（#1868）", () => {
+    const rows = [{ age: 33, year: 2026, income: 100, expense: 80, balance: 500, events: [] }]
+    const past = [
+        { year: 2024, income: null, expense: null },
+        { year: 2025, income: 90, expense: null },
+    ]
+    const points = lifePlanChartPoints(rows, past, 30)
+    assert.deepEqual(points.map((p) => [p.age, p.year, p.収入, p.支出, p.資産残高, p.actual ?? false, p.blank ?? false]), [
+        [30, 2023, null, null, null, false, true],
+        [31, 2024, null, null, null, false, true],
+        [32, 2025, 90, null, null, true, false],
+        [33, 2026, 100, 80, 500, false, false],
+    ])
+    // 左端の年齢より前の実績も落とさない
+    assert.equal(lifePlanChartPoints(rows, past, 33)[0].age, 32)
+    assert.deepEqual(lifePlanChartPoints([], past, 25), [])
 })
