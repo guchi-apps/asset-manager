@@ -12,6 +12,9 @@ import {
     formatManYen,
     lifePlanCsv,
     mergePastActuals,
+    confirmPastYear,
+    setPastValue,
+    unconfirmPastYear,
     manToYen,
     normalizeLifePlan,
     resolveHousingCategoryIds,
@@ -749,4 +752,55 @@ test("mergePastActuals: 積立だけを入れた年度も、年度末評価額�
     const auto = [{ year: 2024, investment: 1_000_000, cash: 500_000, loan: 0, netWorth: 1_500_000 }]
     const [, y2025] = mergePastActuals(auto, { "2025": { invested: 200_000 } }, 2026, 2)
     assert.equal(y2025.investment, 1_200_000)
+})
+
+test("mergePastActuals: 期初は手入力 → 前年度末の順で、手入力の期初が年度末の計算の元になる（#1867）", () => {
+    const auto = [{ year: 2023, investment: 100, cash: 50, loan: 30, netWorth: 120 }]
+    const [a24, a25] = mergePastActuals(auto, {}, 2026)
+    assert.deepEqual([a24.investmentStart, a24.cashStart, a24.loanStart, a24.netWorthStart], [100, 50, 30, 120])
+    assert.deepEqual([a25.investmentStart, a25.netWorthStart], [null, null])
+    // 手入力の期初は記録より優先し、列から消えた年度でも翌年度へ引き継ぐ
+    const entries = { "2024": { investmentStart: 500, invested: 20, loanStart: 200, borrowed: 40, repaid: 10, cashStart: 7, cash: 9 } }
+    const [m24, m25] = mergePastActuals(auto, entries, 2026)
+    assert.deepEqual([m24.investmentStart, m24.investment, m24.loanStart, m24.loan, m24.netWorthStart], [500, 520, 200, 230, 307])
+    assert.deepEqual([m25.investmentStart, m25.cashStart, m25.loanStart], [520, 9, 230])
+    assert.equal(mergePastActuals(auto, entries, 2027)[0].loanStart, 230)
+    // 資産の記録がある年度の借入残高は、記録のまま
+    const recorded = [{ year: 2024, investment: 0, cash: 0, loan: 246, netWorth: -246 }]
+    assert.equal(mergePastActuals(recorded, entries, 2026)[0].loan, 246)
+})
+
+test("confirmPastYear: 表の値を固定し、解除は確定で入った値だけを消す（#1867）", () => {
+    const auto = [
+        { year: 2023, investment: 100, cash: 50, loan: 30, netWorth: 120 },
+        { year: 2024, investment: 200, cash: 60, loan: 20, netWorth: 240 },
+    ]
+    const ledger = [{ year: 2024, salary: 620, otherIncome: 80, expense: 400 }]
+    const key = "expense:1"
+    const before = { "2024": { lines: { housing: 60 } } }
+    const point = mergePastActuals(auto, before, 2026, 2, ledger, key)[0]
+    const confirmed = confirmPastYear(before, point, { oldest: true, livingKey: key })
+    // 記録・家計簿が変わっても値は変わらない
+    const after = mergePastActuals([], confirmed, 2026, 2, [], key)[0]
+    assert.deepEqual([after.salary, after.income, after.expense, after.investment, after.loan, after.investmentStart], [620, 700, 400, 200, 20, 100])
+    assert.deepEqual(unconfirmPastYear(confirmed, 2024), before)
+    // 確定後に直したセルは、解除しても残る
+    const edited = setPastValue(setPastValue(confirmed, 2024, { kind: "entry", key: "salary" }, 630), 2024, { kind: "line", key }, 300)
+    assert.deepEqual(unconfirmPastYear(edited, 2024), { "2024": { salary: 630, lines: { housing: 60, [key]: 300 } } })
+    // 固定するものが無ければ、そのまま返す
+    assert.equal(confirmPastYear(confirmed, after, { oldest: true, livingKey: key }), confirmed)
+})
+
+test("confirmPastYear: 生活費の行が無ければ支出計を固定し、古い列でなければ期初は固定しない（#1867）", () => {
+    const ledger = [{ year: 2025, salary: 0, otherIncome: 0, expense: 400 }]
+    const auto = [{ year: 2024, investment: 1, cash: 1, loan: 1, netWorth: 1 }]
+    const point = mergePastActuals(auto, {}, 2026, 2, ledger)[1]
+    const confirmed = confirmPastYear({}, point, { oldest: false })
+    assert.equal(confirmed["2025"].expense, 400)
+    assert.equal(confirmed["2025"].investmentStart, undefined)
+})
+
+test("normalizeLifePlan: 確定の印は、値が残っている項目と行だけ保存する（#1867）", () => {
+    const p = normalizeLifePlan({ pastEntries: { "2024": { loanStart: 10, investmentStart: -5, lines: { eventExpense: 3 }, confirmed: ["loanStart", "salary", "line:eventExpense", "line:ghost", 1] } } })
+    assert.deepEqual(p.pastEntries["2024"], { loanStart: 10, investmentStart: -5, lines: { eventExpense: 3 }, confirmed: ["loanStart", "line:eventExpense"] })
 })

@@ -137,14 +137,19 @@ export interface LifePlanData {
  * 過去の年度の実績の項目。借入は正の値。入れていない項目は含めない。
  * `salary`（給与＋賞与）と `otherIncome`（一時収入）は #1812 で足した。`income` は収入計を直接入れる口（旧データも読める）
  */
-export const PAST_ENTRY_KEYS = ["salary", "otherIncome", "income", "expense", "investment", "cash", "loan", "borrowed", "repaid", "invested", "gain"] as const
+export const PAST_ENTRY_KEYS = ["salary", "otherIncome", "income", "expense", "investment", "cash", "loan", "borrowed", "repaid", "invested", "gain", "loanStart", "investmentStart", "cashStart"] as const
 export type PastEntryKey = (typeof PAST_ENTRY_KEYS)[number]
-/** 過去の実績でマイナスを入れられる項目（積立の取り崩し・運用の損失。#1854） */
-export const PAST_NEGATIVE_KEYS: ReadonlySet<string> = new Set(["invested", "gain"])
+/** 過去の実績でマイナスを入れられる項目（積立の取り崩し・運用の損失・マイナスの残高。#1854・#1867） */
+export const PAST_NEGATIVE_KEYS: ReadonlySet<string> = new Set(["invested", "gain", "investment", "cash", "investmentStart", "cashStart"])
 export type LifePlanPastEntry = Partial<Record<PastEntryKey, number>> & {
     /** 支出の行（`LifePlanLine.key`: 生活費・住居費・子ども）ごとの実績（円）。入れた行だけ持つ */
     lines?: Record<string, number>
+    /** 年度の「確定」で入った値の印（項目名、支出の行は `line:<行キー>`）。「解除」で消す対象（#1867） */
+    confirmed?: string[]
 }
+
+/** 実績列のセル1つの入力先。`entry` は `pastEntries[年]` の項目、`line` は支出の行（`LifePlanLine.key`） */
+export type PastField = { kind: "entry"; key: PastEntryKey } | { kind: "line"; key: string }
 
 export const DEFAULT_LIFE_PLAN: LifePlanData = {
     endAge: 95,
@@ -444,6 +449,12 @@ function normalizePastEntries(value: unknown, lineKeys: ReadonlySet<string>): Re
                 if (lineKeys.has(k) && n != null) lines[k] = normalizeAmount(n, false)
             }
             if (Object.keys(lines).length > 0) kept.lines = lines
+        }
+        // 確定の印は、値が残っているものだけ
+        if (Array.isArray(entry.confirmed)) {
+            const marks = [...new Set(entry.confirmed)].filter((m): m is string =>
+                typeof m === "string" && (m.startsWith("line:") ? kept.lines?.[m.slice(5)] != null : PAST_ENTRY_KEYS.some((k) => k === m && kept[k] != null)))
+            if (marks.length > 0) kept.confirmed = marks
         }
         if (Object.keys(kept).length > 0) result[String(y)] = kept
     }
@@ -921,20 +932,37 @@ export interface LifePlanActualPoint {
     autoLines: Record<string, number>
     /** 手入力した値を使っている項目 */
     manual: PastEntryKey[]
+    /** 期初（年度の初めの残高）。手入力 → 前年度末。純資産は3つがそろったとき（#1867） */
+    loanStart: number | null
+    investmentStart: number | null
+    cashStart: number | null
+    netWorthStart: number | null
 }
 
 /** 資産の記録から集計した年度末の値（手入力を重ねる前） */
 export type AutoActualPoint = Pick<LifePlanActualPoint, "year" | "investment" | "cash" | "loan" | "netWorth">
 
-/** 過去年度の投資の年度末評価額。手入力 → 前年度から導出（積立か運用益あり）→ 資産の記録の順。列に出ない年度も使う（#1854） */
+/** 過去年度の投資の年度末評価額。手入力 → 期初（手入力か前年度末）から導出（積立か運用益あり）→ 資産の記録の順。列に出ない年度も使う（#1854） */
 function pastInvestmentEnd(auto: readonly AutoActualPoint[], entries: LifePlanData["pastEntries"], year: number, depth: number = 0): number | null {
     const e = entries[String(year)]
     if (e?.investment != null) return e.investment
     if ((e?.gain != null || e?.invested != null) && depth < 5) {
-        const prev = pastInvestmentEnd(auto, entries, year - 1, depth + 1)
-        if (prev != null) return prev + (e.invested ?? 0) + (e.gain ?? 0)
+        const start = e.investmentStart ?? pastInvestmentEnd(auto, entries, year - 1, depth + 1)
+        if (start != null) return start + (e.invested ?? 0) + (e.gain ?? 0)
     }
     return auto.find((p) => p.year === year)?.investment ?? null
+}
+
+/** 過去年度の借入の年度末残高。手入力 → 資産の記録 → 記録が無い年度は期初＋借入−返済（借入か返済あり。#1867） */
+function pastLoanEnd(auto: readonly AutoActualPoint[], entries: LifePlanData["pastEntries"], year: number, depth: number = 0): number | null {
+    const e = entries[String(year)]
+    const recorded = e?.loan ?? auto.find((p) => p.year === year)?.loan
+    if (recorded != null) return recorded
+    if ((e?.borrowed != null || e?.repaid != null) && depth < 5) {
+        const start = e.loanStart ?? pastLoanEnd(auto, entries, year - 1, depth + 1)
+        if (start != null) return Math.max(0, start + (e.borrowed ?? 0) - (e.repaid ?? 0))
+    }
+    return null
 }
 
 /**
@@ -965,13 +993,17 @@ export function mergePastActuals(
             const lineValues = Object.values(lines)
             // その他支出（eventExpense）だけの手入力は、家計簿の支出計に含まれる内訳の補正なので、支出計を置き換えない（#1845）
             const hasMainLine = Object.keys(lines).some((k) => k !== "eventExpense")
-            // 年度末評価額は、手入力が無く積立か運用益があるとき「前年度末評価額＋積立＋運用益」（投資額＋運用益）で出す（#1854）
-            const prevInvestment = pastInvestmentEnd(auto, entries, year - 1)
-            const derivedInvestment = (e.gain != null || e.invested != null) && prevInvestment != null ? prevInvestment + (e.invested ?? 0) + (e.gain ?? 0) : null
-            const investment = e.investment ?? derivedInvestment ?? a?.investment ?? null
+            // 年度末評価額は、手入力が無く積立か運用益があるとき「期初＋積立＋運用益」（投資額＋運用益）で出す（#1854）
+            const investment = pastInvestmentEnd(auto, entries, year)
             const cash = e.cash ?? a?.cash ?? null
-            const loan = e.loan ?? a?.loan ?? null
-            const balanceEdited = e.investment != null || derivedInvestment != null || e.cash != null || e.loan != null
+            const loan = pastLoanEnd(auto, entries, year)
+            const derivedInvestment = e.investment == null && investment !== (a?.investment ?? null)
+            const derivedLoan = e.loan == null && loan !== (a?.loan ?? null)
+            const balanceEdited = e.investment != null || derivedInvestment || e.cash != null || e.loan != null || derivedLoan
+            const investmentStart = e.investmentStart ?? pastInvestmentEnd(auto, entries, year - 1)
+            const cashStart = e.cashStart ?? entries[String(year - 1)]?.cash ?? auto.find((p) => p.year === year - 1)?.cash ?? null
+            const loanStart = e.loanStart ?? pastLoanEnd(auto, entries, year - 1)
+            const netWorthStart = investmentStart != null && cashStart != null && loanStart != null ? investmentStart + cashStart - loanStart : null
             // 残高を手で変えたときは、3つがそろったときだけ純資産を出し直す（記録の純資産とずれるため）
             const netWorth = balanceEdited ? (investment != null && cash != null && loan != null ? investment + cash - loan : null) : (a?.netWorth ?? null)
             const salary = e.salary ?? l?.salary ?? null
@@ -986,8 +1018,82 @@ export function mergePastActuals(
             const livingResidual = livingKey != null && lines[livingKey] == null && baseExpense != null ? Math.max(0, baseExpense - otherLinesSum) : null
             const autoLines: Record<string, number> = livingKey != null && livingResidual != null ? { [livingKey]: livingResidual } : {}
             const expense = e.expense ?? (livingResidual != null ? otherLinesSum + livingResidual : lineValues.length > 0 && (hasMainLine || l == null) ? lineValues.reduce((a, b) => a + b, 0) : (l?.expense ?? null))
-            return { year, investment, cash, loan, borrowed: e.borrowed ?? null, repaid: e.repaid ?? null, invested: e.invested ?? null, gain: e.gain ?? null, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: showLedger ? l.expense : null, expense, lines, autoLines, manual }
+            return { year, investment, cash, loan, borrowed: e.borrowed ?? null, repaid: e.repaid ?? null, invested: e.invested ?? null, gain: e.gain ?? null, netWorth, salary, otherIncome, income, ledgerIncome, ledgerExpense: showLedger ? l.expense : null, expense, lines, autoLines, manual, loanStart, investmentStart, cashStart, netWorthStart }
         })
+}
+
+/* ---------------- 実績の手入力・確定（#1867） ---------------- */
+
+/** 実績列のそのセルに出る値（円）。無ければ null */
+export function pastFieldValue(point: LifePlanActualPoint, field: PastField): number | null {
+    if (field.kind === "line") return point.lines[field.key] ?? point.autoLines[field.key] ?? null
+    return point[field.key]
+}
+
+function withPastEntry(entries: LifePlanData["pastEntries"], year: number, entry: LifePlanPastEntry): LifePlanData["pastEntries"] {
+    const next = { ...entries }
+    if (entry.lines && Object.keys(entry.lines).length === 0) delete entry.lines
+    if (entry.confirmed && entry.confirmed.length === 0) delete entry.confirmed
+    if (Object.keys(entry).length === 0) delete next[String(year)]
+    else next[String(year)] = entry
+    return next
+}
+
+/** 実績のセル1つを保存する（null で消す）。自分で直した値になるので、確定の印は外す */
+export function setPastValue(entries: LifePlanData["pastEntries"], year: number, field: PastField, amount: number | null): LifePlanData["pastEntries"] {
+    const entry: LifePlanPastEntry = { ...entries[String(year)] }
+    if (field.kind === "line") {
+        const lines = { ...entry.lines }
+        if (amount == null) delete lines[field.key]
+        else lines[field.key] = amount
+        entry.lines = lines
+    } else if (amount == null) delete entry[field.key]
+    else entry[field.key] = amount
+    const mark = field.kind === "line" ? `line:${field.key}` : field.key
+    if (entry.confirmed) entry.confirmed = entry.confirmed.filter((m) => m !== mark)
+    return withPastEntry(entries, year, entry)
+}
+
+/**
+ * 実績の列にいま出ている自動集計・計算値を、手入力の値として固定する。手入力済みの項目は触らない。
+ * 収入計・支出計は項目の合計なので項目の側を固定し、生活費の行が無く支出計が家計簿に追従する年度だけ支出計を固定する。
+ * 期初は、手入力できるいちばん古い列（`oldest`）だけ固定する。固定するものが無ければ `entries` をそのまま返す
+ */
+export function confirmPastYear(entries: LifePlanData["pastEntries"], point: LifePlanActualPoint, options: { oldest: boolean; livingKey?: string }): LifePlanData["pastEntries"] {
+    const current = entries[String(point.year)] ?? {}
+    const entry: LifePlanPastEntry = { ...current }
+    const marks: string[] = []
+    const keys: PastEntryKey[] = ["salary", "otherIncome", "investment", "cash", "loan"]
+    if (options.oldest) keys.push("loanStart", "investmentStart", "cashStart")
+    const followsLedger = options.livingKey == null && !Object.keys(current.lines ?? {}).some((k) => k !== "eventExpense")
+    if (followsLedger) keys.push("expense")
+    for (const key of keys) {
+        const value = point[key]
+        if (entry[key] != null || value == null) continue
+        entry[key] = value
+        marks.push(key)
+    }
+    for (const [key, value] of Object.entries(point.autoLines)) {
+        if (entry.lines?.[key] != null) continue
+        entry.lines = { ...entry.lines, [key]: value }
+        marks.push(`line:${key}`)
+    }
+    if (marks.length === 0) return entries
+    entry.confirmed = [...(current.confirmed ?? []), ...marks]
+    return withPastEntry(entries, point.year, entry)
+}
+
+/** 「確定」で入った値だけを消して、自動集計・計算に戻す */
+export function unconfirmPastYear(entries: LifePlanData["pastEntries"], year: number): LifePlanData["pastEntries"] {
+    const entry: LifePlanPastEntry = { ...entries[String(year)] }
+    const lines = { ...entry.lines }
+    for (const mark of entry.confirmed ?? []) {
+        if (mark.startsWith("line:")) delete lines[mark.slice(5)]
+        else delete entry[mark as PastEntryKey]
+    }
+    entry.lines = lines
+    delete entry.confirmed
+    return withPastEntry(entries, year, entry)
 }
 
 /**
