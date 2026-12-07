@@ -292,8 +292,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
         return true
     }
 
-    const autoHousingIds = React.useMemo(() => resolveHousingCategoryIds({ housingCategoryIds: null }, actuals.expenseByCategory), [actuals.expenseByCategory])
-    const housingIds = plan.housingCategoryIds ?? autoHousingIds
+    const housingIds = React.useMemo(() => resolveHousingCategoryIds(actuals.expenseByCategory), [actuals.expenseByCategory])
     const actualSplit = React.useMemo(() => splitActualExpense(actuals.annualExpense, actuals.expenseByCategory, housingIds), [actuals, housingIds])
     const netWorth = actuals.balance?.netWorth ?? null
     const startActual = React.useMemo(
@@ -342,12 +341,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
             birthYear,
             retirementAge,
             endAge: plan.endAge,
-            currentAssets: plan.currentAssets,
             returnRate: plan.returnRate,
             inflationRate: plan.inflationRate,
-            housingCategoryIds: plan.housingCategoryIds,
-            annualInvestment: plan.annualInvestment,
-            debtRepayment: plan.debtRepayment,
         }),
         [birthYear, retirementAge, plan]
     )
@@ -359,12 +354,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
             plan: {
                 ...plan,
                 endAge: values.endAge,
-                currentAssets: values.currentAssets,
                 returnRate: values.returnRate,
                 inflationRate: values.inflationRate,
-                housingCategoryIds: values.housingCategoryIds,
-                annualInvestment: values.annualInvestment,
-                debtRepayment: values.debtRepayment,
             },
         })
 
@@ -488,7 +479,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     <Kpi
                         label="前提"
                         value={`利回り ${plan.returnRate}%・物価 ${plan.inflationRate}%`}
-                        sub={`${currentAge}歳〜${plan.endAge}歳・起点は${plan.currentAssets != null ? "入力した値" : "純資産"}`}
+                        sub={`${currentAge}歳〜${plan.endAge}歳`}
                     />
                 </div>
             ) : (
@@ -715,7 +706,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     {actualSplit.housing != null && (
                         <p className="mt-2 text-[11px] text-muted-foreground">
                             直近12か月の家計簿の住居費: 年 {formatManYen(actualSplit.housing)}
-                            {housingCategoryNames.length > 0 ? `（${housingCategoryNames.join("・")}）` : "（住居費のカテゴリが見つかりません。前提で選べます）"}
+                            {housingCategoryNames.length > 0 ? `（${housingCategoryNames.join("・")}）` : "（名前に「住」を含むカテゴリが見つかりません）"}
                         </p>
                     )}
                 </SectionCard>
@@ -791,10 +782,8 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                 ["生年", birthYear != null ? `${birthYear}年（${currentAge}歳）` : "未設定"],
                                 ["退職年齢", retirementAge != null ? `${retirementAge}歳` : "未設定"],
                                 ["何歳まで見るか", `${plan.endAge}歳`],
-                                ["試算の起点", `${formatManYen(plan.currentAssets ?? netWorth ?? 0)}${plan.currentAssets != null ? "（入力）" : netWorth != null ? "（純資産）" : ""}`],
                                 ["運用利回り（年）", `${plan.returnRate}%`],
                                 ["物価上昇率（年）", `${plan.inflationRate}%`],
-                                ["住居費のカテゴリ", housingCategoryNames.length > 0 ? housingCategoryNames.join("・") : "なし"],
                             ] as const
                         ).map(([label, value]) => (
                             <div key={label} className="flex min-w-0 flex-col">
@@ -814,9 +803,6 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 open={premiseOpen}
                 onOpenChange={setPremiseOpen}
                 initial={premise}
-                actualNetWorth={netWorth}
-                ledgerCategories={actuals.expenseByCategory}
-                autoHousingIds={autoHousingIds}
                 onSave={savePremise}
             />
             <IncomeDialog
@@ -1133,7 +1119,9 @@ function CashflowTable({
         </tr>
     )
     /** 収入計・支出計の直下に、家計簿の値と差額（入力した合計−家計簿）を参考として出す。未来の列は空欄 */
-    const ledgerRefRow = (label: string, ledger: (p: LifePlanActualPoint) => number | null, total: (p: LifePlanActualPoint) => number | null) => (
+    const ledgerRefRow = (label: string, ledger: (p: LifePlanActualPoint) => number | null, total: (p: LifePlanActualPoint) => number | null) =>
+        // どの年度にも家計簿の値が無いとき（2024・2025年度のみなど）は行ごと出さない（#1848）
+        past.every((p) => ledger(p) == null) ? null : (
         <tr className="text-[11px] text-muted-foreground">
             <th scope="row" className={cn(stick, "bg-blue-50 px-2 py-0.5 font-normal dark:bg-blue-950/40")}>
                 └ {label}／差額

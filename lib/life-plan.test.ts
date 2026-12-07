@@ -31,11 +31,10 @@ const plan = (overrides: Partial<LifePlanData>): LifePlanData => ({ ...DEFAULT_L
 test("normalizeLifePlan: 壊れた値は既定値に倒す", () => {
     assert.deepEqual(normalizeLifePlan(null), DEFAULT_LIFE_PLAN)
     assert.deepEqual(normalizeLifePlan("x"), DEFAULT_LIFE_PLAN)
-    const p = normalizeLifePlan({ endAge: 300, returnRate: "abc", inflationRate: 99, currentAssets: "" })
+    const p = normalizeLifePlan({ endAge: 300, returnRate: "abc", inflationRate: 99 })
     assert.equal(p.endAge, 120)
     assert.equal(p.returnRate, DEFAULT_LIFE_PLAN.returnRate)
     assert.equal(p.inflationRate, 20)
-    assert.equal(p.currentAssets, null)
 })
 
 test("normalizeLifePlan: 名前の無い行を落とし、年齢の逆転を直し、id の重複を解く", () => {
@@ -62,10 +61,9 @@ test("simulateLifePlan: 収入・支出・イベントを年ごとに積み上�
         birthYear: 1990,
         retirementAge: 37,
         currentYear: 2025,
-        fallbackAssets: 999,
+        fallbackAssets: 1_000_000,
         plan: plan({
             endAge: 38,
-            currentAssets: 1_000_000,
             incomes: [{ id: "i", name: "給与", amount: 500_000, fromAge: 35, toAge: 36, growthRate: 0 }],
             expenses: [{ id: "x", name: "生活費", amount: 300_000, fromAge: 0, toAge: 120, inflate: true }],
             events: [
@@ -96,10 +94,9 @@ test("simulateLifePlan: 運用益はプラスの残高にだけ付き、物価�
         birthYear: 2000,
         retirementAge: null,
         currentYear: 2030,
-        fallbackAssets: null,
+        fallbackAssets: 100_000,
         plan: plan({
             endAge: 32,
-            currentAssets: 100_000,
             returnRate: 10,
             inflationRate: 10,
             incomes: [{ id: "i", name: "収入", amount: 100_000, fromAge: 30, toAge: 32, growthRate: 0 }],
@@ -159,14 +156,13 @@ test("normalizeLifePlan: #1768 より前の保存データは、支出を物価�
     })
     assert.equal(p.incomes[0].growthRate, 0)
     assert.equal(p.expenses[0].inflate, true)
-    assert.deepEqual([p.housing, p.children, p.housingCategoryIds], [[], [], null])
+    assert.deepEqual([p.housing, p.children], [[], []])
 })
 
 test("normalizeLifePlan: 生活費の実績指定（null）・住居・子どもを読む", () => {
     const p = normalizeLifePlan(
         {
             endAge: 90,
-            housingCategoryIds: [3, "3", -1, "x", 5],
             expenses: [{ name: "生活費", amount: null, fromAge: 30, toAge: 90, inflate: false }],
             housing: [
                 { id: "h2", kind: "own", fromAge: 40, price: 40_000_000, downPayment: 50_000_000, costRate: -3, loanYears: 99, loanRate: 1 },
@@ -178,7 +174,6 @@ test("normalizeLifePlan: 生活費の実績指定（null）・住居・子ども
     )
     assert.equal(p.expenses[0].amount, null)
     assert.equal(p.expenses[0].inflate, false)
-    assert.deepEqual(p.housingCategoryIds, [3, 5])
     assert.deepEqual(
         p.housing.map((h) => [h.id, h.kind, h.fromAge, h.toAge]),
         [["h1", "rent", 30, 39], ["h2", "own", 40, 90]]
@@ -320,8 +315,7 @@ test("住居費の実績: 指定が無ければ名前に「住」を含む大分
         { id: 2, name: "住まい", amount: 1_440_000 },
         { id: null, name: "未分類", amount: 10_000 },
     ]
-    assert.deepEqual(resolveHousingCategoryIds({ housingCategoryIds: null }, categories), [2])
-    assert.deepEqual(resolveHousingCategoryIds({ housingCategoryIds: [] }, categories), [])
+    assert.deepEqual(resolveHousingCategoryIds(categories), [2])
     assert.deepEqual(splitActualExpense(3_000_000, categories, [2]), { housing: 1_440_000, living: 1_560_000 })
     assert.deepEqual(splitActualExpense(null, categories, [2]), { housing: null, living: null })
 })
@@ -435,7 +429,7 @@ test("simulateLifePlan: 運用益は投資にだけ付き、自動のときは�
     )
 })
 
-test("simulateLifePlan: 積立額を決めると、足りない分は投資を取り崩して現金を0に戻す", () => {
+test("simulateLifePlan: 積立額を表へ入力すると、足りない分は投資を取り崩して現金を0に戻す", () => {
     const sim = simulateLifePlan({
         birthYear: 2000,
         retirementAge: null,
@@ -445,7 +439,7 @@ test("simulateLifePlan: 積立額を決めると、足りない分は投資を�
         plan: plan({
             endAge: 30,
             returnRate: 0,
-            annualInvestment: 400_000,
+            cellOverrides: { "flow:invested": { "2030": 400_000 } },
             incomes: [{ id: "i", name: "収入", amount: 300_000, fromAge: 30, toAge: 30, growthRate: 0 }],
         }),
     })
@@ -457,26 +451,25 @@ test("simulateLifePlan: 積立額を決めると、足りない分は投資を�
         currentYear: 2030,
         fallbackAssets: null,
         startActual: { investment: 1_000_000, cash: 0, loan: 0 },
-        plan: plan({ endAge: 30, returnRate: 0, annualInvestment: 400_000, incomes: [{ id: "i", name: "収入", amount: 300_000, fromAge: 30, toAge: 30, growthRate: 0 }] }),
+        plan: plan({ endAge: 30, returnRate: 0, cellOverrides: { "flow:invested": { "2030": 400_000 } }, incomes: [{ id: "i", name: "収入", amount: 300_000, fromAge: 30, toAge: 30, growthRate: 0 }] }),
     })
     // 現金は30万 − 40万 = −10万 → 投資から10万を戻し、積立の実額は30万
     assert.deepEqual([short.rows[0].cash, short.rows[0].investment, short.rows[0].invested], [0, 1_300_000, 300_000])
 })
 
-test("simulateLifePlan: 現在の借入は据え置き、年間返済額を決めると元本が現金から減る", () => {
+test("simulateLifePlan: 現在の借入は据え置き、返済を表へ入力すると元本が現金から減る", () => {
     const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, startActual: { investment: 0, cash: 1_000_000, loan: 500_000 } }
     const hold = simulateLifePlan({ ...base, plan: plan({ endAge: 31, returnRate: 0 }) })
     assert.deepEqual(hold.rows.map((r) => [r.loan, r.balance]), [[500_000, 500_000], [500_000, 500_000]])
-    const pay = simulateLifePlan({ ...base, plan: plan({ endAge: 32, returnRate: 0, debtRepayment: 300_000 }) })
+    const pay = simulateLifePlan({ ...base, plan: plan({ endAge: 32, returnRate: 0, cellOverrides: { "flow:repaid": { "2030": 300_000, "2031": 200_000 } } }) })
     assert.deepEqual(pay.rows.map((r) => [r.loan, r.repaid, r.balance]), [[200_000, 300_000, 500_000], [0, 200_000, 500_000], [0, 0, 500_000]])
 })
 
-test("resolveStart: 実績はそのまま、入力した純資産は実績の投資:現金の比率で按分し、借入は実績のまま", () => {
+test("resolveStart: 実績があればそのまま、無ければ純資産をすべて投資として扱う", () => {
     const actual = { investment: 3_000_000, cash: 1_000_000, loan: 500_000 }
-    assert.deepEqual(resolveStart({ currentAssets: null }, 0, actual), actual)
-    assert.deepEqual(resolveStart({ currentAssets: 7_500_000 }, 0, actual), { investment: 6_000_000, cash: 2_000_000, loan: 500_000 })
-    assert.deepEqual(resolveStart({ currentAssets: 1_000_000 }, null, null), { investment: 1_000_000, cash: 0, loan: 0 })
-    assert.deepEqual(resolveStart({ currentAssets: null }, 800_000, null), { investment: 800_000, cash: 0, loan: 0 })
+    assert.deepEqual(resolveStart(0, actual), actual)
+    assert.deepEqual(resolveStart(800_000, null), { investment: 800_000, cash: 0, loan: 0 })
+    assert.deepEqual(resolveStart(null, null), { investment: 0, cash: 0, loan: 0 })
 })
 
 test("yearEndActuals: 年度（4月〜3月）ごとの最後の期間（3月分）の値を、古い順に最大3年度ぶん返す", () => {
@@ -521,6 +514,13 @@ test("mergePastActuals: 家計簿の年度集計を自動の値にし、手入�
     assert.equal(mergePastActuals([], { "2024": { income: 1 } }, 2026, 2, ledger)[0].income, 1)
 })
 
+test("mergePastActuals: 家計簿の参考値は2026年度より前は出さず、補完値は残す（#1848）", () => {
+    const ledger = [{ year: 2025, salary: 620, otherIncome: 80, expense: 400 }, { year: 2026, salary: 100, otherIncome: 10, expense: 50 }]
+    const [y25, y26] = mergePastActuals([], {}, 2027, 2, ledger)
+    assert.deepEqual([y25.ledgerIncome, y25.ledgerExpense, y25.income, y25.expense], [null, null, 700, 400])
+    assert.deepEqual([y26.ledgerIncome, y26.ledgerExpense], [110, 50])
+})
+
 test("mergePastActuals: 生活費の行は支出計から他の行を引いた残りで、特別な支出を別の行へ分けても支出計は変わらない（#1849）", () => {
     const ledger = [{ year: 2024, salary: 0, otherIncome: 0, expense: 400 }]
     const key = "expense:1"
@@ -535,14 +535,16 @@ test("mergePastActuals: 生活費の行は支出計から他の行を引いた�
 })
 
 test("mergePastActuals: 支出計は入力した行（その他支出を含む）の合計で、家計簿の値は参考として別に持つ（#1834）", () => {
-    const ledger = [{ year: 2024, salary: 620, otherIncome: 80, expense: 400 }]
-    const [none] = mergePastActuals([], {}, 2026, 2, ledger)
+    const ledger = [{ year: 2026, salary: 620, otherIncome: 80, expense: 400 }]
+    const [none] = mergePastActuals([], {}, 2028, 2, ledger)
     assert.deepEqual([none.expense, none.ledgerExpense, none.ledgerIncome], [400, 400, 700])
-    const [only] = mergePastActuals([], { "2024": { lines: { eventExpense: 50 } } }, 2026, 2, ledger)
-    assert.deepEqual([only.expense, only.ledgerExpense], [50, 400])
-    const [sum] = mergePastActuals([], { "2024": { lines: { housing: 100, eventExpense: 30 } } }, 2026, 2, ledger)
+    const [only] = mergePastActuals([], { "2026": { lines: { eventExpense: 50 } } }, 2028, 2, ledger)
+    assert.deepEqual([only.expense, only.ledgerExpense], [400, 400])
+    const [onlyNoLedger] = mergePastActuals([], { "2026": { lines: { eventExpense: 50 } } }, 2028, 2, [])
+    assert.equal(onlyNoLedger.expense, 50)
+    const [sum] = mergePastActuals([], { "2026": { lines: { housing: 100, eventExpense: 30 } } }, 2028, 2, ledger)
     assert.equal(sum.expense, 130)
-    assert.equal(mergePastActuals([], {}, 2026, 2, [])[0].ledgerExpense, null)
+    assert.equal(mergePastActuals([], {}, 2028, 2, [])[0].ledgerExpense, null)
 })
 
 test("normalizeLifePlan: 実績列のその他支出（eventExpense）は保存しても消えない（#1834）", () => {
@@ -583,7 +585,6 @@ test("simulateLifePlan: 手入力したセルはその年・項目だけ計算�
         fallbackAssets: null,
         plan: plan({
             endAge: 37,
-            currentAssets: 0,
             incomes: [{ id: "i", name: "給与", amount: 500_000, fromAge: 35, toAge: 37, growthRate: 10 }],
             expenses: [{ id: "x", name: "生活費", amount: 300_000, fromAge: 0, toAge: 120, inflate: true }],
         }),
@@ -601,7 +602,7 @@ test("simulateLifePlan: 手入力したセルはその年・項目だけ計算�
 
 test("simulateLifePlan: 住居費を手入力しても住宅ローンの元本返済・残高は計算値のまま", () => {
     const housing = [{ id: "h", kind: "own" as const, fromAge: 30, toAge: 40, monthlyRent: 0, price: 30_000_000, downPayment: 3_000_000, costRate: 0, loanYears: 30, loanRate: 1, upkeep: 0 }]
-    const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, plan: plan({ endAge: 31, currentAssets: 0, housing }) }
+    const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, plan: plan({ endAge: 31, housing }) }
     const without = simulateLifePlan(base)
     const sim = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { housing: { "2031": 1_000_000 } } } })
     assert.equal(sim.rows[1].values.housing, 1_000_000)
@@ -691,24 +692,26 @@ test("normalizeLifePlan: 収入の金額 null（実績から）は残し、無�
 })
 
 test("simulateLifePlan: 借入・投資・現金の手入力（運用益・積立・年度末）が翌年度へ引き継がれる（#1839）", () => {
-    const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, startActual: { investment: 10_000_000, cash: 1_000_000, loan: 5_000_000 }, plan: plan({ endAge: 32, currentAssets: null, returnRate: 5, annualInvestment: 0 }) }
+    // 自動の積立（現金の下限超過分）を外すため、積立は毎年0を入れておく
+    const noInvest = { "2030": 0, "2031": 0, "2032": 0 }
+    const base = { birthYear: 2000, retirementAge: null, currentYear: 2030, fallbackAssets: null, startActual: { investment: 10_000_000, cash: 1_000_000, loan: 5_000_000 }, plan: plan({ endAge: 32, returnRate: 5, cellOverrides: { "flow:invested": noInvest } }) }
     const without = simulateLifePlan(base)
     assert.equal(without.rows[0].investAmount, 10_000_000)
     assert.equal(without.rows[0].gain, 500_000)
     // 運用益を手入力すると、年度末評価額は投資額＋運用益になり、翌年へ引き継がれる
-    const gain = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:gain": { "2030": -1_000_000 }, "flow:invested": { "2030": 600_000 } } } })
+    const gain = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:gain": { "2030": -1_000_000 }, "flow:invested": { ...noInvest, "2030": 600_000 } } } })
     assert.equal(gain.rows[0].investAmount, 10_600_000)
     assert.equal(gain.rows[0].investment, 9_600_000)
     assert.equal(gain.rows[0].cash, 400_000)
     assert.equal(gain.rows[1].investAmount, 9_600_000)
     // 返済・借入と年度末残高の手入力は借入残高へ持ち越される
-    const loan = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:repaid": { "2030": 1_000_000 }, "flow:loanEnd": { "2031": 2_000_000 } } } })
+    const loan = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:invested": noInvest, "flow:repaid": { "2030": 1_000_000 }, "flow:loanEnd": { "2031": 2_000_000 } } } })
     assert.equal(loan.rows[0].loan, 4_000_000)
     assert.equal(loan.rows[0].cash, 0)
     assert.equal(loan.rows[1].loan, 2_000_000)
     assert.equal(loan.rows[2].loan, 2_000_000)
     // 現金・投資の年度末の手入力
-    const end = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:cashEnd": { "2030": 3_000_000 }, "flow:investmentEnd": { "2030": 12_000_000 } } } })
+    const end = simulateLifePlan({ ...base, plan: { ...base.plan, cellOverrides: { "flow:invested": noInvest, "flow:cashEnd": { "2030": 3_000_000 }, "flow:investmentEnd": { "2030": 12_000_000 } } } })
     assert.equal(end.rows[0].cash, 3_000_000)
     assert.equal(end.rows[0].investment, 12_000_000)
     assert.equal(end.rows[0].balance, 12_000_000 + 3_000_000 - 5_000_000)
@@ -740,4 +743,10 @@ test("mergePastActuals: 過去年度の積立・運用益を手入力でき、�
     const [c24, c25] = mergePastActuals(auto2, { "2024": { gain: 100_000 }, "2025": { invested: 50_000, gain: 20_000 } }, 2026, 2)
     assert.equal(c24.investment, 1_000_000)
     assert.equal(c25.investment, 1_070_000)
+})
+
+test("mergePastActuals: 積立だけを入れた年度も、年度末評価額は前年度末＋積立で出す（運用益は0扱い）", () => {
+    const auto = [{ year: 2024, investment: 1_000_000, cash: 500_000, loan: 0, netWorth: 1_500_000 }]
+    const [, y2025] = mergePastActuals(auto, { "2025": { invested: 200_000 } }, 2026, 2)
+    assert.equal(y2025.investment, 1_200_000)
 })
