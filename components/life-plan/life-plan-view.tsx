@@ -599,7 +599,6 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     sim={sim}
                     currentYear={currentYear}
                     actualMonths={actualMonths}
-                    onEditPremise={() => setPremiseOpen(true)}
                 />
             </div>
 
@@ -860,7 +859,6 @@ function ActualCard({
     sim,
     currentYear,
     actualMonths,
-    onEditPremise,
     className,
 }: {
     actuals: LifePlanActuals
@@ -869,7 +867,6 @@ function ActualCard({
     sim: LifePlanSimulation | null
     currentYear: number
     actualMonths: string
-    onEditPremise: () => void
     className?: string
 }) {
     const b = actuals.balance
@@ -898,11 +895,6 @@ function ActualCard({
             title="現状（実績）"
             description="いまの残高と、家計簿の直近12か月"
             className={className}
-            action={
-                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={onEditPremise}>
-                    起点を直す
-                </Button>
-            }
         >
             {b ? (
                 <div className="grid grid-cols-2 gap-2">
@@ -917,7 +909,7 @@ function ActualCard({
                     </div>
                 </div>
             ) : (
-                <p className="text-xs text-muted-foreground">資産・口座の記録がまだありません。試算の起点は前提で入力できます</p>
+                <p className="text-xs text-muted-foreground">資産・口座の記録がまだありません。試算は資産0円から始まります</p>
             )}
             <table className="mt-3 w-full text-xs tabular-nums">
                 <thead>
@@ -940,7 +932,7 @@ function ActualCard({
                 </tbody>
             </table>
             <p className="mt-1.5 text-[11px] text-muted-foreground">
-                差は計画−実績。住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("・")}」` : "住居費のカテゴリ（未設定）"}
+                差は計画−実績。住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("・")}」` : "名前に「住」を含むカテゴリ（該当なし）"}
                 を数え、生活費は特別な支出・住居費を除いた通常の支出です（キャッシュフロー表の実績列の支出は、家計簿と同じく特別な支出を含みます）{actualMonths}
             </p>
         </SectionCard>
