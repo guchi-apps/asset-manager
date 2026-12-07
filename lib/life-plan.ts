@@ -990,6 +990,43 @@ export function mergePastActuals(
         })
 }
 
+/* ---------------- グラフ（生涯の収支と資産残高） ---------------- */
+
+export interface LifePlanChartPoint {
+    age: number
+    year: number
+    収入: number | null
+    支出: number | null
+    資産残高: number | null
+    events: string[]
+    /** 左端の年齢からそろえるための空白行（値が無い）。ツールチップは出さない */
+    blank?: boolean
+    /** 今年度より前の実績（表の実績列の収入計・支出計） */
+    actual?: boolean
+}
+
+/**
+ * グラフの点。試算の行の左に、`startAge` からの年度を足す。そのうち過去の実績がある年度は収入・支出を入れ（#1868）、
+ * 無い年度は空白にする。資産残高は試算の行だけが持つ。
+ */
+export function lifePlanChartPoints(
+    rows: readonly Pick<LifePlanRow, "age" | "year" | "income" | "expense" | "balance" | "events">[],
+    past: readonly Pick<LifePlanActualPoint, "year" | "income" | "expense">[],
+    startAge: number
+): LifePlanChartPoint[] {
+    if (rows.length === 0) return []
+    const first = rows[0]
+    const recorded = past.filter((p) => p.year < first.year && (p.income != null || p.expense != null))
+    const from = Math.min(startAge, ...recorded.map((p) => first.age - (first.year - p.year)))
+    const before: LifePlanChartPoint[] = []
+    for (let age = from; age < first.age; age++) {
+        const year = first.year - (first.age - age)
+        const p = recorded.find((x) => x.year === year)
+        before.push({ age, year, 収入: p?.income ?? null, 支出: p?.expense ?? null, 資産残高: null, events: [], ...(p ? { actual: true } : { blank: true }) })
+    }
+    return [...before, ...rows.map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events }))]
+}
+
 /**
  * 資産の内訳の月次推移（`end` は期間の終了日）から、今年度より前の各年度の年度末（3月分の期間）の値を
  * 最大 `maxYears` 年度ぶん（古い順）取り出す。年度は期間の終了日の月で決め、1〜3月は前の年の年度（#1812）。
