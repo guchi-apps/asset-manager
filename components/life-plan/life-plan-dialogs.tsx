@@ -1135,6 +1135,11 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
     const key = target?.field.kind === "entry" ? target.field.key : null
     const isStart = key === "loanStart" || key === "investmentStart" || key === "cashStart"
     const back = target?.auto != null ? `自動の値（${formatManYen(target.auto)}）` : "空欄"
+    // 手入力していないセルは、表の値のまま保存しても固定されることを先に伝える
+    const saveEffect =
+        target?.manual == null && target?.current != null
+            ? "値を変えずに保存しても手入力の値として固定し、以後、記録や他の入力が変わってもこの値のままになります。固定しないときは「キャンセル」を押してください"
+            : `空にして保存すると${back}に戻ります`
     return (
         <Dialog open={target != null} onOpenChange={(next) => !next && onClose()}>
             <DialogContent className="sm:max-w-sm">
@@ -1143,7 +1148,7 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
                         {target?.label} ／ {target?.year}年度（実績）
                     </DialogTitle>
                     <DialogDescription>
-                        {isStart ? `${target?.year}年4月1日時点の残高を入れます。` : `${target?.year}年4月〜${target ? target.year + 1 : ""}年3月の実績だけを入れます。`}空にして保存すると{back}に戻ります
+                        {isStart ? `${target?.year}年4月1日時点の残高を入れます。` : `${target?.year}年4月〜${target ? target.year + 1 : ""}年3月の実績だけを入れます。`}{saveEffect}
                         {target?.note && <span className="mt-1 block">{target.note}</span>}
                     </DialogDescription>
                 </DialogHeader>
