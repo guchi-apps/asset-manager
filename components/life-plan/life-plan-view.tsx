@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Download, Plus } from "lucide-react"
 import { toast } from "sonner"
-import { Bar, CartesianGrid, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 import { saveLifePlan } from "@/app/actions/life-plan"
 import { Button } from "@/components/ui/button"
@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import {
     CellDialog,
     PastCellDialog,
-    type PastField,
+    PastConfirmDialog,
     ChildDialog,
     EventDialog,
     ExpenseDialog,
@@ -19,7 +19,9 @@ import {
     IncomeDialog,
     PremiseDialog,
     type CellTarget,
+    type PastField,
     type PastTarget,
+    type PastYearState,
     type PremiseValues,
 } from "@/components/life-plan/life-plan-dialogs"
 import {
@@ -32,9 +34,14 @@ import {
     flowComputedValue,
     simulateLifePlan,
     splitActualExpense,
+    lifePlanChartPoints,
     mergePastActuals,
+    confirmPastYear,
+    pastFieldValue,
+    setPastValue,
+    unconfirmPastYear,
+    type LifePlanChartPoint,
     type LifePlanActualPoint,
-    type LifePlanPastEntry,
     type FlowOverrideKey,
     type PastEntryKey,
     type LifePlanChild,
@@ -51,6 +58,8 @@ import { cn } from "@/lib/utils"
 const INCOME_COLOR = "#16a34a"
 const EXPENSE_COLOR = "#f97316"
 const BALANCE_COLOR = "#6366f1"
+/** グラフの実績（今年度より前）の棒の濃さ */
+const ACTUAL_BAR_OPACITY = 0.4
 /** キャッシュフロー表に並べる過去の実績の年度数（今年度の前の2年度） */
 const PAST_YEARS = 2
 
@@ -99,42 +108,33 @@ const INPUT_TABS: { value: InputTab; label: string }[] = [
     { value: "premise", label: "前提" },
 ]
 
-interface ChartPoint {
-    age: number
-    year: number
-    収入: number | null
-    支出: number | null
-    資産残高: number | null
-    events: string[]
-    /** 25歳からそろえるための空白行（シミュレーション開始前）。ツールチップは出さない */
-    blank?: boolean
-}
-
 /** グラフの左端の年齢。シミュレーションの開始がこれより後でも、ここから軸を始める */
 const CHART_START_AGE = 25
 /** スマホでの1年あたりの幅（px）。棒が細くならない幅にして、はみ出る分は横スクロールで見る */
 const CHART_MOBILE_YEAR_WIDTH = 28
 
-function ChartTooltip({ active, payload }: { active?: boolean; payload?: { payload: ChartPoint }[] }) {
+function ChartTooltip({ active, payload }: { active?: boolean; payload?: { payload: LifePlanChartPoint }[] }) {
     const p = payload?.[0]?.payload
     if (!active || !p || p.blank) return null
     return (
         <div className="min-w-44 rounded-md border bg-background px-2.5 py-1.5 text-xs shadow-md tabular-nums">
             <div className="text-muted-foreground">
-                {p.year}年度（{p.age}歳）
+                {p.year}年度（{p.age}歳）{p.actual && <Chip tone="actual">実績</Chip>}
             </div>
             <div className="flex justify-between gap-4">
                 <span>収入</span>
-                <span>{formatManYen(p.収入 ?? 0)}</span>
+                <span>{p.収入 != null ? formatManYen(p.収入) : "—"}</span>
             </div>
             <div className="flex justify-between gap-4">
                 <span>支出</span>
-                <span>{formatManYen(p.支出 ?? 0)}</span>
+                <span>{p.支出 != null ? formatManYen(p.支出) : "—"}</span>
             </div>
-            <div className="flex justify-between gap-4 font-medium">
-                <span>年度末資産</span>
-                <span className={cn((p.資産残高 ?? 0) < 0 && "text-destructive")}>{formatManYen(p.資産残高 ?? 0)}</span>
-            </div>
+            {!p.actual && (
+                <div className="flex justify-between gap-4 font-medium">
+                    <span>年度末資産</span>
+                    <span className={cn((p.資産残高 ?? 0) < 0 && "text-destructive")}>{formatManYen(p.資産残高 ?? 0)}</span>
+                </div>
+            )}
             {p.events.length > 0 && <div className="mt-1 text-muted-foreground">{p.events.join("・")}</div>}
         </div>
     )
@@ -322,17 +322,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                 : sim,
         [birthYear, retirementAge, currentYear, netWorth, startActual, actualSplit.living, ledgerIncome, plan, sim]
     )
-    const chartData: ChartPoint[] = React.useMemo(() => {
-        const rows = sim?.rows ?? []
-        const points: ChartPoint[] = rows.map((r) => ({ age: r.age, year: r.year, 収入: r.income, 支出: r.expense, 資産残高: r.balance, events: r.events }))
-        if (rows.length === 0) return points
-        const first = rows[0]
-        const blanks: ChartPoint[] = []
-        for (let age = CHART_START_AGE; age < first.age; age++) {
-            blanks.push({ age, year: first.year - (first.age - age), 収入: null, 支出: null, 資産残高: null, events: [], blank: true })
-        }
-        return [...blanks, ...points]
-    }, [sim])
+    const chartData = React.useMemo(() => lifePlanChartPoints(sim?.rows ?? [], past, CHART_START_AGE), [sim, past])
     // スマホでは50年分が画面幅に収まる幅で描き、これを超える期間は横スクロールで見る
     const chartScrollWidth = `${chartData.length * CHART_MOBILE_YEAR_WIDTH}px`
 
@@ -406,39 +396,42 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
     /** 過去の実績のセルを押して、その年度のその項目だけの実績を入れる */
     const editPast = (year: number, field: PastField, label: string) => {
         const entry = plan.pastEntries[String(year)]
-        const auto = data.pastActuals.find((p) => p.year === year)
         const ledger = data.ledgerYears.find((p) => p.year === year)
-        const autoValue =
-            field.kind === "line"
-                ? null
-                : field.key === "investment" || field.key === "cash" || field.key === "loan"
-                  ? (auto?.[field.key] ?? null)
-                  : field.key === "salary" || field.key === "otherIncome" || field.key === "expense"
-                    ? (ledger?.[field.key] ?? null)
-                    : null
+        const point = past.find((p) => p.year === year)
+        // 手入力を消したときに戻る値は、このセルを消した状態で組み直して読む
+        const cleared = mergePastActuals(data.pastActuals, setPastValue(plan.pastEntries, year, field, null), currentYear, PAST_YEARS, data.ledgerYears, livingKey).find((p) => p.year === year)
         // その他支出は、家計簿の支出との差額を埋めるための行。他の行の合計から、入れると一致する額を目安に出す
         let note: string | null = null
         if (field.kind === "line" && field.key === "eventExpense" && ledger) {
             const others = Object.entries(entry?.lines ?? {}).filter(([k]) => k !== "eventExpense").reduce((sum, [, v]) => sum + v, 0)
             note = `家計簿の支出は${formatManYen(ledger.expense)}、他の行の合計は${formatManYen(others)}。その他支出に${formatManYen(Math.max(0, ledger.expense - others))}を入れると一致します`
         }
-        setPastTarget({ year, field, label, note, auto: autoValue, manual: (field.kind === "line" ? entry?.lines?.[field.key] : entry?.[field.key]) ?? null })
+        setPastTarget({
+            year,
+            field,
+            label,
+            note,
+            auto: cleared ? pastFieldValue(cleared, field) : null,
+            current: point ? pastFieldValue(point, field) : null,
+            manual: (field.kind === "line" ? entry?.lines?.[field.key] : entry?.[field.key]) ?? null,
+        })
     }
-    const savePast = (target: PastTarget, amount: number | null) => {
-        const year = String(target.year)
-        const entry: LifePlanPastEntry = { ...plan.pastEntries[year] }
-        if (target.field.kind === "line") {
-            const lines = { ...entry.lines }
-            if (amount == null) delete lines[target.field.key]
-            else lines[target.field.key] = amount
-            if (Object.keys(lines).length === 0) delete entry.lines
-            else entry.lines = lines
-        } else if (amount == null) delete entry[target.field.key]
-        else entry[target.field.key] = amount
-        const pastEntries = { ...plan.pastEntries }
-        if (Object.keys(entry).length === 0) delete pastEntries[year]
-        else pastEntries[year] = entry
-        return persist({ plan: { ...plan, pastEntries } })
+    const savePast = (target: PastTarget, amount: number | null) =>
+        persist({ plan: { ...plan, pastEntries: setPastValue(plan.pastEntries, target.year, target.field, amount) } })
+
+    /** 実績の年度の確定・解除（#1867） */
+    const [confirmTarget, setConfirmTarget] = React.useState<{ year: number; release: boolean } | null>(null)
+    const confirmedPast = (year: number) => {
+        const point = past.find((p) => p.year === year)
+        return point ? confirmPastYear(plan.pastEntries, point, { oldest: year === past[0].year, livingKey }) : plan.pastEntries
+    }
+    const pastStates: Record<number, PastYearState> = Object.fromEntries(
+        past.map((p) => [p.year, plan.pastEntries[String(p.year)]?.confirmed ? "confirmed" : confirmedPast(p.year) !== plan.pastEntries ? "confirmable" : "none"])
+    )
+    const applyConfirm = async () => {
+        if (!confirmTarget) return
+        const pastEntries = confirmTarget.release ? unconfirmPastYear(plan.pastEntries, confirmTarget.year) : confirmedPast(confirmTarget.year)
+        if (await persist({ plan: { ...plan, pastEntries } })) setConfirmTarget(null)
     }
 
     const downloadCsv = () => {
@@ -509,7 +502,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
                 {sim ? (
-                    <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。● はイベントのある年" className={cn(panelHidden("table"))}>
+                    <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。薄い色の棒は今年度より前の実績。● はイベントのある年" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
                             <div>
                                 <div className="flex">
@@ -561,12 +554,20 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                             <YAxis hide />
                                             <Tooltip
                                                 cursor={{ fill: "currentColor", fillOpacity: 0.08 }}
-                                                content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: ChartPoint }[] | undefined} />}
+                                                content={({ active, payload }) => <ChartTooltip active={active} payload={payload as { payload: LifePlanChartPoint }[] | undefined} />}
                                             />
                                             {retirementAge != null && <ReferenceLine x={retirementAge} stroke="currentColor" strokeOpacity={0.4} strokeDasharray="3 3" />}
                                             <ReferenceLine y={0} stroke="currentColor" strokeOpacity={0.4} />
-                                            <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85} />
-                                            <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85} />
+                                            <Bar dataKey="収入" isAnimationActive={false} fill={INCOME_COLOR} fillOpacity={0.85}>
+                                                {chartData.map((p) => (
+                                                    <Cell key={p.age} fillOpacity={p.actual ? ACTUAL_BAR_OPACITY : 0.85} />
+                                                ))}
+                                            </Bar>
+                                            <Bar dataKey="支出" isAnimationActive={false} fill={EXPENSE_COLOR} fillOpacity={0.85}>
+                                                {chartData.map((p) => (
+                                                    <Cell key={p.age} fillOpacity={p.actual ? ACTUAL_BAR_OPACITY : 0.85} />
+                                                ))}
+                                            </Bar>
                                             {chartData
                                                 .filter((p) => p.events.length > 0)
                                                 .map((p) => (
@@ -582,6 +583,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                     <span style={{ color: INCOME_COLOR }}>■ 収入</span>
                                     <span style={{ color: EXPENSE_COLOR }}>■ 支出</span>
                                     <span style={{ color: BALANCE_COLOR }}>● 資産残高</span>
+                                    {chartData.some((p) => p.actual) && <span className="text-muted-foreground">薄い色＝実績</span>}
                                 </div>
                             </div>
                         ) : (
@@ -599,11 +601,10 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     sim={sim}
                     currentYear={currentYear}
                     actualMonths={actualMonths}
-                    onEditPremise={() => setPremiseOpen(true)}
                 />
             </div>
 
-            {sim && <CashflowTable sim={sim} past={birthYear != null ? past : []} onEditPast={editPast} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onEditCell={editCell} overrides={plan.cellOverrides} onDownload={downloadCsv} />}
+            {sim && <CashflowTable sim={sim} past={birthYear != null ? past : []} onEditPast={editPast} pastStates={pastStates} onConfirmPast={(year, release) => setConfirmTarget({ year, release })} childNames={plan.children.map((c) => c.name)} retirementAge={retirementAge} className={cn(panelHidden("table"))} onEditLine={editLine} onEditCell={editCell} overrides={plan.cellOverrides} onDownload={downloadCsv} />}
 
             <div className={cn("flex gap-1.5 overflow-x-auto pb-0.5 text-xs md:hidden", panelHidden("input"))} role="group" aria-label="入力する項目">
                 {INPUT_TABS.map((t) => (
@@ -797,6 +798,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
             </div>
 
             <PastCellDialog target={pastTarget} onClose={() => setPastTarget(null)} onSave={savePast} />
+            <PastConfirmDialog target={confirmTarget} onClose={() => setConfirmTarget(null)} onConfirm={applyConfirm} />
             <CellDialog target={cellTarget} onClose={() => setCellTarget(null)} onSave={saveCell} />
 
             <PremiseDialog
@@ -860,7 +862,6 @@ function ActualCard({
     sim,
     currentYear,
     actualMonths,
-    onEditPremise,
     className,
 }: {
     actuals: LifePlanActuals
@@ -869,7 +870,6 @@ function ActualCard({
     sim: LifePlanSimulation | null
     currentYear: number
     actualMonths: string
-    onEditPremise: () => void
     className?: string
 }) {
     const b = actuals.balance
@@ -898,11 +898,6 @@ function ActualCard({
             title="現状（実績）"
             description="いまの残高と、家計簿の直近12か月"
             className={className}
-            action={
-                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={onEditPremise}>
-                    起点を直す
-                </Button>
-            }
         >
             {b ? (
                 <div className="grid grid-cols-2 gap-2">
@@ -917,7 +912,7 @@ function ActualCard({
                     </div>
                 </div>
             ) : (
-                <p className="text-xs text-muted-foreground">資産・口座の記録がまだありません。試算の起点は前提で入力できます</p>
+                <p className="text-xs text-muted-foreground">資産・口座の記録がまだありません。試算は資産0円から始まります</p>
             )}
             <table className="mt-3 w-full text-xs tabular-nums">
                 <thead>
@@ -940,7 +935,7 @@ function ActualCard({
                 </tbody>
             </table>
             <p className="mt-1.5 text-[11px] text-muted-foreground">
-                差は計画−実績。住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("・")}」` : "住居費のカテゴリ（未設定）"}
+                差は計画−実績。住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("・")}」` : "名前に「住」を含むカテゴリ（該当なし）"}
                 を数え、生活費は特別な支出・住居費を除いた通常の支出です（キャッシュフロー表の実績列の支出は、家計簿と同じく特別な支出を含みます）{actualMonths}
             </p>
         </SectionCard>
@@ -957,6 +952,8 @@ function CashflowTable({
     onEditLine,
     onEditCell,
     onEditPast,
+    pastStates,
+    onConfirmPast,
     overrides,
     onDownload,
 }: {
@@ -971,6 +968,9 @@ function CashflowTable({
     onEditCell: (key: string, label: string, rowIndex: number) => void
     /** 過去の実績の列を押したとき（年度） */
     onEditPast: (year: number, field: PastField, label: string) => void
+    /** 実績の年度ごとの確定の状態 */
+    pastStates: Record<number, PastYearState>
+    onConfirmPast: (year: number, release: boolean) => void
     /** 手入力したセル（項目キー → 年度 → 円） */
     overrides: LifePlanData["cellOverrides"]
     onDownload: () => void
@@ -1024,12 +1024,14 @@ function CashflowTable({
             {openBlocks[id] && body}
         </>
     )
-    const flowRow = (label: string, value: (r: (typeof rows)[number], i: number) => number, opts: { past?: (p: LifePlanActualPoint) => number | null; pastKey?: PastEntryKey; tone?: "plain" | "total"; fill?: string; blankFuture?: boolean; cellKey?: FlowOverrideKey } = {}) => (
+    const flowRow = (label: string, value: (r: (typeof rows)[number], i: number) => number, opts: { past?: (p: LifePlanActualPoint) => number | null; pastKey?: PastEntryKey; /** 期初の行。手入力はいちばん古い実績列だけ */ startKey?: { key: PastEntryKey; label: string }; tone?: "plain" | "total"; fill?: string; blankFuture?: boolean; cellKey?: FlowOverrideKey } = {}) => (
         <tr className={cn(opts.tone === "total" && "font-semibold", opts.fill)}>
             <th scope="row" className={cn(stick, "px-2 py-1 font-normal", opts.tone === "total" && "font-semibold")}>
                 {label}
             </th>
-            {pastCells(label, opts.past, opts.pastKey ? { kind: "entry", key: opts.pastKey } : undefined)}
+            {opts.startKey
+                ? pastCells(opts.startKey.label, opts.past, (p) => (p.year === past[0].year ? { kind: "entry", key: opts.startKey!.key } : undefined))
+                : pastCells(label, opts.past, opts.pastKey ? { kind: "entry", key: opts.pastKey } : undefined)}
             {rows.map((r, i) => {
                 if (opts.blankFuture) return <td key={r.age} className={cn("px-2 py-1", colClass(r.age, i))} />
                 const v = value(r, i)
@@ -1153,7 +1155,7 @@ function CashflowTable({
     return (
         <SectionCard
             title="キャッシュフロー表"
-            description="単位：万円。年度は4月〜翌3月で、期末は3月末です。項目名を押すと項目の編集、数値を押すとその年度だけの金額を変えられます（手入力した値はオレンジ色）。灰色の「実績」の列は家計簿と資産の記録から自動で入り、押すと過去の年度の実績を入力できます（実績の支出は特別な支出を含みます）。左右にスクロールすると最後の年度まで続きます"
+            description="単位：万円。年度は4月〜翌3月で、期末は3月末です。項目名を押すと項目の編集、数値を押すとその年度だけの金額を変えられます（手入力した値はオレンジ色）。灰色の「実績」の列は家計簿と資産の記録から自動で入り、押すと過去の年度の実績を入力できます（実績の支出は特別な支出を含みます）。年度の「確定」を押すと、表示中の値を手入力の値として固定します。左右にスクロールすると最後の年度まで続きます"
             className={className}
             action={
                 <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs max-md:hidden" onClick={onDownload}>
@@ -1175,7 +1177,18 @@ function CashflowTable({
                                 {past.map((p) => (
                                     <th key={`past-${p.year}`} scope="col" className={cn("px-2 py-1 text-right font-normal", pastClass)}>
                                         {p.year}年度
-                                        <span className="ml-1 text-[10px]">実績</span>
+                                        <span className="ml-1 text-[10px]">{pastStates[p.year] === "confirmed" ? "確定済み" : "実績"}</span>
+                                        {pastStates[p.year] !== "none" && (
+                                            <Button
+                                                variant={pastStates[p.year] === "confirmed" ? "ghost" : "outline"}
+                                                size="sm"
+                                                className="mt-0.5 ml-auto flex h-6 px-2 text-[11px]"
+                                                aria-label={`${p.year}年度の実績の${pastStates[p.year] === "confirmed" ? "確定を解除" : "値を確定"}`}
+                                                onClick={() => onConfirmPast(p.year, pastStates[p.year] === "confirmed")}
+                                            >
+                                                {pastStates[p.year] === "confirmed" ? "解除" : "確定"}
+                                            </Button>
+                                        )}
                                     </th>
                                 ))}
                                 {rows.map((r, i) => (
@@ -1242,7 +1255,7 @@ function CashflowTable({
                                 "loan",
                                 "借入金",
                                 <>
-                                    {flowRow("期初残高", (_r, i) => prev(i, "loan"))}
+                                    {flowRow("期初残高", (_r, i) => prev(i, "loan"), { past: (p) => p.loanStart, startKey: { key: "loanStart", label: "借入の期初残高" } })}
                                     {flowRow("借入", (r) => r.borrowed, { past: (p) => p.borrowed, pastKey: "borrowed", cellKey: "flow:borrowed" })}
                                     {flowRow("返済（元本）", (r) => r.repaid, { past: (p) => p.repaid, pastKey: "repaid", cellKey: "flow:repaid" })}
                                     {flowRow("利息", (r) => r.interest)}
@@ -1253,7 +1266,7 @@ function CashflowTable({
                                 "investment",
                                 "投資",
                                 <>
-                                    {flowRow("期初評価額", (_r, i) => prev(i, "investment"))}
+                                    {flowRow("期初評価額", (_r, i) => prev(i, "investment"), { past: (p) => p.investmentStart, startKey: { key: "investmentStart", label: "投資の期初評価額" } })}
                                     {flowRow("積立（現金から。マイナスは取り崩し）", (r) => r.invested, { past: (p) => p.invested, pastKey: "invested", cellKey: "flow:invested" })}
                                     {flowRow("投資額（期初評価額＋積立）", (r) => r.investAmount, { fill: "bg-sky-50 dark:bg-sky-950/40" })}
                                     {flowRow("運用益（損益）", (r) => r.gain, { past: (p) => p.gain, pastKey: "gain", cellKey: "flow:gain" })}
@@ -1264,7 +1277,7 @@ function CashflowTable({
                                 "cash",
                                 "現金",
                                 <>
-                                    {flowRow("期初", (_r, i) => prev(i, "cash"))}
+                                    {flowRow("期初", (_r, i) => prev(i, "cash"), { past: (p) => p.cashStart, startKey: { key: "cashStart", label: "現金の期初残高" } })}
                                     {flowRow("年間収支", (r) => r.income - r.expense)}
                                     {flowRow("投資へ積立", (r) => -r.invested)}
                                     {flowRow("借入の元本返済", (r) => -r.repaid)}
@@ -1275,7 +1288,7 @@ function CashflowTable({
                                 "net",
                                 "純資産（投資＋現金−借入）",
                                 <>
-                                    {flowRow("期初", (_r, i) => prev(i, "balance"))}
+                                    {flowRow("期初", (_r, i) => prev(i, "balance"), { past: (p) => p.netWorthStart })}
                                     {flowRow("年度末（推定）", (r) => r.balance, { tone: "total", fill: "bg-indigo-50 dark:bg-indigo-950/60" })}
                                     {flowRow("年度末（実績）", () => 0, { past: (p) => p.netWorth, blankFuture: true })}
                                 </>
