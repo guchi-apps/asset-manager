@@ -24,13 +24,13 @@ import {
     UNIVERSITY_COURSE_LABELS,
     yenToManInput,
     PAST_NEGATIVE_KEYS,
+    type PastField,
     type ChildStage,
     type LifePlanChild,
     type LifePlanEvent,
     type LifePlanExpense,
     type LifePlanHousing,
     type LifePlanIncome,
-    type PastEntryKey,
     type SchoolCourse,
     type UniversityCourse,
 } from "@/lib/life-plan"
@@ -1085,28 +1085,31 @@ export function CellDialog({ target, onClose, onSave }: { target: CellTarget | n
 
 /* ---------------- 過去の実績 ---------------- */
 
-/** 実績列のセル1つの入力先。`entry` は `pastEntries[年]` の項目、`line` は支出の行（`LifePlanLine.key`） */
-export type PastField = { kind: "entry"; key: PastEntryKey } | { kind: "line"; key: string }
+export type { PastField }
+/** 実績の年度の状態。`confirmable` は固定できる値がある */
+export type PastYearState = "confirmed" | "confirmable" | "none"
 
 export interface PastTarget {
     year: number
     field: PastField
     /** 行の名前（「生活費」など） */
     label: string
-    /** 資産の記録・家計簿から自動集計した値（円）。無ければ null */
+    /** 手入力を消したときに戻る値（自動集計・計算。円）。無ければ null */
     auto: number | null
+    /** いま表に出ている値（円）。入力欄の初期値にする */
+    current: number | null
     /** 手入力済みの値（円）。無ければ null */
     manual: number | null
     /** ダイアログに添える目安（家計簿との差額など）。無ければ null */
     note?: string | null
 }
 
-/** 実績列のセルを押して、その年度のその項目だけの実績（万円）を入れる。空で保存すると自動集計に戻る */
+/** 実績列のセルを押して、その年度のその項目だけの実績（万円）を入れる。表の値のまま保存すると固定し、空で保存すると自動集計に戻る */
 export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget | null; onClose: () => void; onSave: (target: PastTarget, amount: number | null) => Promise<boolean> }) {
     const [value, setValue] = React.useState("")
     const [saving, setSaving] = React.useState(false)
     React.useEffect(() => {
-        if (target) setValue(yenToManInput(target.manual))
+        if (target) setValue(yenToManInput(target.current))
     }, [target])
     const save = async (amount: number | null) => {
         if (!target) return
@@ -1118,13 +1121,20 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
         }
     }
     const submit = () => {
+        // 初期値のままなら、万円に丸めずに表の値をそのまま固定する。手入力済みなら何も変えない
+        if (target?.current != null && value === yenToManInput(target.current)) {
+            if (target.manual != null) return onClose()
+            return void save(target.current)
+        }
         if (value.trim() === "") return void save(null)
         const yen = manToYen(value)
         const allowNegative = target?.field.kind === "entry" && PAST_NEGATIVE_KEYS.has(target.field.key)
         if (yen == null || (yen < 0 && !allowNegative)) return void fail(allowNegative ? "金額は数字（万円）で入力してください" : "金額は0以上の数字（万円）で入力してください")
         void save(yen)
     }
-    const back = target?.auto != null ? `自動集計（${formatManYen(target.auto)}）` : "空欄"
+    const key = target?.field.kind === "entry" ? target.field.key : null
+    const isStart = key === "loanStart" || key === "investmentStart" || key === "cashStart"
+    const back = target?.auto != null ? `自動の値（${formatManYen(target.auto)}）` : "空欄"
     return (
         <Dialog open={target != null} onOpenChange={(next) => !next && onClose()}>
             <DialogContent className="sm:max-w-sm">
@@ -1133,11 +1143,11 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
                         {target?.label} ／ {target?.year}年度（実績）
                     </DialogTitle>
                     <DialogDescription>
-                        {target?.year}年4月〜{target ? target.year + 1 : ""}年3月の実績だけを入れます。空にして保存すると{back}に戻ります
+                        {isStart ? `${target?.year}年4月1日時点の残高を入れます。` : `${target?.year}年4月〜${target ? target.year + 1 : ""}年3月の実績だけを入れます。`}空にして保存すると{back}に戻ります
                         {target?.note && <span className="mt-1 block">{target.note}</span>}
                     </DialogDescription>
                 </DialogHeader>
-                <Field label="金額" hint={target?.field.kind === "entry" && target.field.key === "loan" ? "プラスの金額で入れます" : undefined}>
+                <Field label="金額" hint={key === "loan" || key === "loanStart" ? "プラスの金額で入れます" : undefined}>
                     <NumberInput value={value} onChange={setValue} suffix="万円" decimal ariaLabel="金額（万円）" />
                 </Field>
                 <DialogFooter className="gap-2">
@@ -1151,6 +1161,41 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
                     </Button>
                     <Button onClick={submit} disabled={saving}>
                         {saving ? "保存中…" : "保存"}
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    )
+}
+
+/** 実績の年度の確定・解除の確認（#1867） */
+export function PastConfirmDialog({ target, onClose, onConfirm }: { target: { year: number; release: boolean } | null; onClose: () => void; onConfirm: () => Promise<void> }) {
+    const [saving, setSaving] = React.useState(false)
+    const confirm = async () => {
+        setSaving(true)
+        try {
+            await onConfirm()
+        } finally {
+            setSaving(false)
+        }
+    }
+    return (
+        <Dialog open={target != null} onOpenChange={(next) => !next && onClose()}>
+            <DialogContent className="sm:max-w-sm">
+                <DialogHeader>
+                    <DialogTitle>{target?.year}年度の{target?.release ? "確定を解除しますか？" : "実績を確定しますか？"}</DialogTitle>
+                    <DialogDescription>
+                        {target?.release
+                            ? "確定で入った値を消して、自動の値に戻します。自分で入れた値は残ります"
+                            : "いま表に出ている自動集計・計算の値を、手入力の値として保存します。以後、家計簿や資産の記録が変わっても固定した値は変わりません。「解除」で戻せます"}
+                    </DialogDescription>
+                </DialogHeader>
+                <DialogFooter className="gap-2">
+                    <Button variant="outline" onClick={onClose} disabled={saving}>
+                        キャンセル
+                    </Button>
+                    <Button onClick={() => void confirm()} disabled={saving}>
+                        {saving ? "保存中…" : target?.release ? "解除する" : "確定する"}
                     </Button>
                 </DialogFooter>
             </DialogContent>
