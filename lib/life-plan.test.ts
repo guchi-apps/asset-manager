@@ -11,6 +11,7 @@ import {
     forecastCurrentSalary,
     formatManYen,
     lifePlanCsv,
+    lifePlanChartPoints,
     mergePastActuals,
     manToYen,
     normalizeLifePlan,
@@ -749,4 +750,22 @@ test("mergePastActuals: 積立だけを入れた年度も、年度末評価額�
     const auto = [{ year: 2024, investment: 1_000_000, cash: 500_000, loan: 0, netWorth: 1_500_000 }]
     const [, y2025] = mergePastActuals(auto, { "2025": { invested: 200_000 } }, 2026, 2)
     assert.equal(y2025.investment, 1_200_000)
+})
+
+test("lifePlanChartPoints: 過去の実績の年度は収入・支出を入れ、値の無い年度は空白（#1868）", () => {
+    const rows = [{ age: 33, year: 2026, income: 100, expense: 80, balance: 500, events: [] }]
+    const past = [
+        { year: 2024, income: null, expense: null },
+        { year: 2025, income: 90, expense: null },
+    ]
+    const points = lifePlanChartPoints(rows, past, 30)
+    assert.deepEqual(points.map((p) => [p.age, p.year, p.収入, p.支出, p.資産残高, p.actual ?? false, p.blank ?? false]), [
+        [30, 2023, null, null, null, false, true],
+        [31, 2024, null, null, null, false, true],
+        [32, 2025, 90, null, null, true, false],
+        [33, 2026, 100, 80, 500, false, false],
+    ])
+    // 左端の年齢より前の実績も落とさない
+    assert.equal(lifePlanChartPoints(rows, past, 33)[0].age, 32)
+    assert.deepEqual(lifePlanChartPoints([], past, 25), [])
 })
