@@ -8,6 +8,8 @@ import { formatDataFetchTimestamp } from "@/lib/data-fetch-view"
 import { formatElapsed, isStale } from "@/lib/relative-time"
 import { BREAKDOWN_KEYS, breakdownRatios, type AssetBreakdown, type BreakdownAccount, type BreakdownKey } from "@/lib/asset-breakdown"
 import { KIND_COLOR, KIND_LABEL } from "@/components/dashboard/breakdown-style"
+import { CategoryProfitChanges } from "@/components/assets/category-profit-changes"
+import type { CategoryProfitRow, ProfitChanges } from "@/lib/summary-from-history"
 
 /** 損益額の推移（`computePortfolioPerformanceFromHistory`）。直近の記録と比べた差 */
 interface ProfitChangeProps {
@@ -262,7 +264,15 @@ export function InvestmentSummaryCard({
     dailyChange,
     weeklyChange,
     monthlyChange,
-}: { breakdown: AssetBreakdown; weeklyChange: number } & ProfitChangeProps) {
+    categoryProfit,
+}: {
+    breakdown: AssetBreakdown
+    weeklyChange: number
+    /** アセット別の損益増減（#1879）。渡すと「損益額推移」を押して開けるようになる */
+    categoryProfit?: { rows: CategoryProfitRow[]; total: ProfitChanges }
+} & ProfitChangeProps) {
+    const [profitOpen, setProfitOpen] = React.useState(false)
+    const detailId = React.useId()
     const cardBase = "flex flex-col gap-1 p-3 md:p-6 border-border/50 transition-colors hover:bg-muted/30 min-w-0"
     // 現金は原価＝評価額として totalCost に入っているので、そのぶんを除いたものが投資の原価
     const investmentCost = breakdown.totalCost - breakdown.cash
@@ -302,11 +312,13 @@ export function InvestmentSummaryCard({
                         <AmountYen value={breakdown.totalRealizedGain} positiveAsGain />
                     </div>
 
-                    <div className={cardBase}>
-                        <div className="flex items-center gap-2 text-muted-foreground">
-                            <TrendingUp className="h-4 w-4" />
-                            <span className="text-[10px] md:text-sm font-medium">損益額推移</span>
-                        </div>
+                    <ProfitTrendCell
+                        className={cardBase}
+                        expandable={!!categoryProfit}
+                        open={profitOpen}
+                        controls={detailId}
+                        onToggle={() => setProfitOpen((v) => !v)}
+                    >
                         <div className="flex flex-col gap-0.5">
                             <div className="flex items-baseline gap-1">
                                 <span className="text-[10px] md:text-xs text-muted-foreground">1日前比</span>
@@ -330,10 +342,67 @@ export function InvestmentSummaryCard({
                                 <span className="text-[9px] md:text-[10px] text-muted-foreground">円</span>
                             </div>
                         </div>
-                    </div>
+                    </ProfitTrendCell>
                 </div>
+                {categoryProfit && profitOpen && (
+                    <CategoryProfitChanges id={detailId} rows={categoryProfit.rows} total={categoryProfit.total} />
+                )}
             </CardContent>
         </Card>
+    )
+}
+
+/**
+ * 損益カードの「損益額推移」の枠。アセット別の内訳を渡されたときは枠ごとボタンにし、
+ * 押すとカードの下側にアセット別の損益増減を開く（#1879。最初は閉じておき、表示する量を増やさない）。
+ */
+function ProfitTrendCell({
+    className,
+    expandable,
+    open,
+    controls,
+    onToggle,
+    children,
+}: {
+    className: string
+    expandable: boolean
+    open: boolean
+    controls: string
+    onToggle: () => void
+    children: React.ReactNode
+}) {
+    const heading = (
+        <div className="flex items-center gap-2 text-muted-foreground">
+            <TrendingUp className="h-4 w-4" />
+            <span className="text-[10px] md:text-sm font-medium">損益額推移</span>
+            {expandable && (
+                <span className={`ml-auto flex items-center gap-0.5 text-[10px] md:text-xs ${open ? "text-primary" : ""}`}>
+                    アセット別
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+                </span>
+            )}
+        </div>
+    )
+
+    if (!expandable) {
+        return (
+            <div className={className}>
+                {heading}
+                {children}
+            </div>
+        )
+    }
+    return (
+        <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            aria-controls={controls}
+            className={`${className} text-left ${open ? "bg-primary/5 shadow-[inset_0_-3px_0_var(--primary)]" : ""}`}
+        >
+            {heading}
+            {children}
+        </button>
     )
 }
 
