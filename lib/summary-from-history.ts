@@ -60,6 +60,39 @@ function findLastIndexOnOrBeforeDate(sorted: HistoryPoint[], threshold: string):
     return ans
 }
 
+/** 損益額の推移で比べる点（最新と、1日前・7日前・30日前の基準）。比べられない期間は undefined */
+interface ReferencePoints {
+    latest: HistoryPoint
+    daily?: HistoryPoint
+    weekly?: HistoryPoint
+    monthly?: HistoryPoint
+}
+
+/**
+ * 最新の記録日から暦日で1日・7日・30日さかのぼった日の、その日以前で最も新しい記録を選ぶ。
+ * 1日前は該当が無ければ直前の記録で代用する（全体の「1日前比」の従来の挙動）。
+ */
+function resolveReferencePoints(historyData: HistoryPoint[] | undefined | null): ReferencePoints | null {
+    if (!historyData?.length) return null
+    const sorted = sortHistoryPoints(historyData)
+    const lastIdx = sorted.length - 1
+    const latest = sorted[lastIdx]
+    const latestDate = pointDateKey(latest)
+    if (!latestDate) return null
+
+    let dailyRefIdx = findLastIndexOnOrBeforeDate(sorted, addCalendarDays(latestDate, -1))
+    if (dailyRefIdx < 0 || dailyRefIdx >= lastIdx) {
+        dailyRefIdx = lastIdx >= 1 ? lastIdx - 1 : -1
+    }
+    const pick = (idx: number) => (idx >= 0 && idx < lastIdx ? sorted[idx] : undefined)
+    return {
+        latest,
+        daily: pick(dailyRefIdx),
+        weekly: pick(findLastIndexOnOrBeforeDate(sorted, addCalendarDays(latestDate, -7))),
+        monthly: pick(findLastIndexOnOrBeforeDate(sorted, addCalendarDays(latestDate, -30))),
+    }
+}
+
 /**
  * ダッシュボード上部「1日前比」「30日前比」用。
  * 履歴時系列の損益額（totalAssets - totalCost）を、暦日ベースで揃えた参照日と比較する。
@@ -74,39 +107,134 @@ export function computePortfolioPerformanceFromHistory(
         monthlyChange: 0,
         monthlyChangeRate: 0,
     }
-    if (!historyData?.length) return empty
+    const refs = resolveReferencePoints(historyData)
+    if (!refs) return empty
 
-    const sorted = sortHistoryPoints(historyData)
-    const lastIdx = sorted.length - 1
-    const latest = sorted[lastIdx]
-    const latestDate = pointDateKey(latest)
-    if (!latestDate) return empty
-
-    const latestProfit = pointProfitAmount(latest)
-
-    const dayThreshold = addCalendarDays(latestDate, -1)
-    let dailyRefIdx = findLastIndexOnOrBeforeDate(sorted, dayThreshold)
-    if (dailyRefIdx < 0 || dailyRefIdx >= lastIdx) {
-        dailyRefIdx = lastIdx >= 1 ? lastIdx - 1 : -1
+    const latestProfit = pointProfitAmount(refs.latest)
+    const changeAndRate = (ref: HistoryPoint | undefined) => {
+        if (!ref) return { change: 0, rate: 0 }
+        const refProfit = pointProfitAmount(ref)
+        const change = latestProfit - refProfit
+        return { change, rate: refProfit !== 0 ? (change / Math.abs(refProfit)) * 100 : 0 }
     }
-    const dailyRefProfit = dailyRefIdx >= 0 ? pointProfitAmount(sorted[dailyRefIdx]) : latestProfit
-    const dailyChange = dailyRefIdx >= 0 ? latestProfit - dailyRefProfit : 0
-    const dailyChangeRate =
-        dailyRefIdx >= 0 && dailyRefProfit !== 0 ? (dailyChange / Math.abs(dailyRefProfit)) * 100 : 0
+    const daily = changeAndRate(refs.daily)
+    const monthly = changeAndRate(refs.monthly)
 
-    const weekRefIdx = findLastIndexOnOrBeforeDate(sorted, addCalendarDays(latestDate, -7))
-    const weeklyChange =
-        weekRefIdx >= 0 && weekRefIdx < lastIdx ? latestProfit - pointProfitAmount(sorted[weekRefIdx]) : 0
-
-    const monthThreshold = addCalendarDays(latestDate, -30)
-    const monthRefIdx = findLastIndexOnOrBeforeDate(sorted, monthThreshold)
-    let monthlyChange = 0
-    let monthlyChangeRate = 0
-    if (monthRefIdx >= 0 && monthRefIdx < lastIdx) {
-        const monthRefProfit = pointProfitAmount(sorted[monthRefIdx])
-        monthlyChange = latestProfit - monthRefProfit
-        monthlyChangeRate = monthRefProfit !== 0 ? (monthlyChange / Math.abs(monthRefProfit)) * 100 : 0
+    return {
+        dailyChange: daily.change,
+        dailyChangeRate: daily.rate,
+        weeklyChange: changeAndRate(refs.weekly).change,
+        monthlyChange: monthly.change,
+        monthlyChangeRate: monthly.rate,
     }
+}
 
-    return { dailyChange, dailyChangeRate, weeklyChange, monthlyChange, monthlyChangeRate }
+/** アセット別の損益増減（#1879）。比べる記録が無い期間は null */
+export interface ProfitChanges {
+    dailyChange: number | null
+    weeklyChange: number | null
+    monthlyChange: number | null
+}
+
+/**
+ * 履歴の点が持つトップレベルのアセットごとの系列（`lib/history-compute.ts` の `category_` /
+ * `category_cost_` / `realized_gain_`）から、そのアセットの損益額を出す。全体の `pointProfitAmount` と同じ式で、
+ * 全アセットぶんを足すと全体の損益額に一致する。
+ */
+function categoryProfitAmount(p: HistoryPoint, categoryId: number): number {
+    const value = Number(p[`category_${categoryId}`] ?? 0)
+    const cost = Number(p[`category_cost_${categoryId}`] ?? 0)
+    const realizedGain = Number(p[`realized_gain_${categoryId}`] ?? 0)
+    return value - cost + realizedGain
+}
+
+/**
+ * トップレベルのアセットごとの損益増減（1日前比・7日前比・30日前比。#1879）。
+ * 基準日は全体の `computePortfolioPerformanceFromHistory` と同じ点を使うので、負債以外の全アセットを足すと全体の値に一致する。
+ */
+export function computeCategoryProfitChanges(
+    historyData: HistoryPoint[] | undefined | null,
+    categoryIds: number[],
+): Map<number, ProfitChanges> {
+    const result = new Map<number, ProfitChanges>()
+    const refs = resolveReferencePoints(historyData)
+    for (const id of categoryIds) {
+        if (!refs) {
+            result.set(id, { dailyChange: null, weeklyChange: null, monthlyChange: null })
+            continue
+        }
+        const latestProfit = categoryProfitAmount(refs.latest, id)
+        const change = (ref: HistoryPoint | undefined) =>
+            ref ? latestProfit - categoryProfitAmount(ref, id) : null
+        result.set(id, {
+            dailyChange: change(refs.daily),
+            weeklyChange: change(refs.weekly),
+            monthlyChange: change(refs.monthly),
+        })
+    }
+    return result
+}
+
+/** 比べる記録があるか（全体の合計行で「—」を出すかの判定に使う） */
+export function availableProfitPeriods(historyData: HistoryPoint[] | undefined | null): {
+    daily: boolean
+    weekly: boolean
+    monthly: boolean
+} {
+    const refs = resolveReferencePoints(historyData)
+    return { daily: !!refs?.daily, weekly: !!refs?.weekly, monthly: !!refs?.monthly }
+}
+
+export interface CategoryProfitRow extends ProfitChanges {
+    /** アセットのid。非表示・現金扱いをまとめた「その他」の行は null */
+    id: number | null
+    name: string
+    color?: string
+}
+
+interface ProfitRowCategory {
+    id: number
+    name: string
+    color?: string
+    currentValue: number
+    isCash?: boolean
+    isLiability?: boolean
+    hidden?: boolean
+}
+
+const hasNonZeroChange = (c: ProfitChanges) =>
+    [c.dailyChange, c.weeklyChange, c.monthlyChange].some((v) => v != null && v !== 0)
+
+/**
+ * アセット別の損益増減の一覧の行（#1879）。`categories` はトップレベルを表示順で渡す。
+ *
+ * 行を落とすと合計（全体の損益額推移）と合わなくなるため、外すのは負債（全体の損益にも入らない）と、
+ * 評価額が0で増減もすべて0のアセットだけ。期間中に売り切ったアセットは増減が残るので行に出す。
+ * 非表示・現金扱いのアセットは「その他」の1行にまとめ、増減がすべて0なら出さない。
+ */
+export function buildCategoryProfitRows(
+    categories: ProfitRowCategory[],
+    changes: Map<number, ProfitChanges>,
+): CategoryProfitRow[] {
+    const rows: CategoryProfitRow[] = []
+    const others: ProfitChanges = { dailyChange: null, weeklyChange: null, monthlyChange: null }
+    const addTo = (a: number | null, b: number | null) => (b == null ? a : (a ?? 0) + b)
+
+    for (const cat of categories) {
+        if (cat.isLiability) continue
+        const c = changes.get(cat.id)
+        if (!c) continue
+        if (cat.hidden || cat.isCash) {
+            others.dailyChange = addTo(others.dailyChange, c.dailyChange)
+            others.weeklyChange = addTo(others.weeklyChange, c.weeklyChange)
+            others.monthlyChange = addTo(others.monthlyChange, c.monthlyChange)
+            continue
+        }
+        if (cat.currentValue === 0 && !hasNonZeroChange(c)) continue
+        rows.push({ id: cat.id, name: cat.name, color: cat.color, ...c })
+    }
+    if (hasNonZeroChange(others)) {
+        rows.push({ id: null, name: "その他（非表示・現金）", ...others })
+    }
+    return rows
 }

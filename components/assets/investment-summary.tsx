@@ -6,7 +6,12 @@ import { PayPeriodCard } from "@/components/dashboard/pay-period-card"
 import type { PayPeriodSummary } from "@/lib/pay-period"
 import { MonthlyTrendChart } from "@/components/assets/monthly-trend-chart"
 import type { Category, HistoryPoint } from "@/types/asset"
-import { computePortfolioPerformanceFromHistory } from "@/lib/summary-from-history"
+import {
+    availableProfitPeriods,
+    buildCategoryProfitRows,
+    computeCategoryProfitChanges,
+    computePortfolioPerformanceFromHistory,
+} from "@/lib/summary-from-history"
 import { computeAssetBreakdown } from "@/lib/asset-breakdown"
 
 interface InvestmentSummaryProps {
@@ -27,6 +32,17 @@ export function InvestmentSummary({ categories, history, payPeriods }: Investmen
     const topLevelCategories = investmentCategories.filter((c) => !c.parentId)
     const breakdown = computeAssetBreakdown(topLevelCategories)
     const { dailyChange, weeklyChange, monthlyChange } = computePortfolioPerformanceFromHistory(history)
+    // アセット別の損益増減（#1879）。履歴が持つトップレベルごとの系列から、全体と同じ基準日で出す
+    const categoryChanges = computeCategoryProfitChanges(history, topLevelCategories.map((c) => c.id))
+    const periods = availableProfitPeriods(history)
+    const categoryProfit = {
+        rows: buildCategoryProfitRows(topLevelCategories, categoryChanges),
+        total: {
+            dailyChange: periods.daily ? dailyChange : null,
+            weeklyChange: periods.weekly ? weeklyChange : null,
+            monthlyChange: periods.monthly ? monthlyChange : null,
+        },
+    }
 
     return (
         <div className="flex flex-col gap-2 px-1 py-2 md:px-2 md:py-4">
@@ -35,6 +51,7 @@ export function InvestmentSummary({ categories, history, payPeriods }: Investmen
                 dailyChange={dailyChange}
                 weeklyChange={weeklyChange}
                 monthlyChange={monthlyChange}
+                categoryProfit={categoryProfit}
             />
             {payPeriods.length > 0 && <PayPeriodCard periods={payPeriods} />}
             <MonthlyTrendChart history={history} payPeriods={payPeriods} />
