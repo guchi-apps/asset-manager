@@ -43,3 +43,10 @@ test("iOSアプリのログイン引き継ぎ（/auth/native/ 配下）は未ロ
     assert.equal(isPublicPath("/auth/native/consume"), true)
     assert.equal(isPublicPath("/auth/nativex"), false)
 })
+
+test("ふるさと納税のサーバー間API（/api/furusato と配下）だけをセッション検証から外す", () => {
+    assert.equal(isPublicPath("/api/furusato"), true)
+    assert.equal(isPublicPath("/api/furusato/donations"), true)
+    assert.equal(isPublicPath("/furusato"), false)
+    assert.equal(isPublicPath("/api/furusatox"), false)
+})

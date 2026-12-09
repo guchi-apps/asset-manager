@@ -1,0 +1,177 @@
+// ふるさと納税のサーバー間API（Issue #1877。AIDEのMCPから残り枠の確認・寄付の登録をするための口）。
+//
+// 認証・対象ユーザーは `/api/subscriptions` と同じ。判定・組み立ては依存を注入して書き、
+// `app/api/furusato/**` のルートは本物の依存（DB・Supabase非依存の認証）を渡すだけにしてある。
+// 税額の計算はここでは持たず、画面（`/furusato`）と同じ `getTaxYearData` → `computeQuota` の結果を整形して返す。
+import type { FurusatoSummary } from "@/lib/furusato/summary"
+import { toDateInputValue, type FurusatoActionResult } from "@/lib/furusato/types"
+import {
+    CreateFurusatoDonationSchema,
+    describeValidationError,
+    type CreateFurusatoDonation,
+} from "@/lib/furusato/validators"
+import { parseYearParam } from "@/lib/furusato/filters"
+import type { Quota } from "@/lib/tax/quota"
+
+export type ApiResult = { status: number; body: unknown }
+
+type DonationRow = {
+    id: string
+    donatedAt: Date
+    municipality: string
+    amount: { toString(): string } | number
+    returnItem: string | null
+    category: string | null
+    portalSite: string | null
+    receiveFrom: Date | null
+    receiveTo: Date | null
+    oneStopStatus: string
+    certificateStatus: string
+    memo: string | null
+}
+
+export type FurusatoYearData = {
+    quota: Quota
+    /** 上限額の手動上書きがあるか */
+    isLimitOverridden: boolean
+    summary: FurusatoSummary
+    rows: DonationRow[]
+}
+
+export type FurusatoApiDeps = {
+    isAuthorized: () => Promise<boolean>
+    findUser: () => Promise<{ id: string } | null>
+    loadYear: (userId: string, year: number) => Promise<FurusatoYearData>
+    createDonation: (
+        userId: string,
+        input: CreateFurusatoDonation
+    ) => Promise<FurusatoActionResult<{ id: string; year: number }>>
+    /** 登録した寄付を読み直す（応答の形を一覧の1件と揃えるため） */
+    findDonation: (userId: string, id: string) => Promise<DonationRow | null>
+    revalidate: () => void
+    /** 明細ラボからの切替が終わっていなければ理由、終わっていれば null */
+    closedMessage: () => string | null
+    /** 東京時間の今年 */
+    currentYear: () => number
+}
+
+const UNAUTHORIZED: ApiResult = { status: 401, body: { status: "error", reason: "Unauthorized" } }
+const USER_NOT_FOUND: ApiResult = { status: 404, body: { status: "error", reason: "Sync user not found" } }
+
+function badRequest(reason: string): ApiResult {
+    return { status: 400, body: { status: "error", reason } }
+}
+
+export function toDonationJson(row: DonationRow) {
+    return {
+        id: row.id,
+        donatedAt: toDateInputValue(row.donatedAt.toISOString()),
+        municipality: row.municipality,
+        amount: Math.round(Number(row.amount.toString())),
+        returnItem: row.returnItem,
+        category: row.category,
+        portalSite: row.portalSite,
+        receiveFrom: row.receiveFrom ? toDateInputValue(row.receiveFrom.toISOString()) : null,
+        receiveTo: row.receiveTo ? toDateInputValue(row.receiveTo.toISOString()) : null,
+        oneStopStatus: row.oneStopStatus,
+        certificateStatus: row.certificateStatus,
+        memo: row.memo,
+    }
+}
+
+export function toQuotaJson(quota: Quota, isLimitOverridden: boolean) {
+    // 画面の `isUnavailable`（残り枠カード）と同じ条件。年収の根拠が無いと上限額が0円になり、
+    // 寄付があると「超過」に見えてしまうため、金額は0で返して `available: false` で伝える
+    const available = isLimitOverridden || quota.baseGrossIncome !== 0
+    const amount = (value: number) => (available ? Math.round(value) : 0)
+    return {
+        available,
+        limit: amount(quota.limit),
+        donated: amount(quota.donated),
+        remaining: amount(quota.remaining),
+        excess: amount(quota.excess),
+        status: quota.status,
+        isWithholdingConfirmed: quota.isWithholdingConfirmed,
+        isLimitOverridden,
+    }
+}
+
+export function toSummaryJson(summary: FurusatoSummary) {
+    return {
+        total: Math.round(summary.total),
+        adjustment: Math.round(summary.adjustment),
+        effectiveTotal: Math.round(summary.effectiveTotal),
+        donationCount: summary.donationCount,
+        municipalityCount: summary.municipalityCount,
+        oneStopPendingCount: summary.oneStopPendingCount,
+        certificatePendingCount: summary.certificatePendingCount,
+        overOneStopLimit: summary.overOneStopLimit,
+        oneStopInvalidated: summary.oneStopInvalidated,
+    }
+}
+
+export async function handleGetFurusato(yearParam: string | null, deps: FurusatoApiDeps): Promise<ApiResult> {
+    if (!(await deps.isAuthorized())) return UNAUTHORIZED
+    const user = await deps.findUser()
+    if (!user) return USER_NOT_FOUND
+
+    let year = deps.currentYear()
+    if (yearParam !== null && yearParam !== "") {
+        const parsed = parseYearParam(yearParam)
+        if (parsed === null) return badRequest("year は4桁の西暦で指定してください")
+        year = parsed
+    }
+
+    const closed = deps.closedMessage()
+    if (closed) return { status: 503, body: { status: "error", reason: closed } }
+
+    try {
+        const data = await deps.loadYear(user.id, year)
+        return {
+            status: 200,
+            body: {
+                status: "ok",
+                year,
+                quota: toQuotaJson(data.quota, data.isLimitOverridden),
+                summary: toSummaryJson(data.summary),
+                donations: data.rows.map(toDonationJson),
+            },
+        }
+    } catch (error) {
+        console.error("[furusato] 読み出しに失敗しました", error)
+        return { status: 500, body: { status: "error", reason: "Failed to read furusato" } }
+    }
+}
+
+export async function handleCreateDonation(readBody: () => Promise<unknown>, deps: FurusatoApiDeps): Promise<ApiResult> {
+    if (!(await deps.isAuthorized())) return UNAUTHORIZED
+    const user = await deps.findUser()
+    if (!user) return USER_NOT_FOUND
+
+    let body: unknown
+    try {
+        body = await readBody()
+    } catch {
+        return badRequest("入力が正しくありません")
+    }
+
+    // 画面の登録フォーム（サーバーアクション）と同じ検証。組み合わせの検証（checkDonationRules 相当）は
+    // スキーマの superRefine に入っている
+    const parsed = CreateFurusatoDonationSchema.safeParse(body)
+    if (!parsed.success) return badRequest(describeValidationError(parsed.error))
+
+    const closed = deps.closedMessage()
+    if (closed) return { status: 503, body: { status: "error", reason: closed } }
+
+    try {
+        const result = await deps.createDonation(user.id, parsed.data)
+        if (!result.success) return badRequest(result.error)
+        const row = await deps.findDonation(user.id, result.data.id)
+        if (!row) return { status: 500, body: { status: "error", reason: "寄付を読み直せませんでした" } }
+        deps.revalidate()
+        return { status: 201, body: { status: "ok", donation: toDonationJson(row) } }
+    } catch (error) {
+        console.error("[furusato] 寄付の登録に失敗しました", error)
+        return { status: 500, body: { status: "error", reason: "寄付を登録できませんでした" } }
+    }
+}

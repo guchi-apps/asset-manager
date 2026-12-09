@@ -1,0 +1,213 @@
+import { describe, it } from "node:test"
+import assert from "node:assert/strict"
+
+import { handleCreateDonation, handleGetFurusato, toQuotaJson, type FurusatoApiDeps } from "./api"
+import type { Quota } from "@/lib/tax/quota"
+import type { FurusatoSummary } from "./summary"
+
+const quota: Quota = {
+    donated: 50000.4,
+    adjustment: 0,
+    limit: 120000.6,
+    baseLimit: 120000,
+    remaining: 70000.2,
+    baseRemaining: 70000,
+    excess: 0,
+    baseGrossIncome: 5_000_000,
+    baseSocialInsuranceTotal: 700_000,
+    isWithholdingConfirmed: false,
+    status: "estimate",
+}
+
+const summary: FurusatoSummary = {
+    total: 50000,
+    adjustment: 0,
+    effectiveTotal: 50000,
+    donationCount: 1,
+    municipalityCount: 1,
+    oneStopPendingCount: 1,
+    certificatePendingCount: 1,
+    switchedToTaxReturnCount: 0,
+    incompleteCount: 1,
+    overOneStopLimit: false,
+    oneStopInvalidated: false,
+    lastDonatedAt: "2026-05-01",
+}
+
+const row = {
+    id: "d1",
+    donatedAt: new Date("2026-05-01T00:00:00.000Z"),
+    municipality: "北海道 紋別市",
+    amount: "30000",
+    returnItem: null,
+    category: null,
+    portalSite: "さとふる",
+    receiveFrom: null,
+    receiveTo: new Date("2026-07-31T00:00:00.000Z"),
+    oneStopStatus: "notApplied",
+    certificateStatus: "notReceived",
+    memo: null,
+}
+
+function makeDeps(overrides: Partial<FurusatoApiDeps> = {}): FurusatoApiDeps & { created: unknown[]; revalidated: number; years: number[] } {
+    const state = { created: [] as unknown[], revalidated: 0, years: [] as number[] }
+    const deps: FurusatoApiDeps = {
+        isAuthorized: async () => true,
+        findUser: async () => ({ id: "u1" }),
+        loadYear: async (_userId, year) => {
+            state.years.push(year)
+            return { quota, isLimitOverridden: false, summary, rows: [row] }
+        },
+        createDonation: async (_userId, input) => {
+            state.created.push(input)
+            return { success: true, data: { id: "d1", year: 2026 } }
+        },
+        findDonation: async () => row,
+        revalidate: () => {
+            state.revalidated += 1
+        },
+        closedMessage: () => null,
+        currentYear: () => 2026,
+        ...overrides,
+    }
+    return Object.defineProperties(deps, {
+        created: { get: () => state.created },
+        revalidated: { get: () => state.revalidated },
+        years: { get: () => state.years },
+    }) as FurusatoApiDeps & { created: unknown[]; revalidated: number; years: number[] }
+}
+
+const validBody = { donatedAt: "2026-05-01", municipality: "北海道 紋別市", amount: 30000 }
+
+describe("GET /api/furusato", () => {
+    it("シークレットが合わなければ 401", async () => {
+        const result = await handleGetFurusato(null, makeDeps({ isAuthorized: async () => false }))
+        assert.equal(result.status, 401)
+        assert.deepEqual(result.body, { status: "error", reason: "Unauthorized" })
+    })
+
+    it("対象ユーザーがいなければ 404", async () => {
+        const result = await handleGetFurusato(null, makeDeps({ findUser: async () => null }))
+        assert.equal(result.status, 404)
+        assert.deepEqual(result.body, { status: "error", reason: "Sync user not found" })
+    })
+
+    it("year 省略時は東京時間の今年で、金額は円の整数・日付は YYYY-MM-DD で返す", async () => {
+        const deps = makeDeps()
+        const result = await handleGetFurusato(null, deps)
+        assert.equal(result.status, 200)
+        assert.deepEqual(deps.years, [2026])
+        assert.deepEqual(result.body, {
+            status: "ok",
+            year: 2026,
+            quota: {
+                available: true,
+                limit: 120001,
+                donated: 50000,
+                remaining: 70000,
+                excess: 0,
+                status: "estimate",
+                isWithholdingConfirmed: false,
+                isLimitOverridden: false,
+            },
+            summary: {
+                total: 50000,
+                adjustment: 0,
+                effectiveTotal: 50000,
+                donationCount: 1,
+                municipalityCount: 1,
+                oneStopPendingCount: 1,
+                certificatePendingCount: 1,
+                overOneStopLimit: false,
+                oneStopInvalidated: false,
+            },
+            donations: [
+                {
+                    id: "d1",
+                    donatedAt: "2026-05-01",
+                    municipality: "北海道 紋別市",
+                    amount: 30000,
+                    returnItem: null,
+                    category: null,
+                    portalSite: "さとふる",
+                    receiveFrom: null,
+                    receiveTo: "2026-07-31",
+                    oneStopStatus: "notApplied",
+                    certificateStatus: "notReceived",
+                    memo: null,
+                },
+            ],
+        })
+    })
+
+    it("year を指定できる。4桁の西暦以外は 400", async () => {
+        const deps = makeDeps()
+        assert.equal((await handleGetFurusato("2025", deps)).status, 200)
+        assert.deepEqual(deps.years, [2025])
+        const bad = await handleGetFurusato("abc", makeDeps())
+        assert.equal(bad.status, 400)
+    })
+
+    it("年収の根拠が無く上限額の上書きも無い年は available:false で金額を0にする", () => {
+        const unavailable = toQuotaJson({ ...quota, baseGrossIncome: 0, limit: 0, excess: 50000 }, false)
+        assert.equal(unavailable.available, false)
+        assert.equal(unavailable.donated, 0)
+        assert.equal(unavailable.excess, 0)
+        // 上限額の上書きがあれば年収が無くても使える
+        assert.equal(toQuotaJson({ ...quota, baseGrossIncome: 0 }, true).available, true)
+    })
+})
+
+describe("POST /api/furusato/donations", () => {
+    it("401・404", async () => {
+        const unauthorized = await handleCreateDonation(async () => validBody, makeDeps({ isAuthorized: async () => false }))
+        assert.equal(unauthorized.status, 401)
+        const notFound = await handleCreateDonation(async () => validBody, makeDeps({ findUser: async () => null }))
+        assert.equal(notFound.status, 404)
+    })
+
+    it("本文が JSON でなければ 400", async () => {
+        const result = await handleCreateDonation(async () => { throw new SyntaxError("bad") }, makeDeps())
+        assert.equal(result.status, 400)
+        assert.deepEqual(result.body, { status: "error", reason: "入力が正しくありません" })
+    })
+
+    it("検証エラーは 400 で日本語の理由を返し、登録しない", async () => {
+        const deps = makeDeps()
+        const noAmount = await handleCreateDonation(async () => ({ ...validBody, amount: 0 }), deps)
+        assert.equal(noAmount.status, 400)
+        assert.deepEqual(noAmount.body, { status: "error", reason: "寄付額は0より大きい数値が必須です" })
+        const badRange = await handleCreateDonation(
+            async () => ({ ...validBody, receiveFrom: "2026-08-01", receiveTo: "2026-07-01" }),
+            deps
+        )
+        assert.equal(badRange.status, 400)
+        assert.deepEqual(badRange.body, { status: "error", reason: "受け取り予定の開始日は終了日以前にしてください" })
+        const badCombo = await handleCreateDonation(
+            async () => ({ ...validBody, oneStopStatus: "switchedToTaxReturn", certificateStatus: "notNeeded" }),
+            deps
+        )
+        assert.equal(badCombo.status, 400)
+        assert.equal(deps.created.length, 0)
+        assert.equal(deps.revalidated, 0)
+    })
+
+    it("登録に成功すると 201 で寄付1件を返し、/furusato を再検証する", async () => {
+        const deps = makeDeps()
+        const result = await handleCreateDonation(async () => validBody, deps)
+        assert.equal(result.status, 201)
+        assert.equal((result.body as { status: string }).status, "ok")
+        assert.equal((result.body as { donation: { id: string } }).donation.id, "d1")
+        assert.equal(deps.created.length, 1)
+        assert.equal(deps.revalidated, 1)
+    })
+
+    it("サービスが理由を返したら 400 でそのまま伝える", async () => {
+        const result = await handleCreateDonation(
+            async () => validBody,
+            makeDeps({ createDonation: async () => ({ success: false, error: "受領日の形式が正しくありません" }) })
+        )
+        assert.equal(result.status, 400)
+        assert.deepEqual(result.body, { status: "error", reason: "受領日の形式が正しくありません" })
+    })
+})
