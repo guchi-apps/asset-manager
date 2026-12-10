@@ -8,6 +8,7 @@ import { toDateInputValue, type FurusatoActionResult } from "@/lib/furusato/type
 import {
     CreateFurusatoDonationSchema,
     describeValidationError,
+    parseDateInput,
     type CreateFurusatoDonation,
 } from "@/lib/furusato/validators"
 import { parseYearParam } from "@/lib/furusato/filters"
@@ -90,7 +91,8 @@ export function toQuotaJson(quota: Quota, isLimitOverridden: boolean) {
         donated: amount(quota.donated),
         remaining: amount(quota.remaining),
         excess: amount(quota.excess),
-        status: quota.status,
+        // 計算できない年は上限0円として判定され、寄付があると "over" になるので、推定扱いにする
+        status: available ? quota.status : "estimate",
         isWithholdingConfirmed: quota.isWithholdingConfirmed,
         isLimitOverridden,
     }
@@ -163,15 +165,46 @@ export async function handleCreateDonation(readBody: () => Promise<unknown>, dep
     const closed = deps.closedMessage()
     if (closed) return { status: 503, body: { status: "error", reason: closed } }
 
+    let id: string
     try {
         const result = await deps.createDonation(user.id, parsed.data)
         if (!result.success) return badRequest(result.error)
-        const row = await deps.findDonation(user.id, result.data.id)
-        if (!row) return { status: 500, body: { status: "error", reason: "寄付を読み直せませんでした" } }
-        deps.revalidate()
-        return { status: 201, body: { status: "ok", donation: toDonationJson(row) } }
+        id = result.data.id
     } catch (error) {
         console.error("[furusato] 寄付の登録に失敗しました", error)
         return { status: 500, body: { status: "error", reason: "寄付を登録できませんでした" } }
+    }
+
+    // ここから先は保存済み。失敗を返すと呼び出し側が未登録と判断して送り直すため、必ず201を返す
+    try {
+        deps.revalidate()
+    } catch (error) {
+        console.error("[furusato] 登録後の再検証に失敗しました", error)
+    }
+    let row: DonationRow | null = null
+    try {
+        row = await deps.findDonation(user.id, id)
+    } catch (error) {
+        console.error("[furusato] 登録した寄付の読み直しに失敗しました", error)
+    }
+    return { status: 201, body: { status: "ok", donation: toDonationJson(row ?? toSavedRow(id, parsed.data)) } }
+}
+
+/** 読み直せないときの応答用。`createDonation` が保存する値を入力から組み立てる */
+function toSavedRow(id: string, input: CreateFurusatoDonation): DonationRow {
+    const date = (value: string | null | undefined) => (value ? parseDateInput(value) : null)
+    return {
+        id,
+        donatedAt: parseDateInput(input.donatedAt)!,
+        municipality: input.municipality,
+        amount: input.amount,
+        returnItem: input.returnItem ?? null,
+        category: input.category ?? null,
+        portalSite: input.portalSite ?? null,
+        receiveFrom: date(input.receiveFrom),
+        receiveTo: date(input.receiveTo),
+        oneStopStatus: input.oneStopStatus ?? "notApplied",
+        certificateStatus: input.certificateStatus ?? "notReceived",
+        memo: input.memo ?? null,
     }
 }

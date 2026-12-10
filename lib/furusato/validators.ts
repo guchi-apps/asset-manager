@@ -5,8 +5,12 @@
 // `year` はクライアントから受け取らず、受領日から導出する。
 import { z } from "zod"
 
-export const OneStopStatusEnum = z.enum(["notApplied", "applied", "accepted", "switchedToTaxReturn"])
-export const CertificateStatusEnum = z.enum(["notReceived", "received", "notNeeded"])
+// 型違い・欠落・未知の値も、API（/api/furusato/donations）が理由をそのまま返すので日本語のメッセージを持たせる
+export const OneStopStatusEnum = z.enum(
+    ["notApplied", "applied", "accepted", "switchedToTaxReturn"],
+    "ワンストップ特例の状態の指定が正しくありません"
+)
+export const CertificateStatusEnum = z.enum(["notReceived", "received", "notNeeded"], "証明書の状態の指定が正しくありません")
 
 export const STATUS_COMBINATION_MESSAGE = "確定申告へ切替の場合、証明書を「不要（ワンストップ）」にはできません"
 export const RECEIVE_RANGE_MESSAGE = "受け取り予定の開始日は終了日以前にしてください"
@@ -18,12 +22,17 @@ export function parseDateInput(value: string): Date | null {
     return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date
 }
 
-const dateInput = z.string().refine((value) => parseDateInput(value) !== null, "日付の形式が正しくありません")
+const DATE_MESSAGE = "日付の形式が正しくありません"
+const dateInput = z.string(DATE_MESSAGE).refine((value) => parseDateInput(value) !== null, DATE_MESSAGE)
+// 受領日だけは必須なので、欠落を形式違いと分けて伝える
+const donatedAtInput = z
+    .string({ error: (issue) => (issue.input === undefined ? "受領日は必須です" : DATE_MESSAGE) })
+    .refine((value) => parseDateInput(value) !== null, DATE_MESSAGE)
 
 // 空文字・null は「未設定に戻す」、undefined は「変更しない」（更新で受け取り予定や返礼品名を消せるように）
 function optionalText(max: number) {
     return z
-        .string()
+        .string("文字列で入力してください")
         .trim()
         .max(max, `${max}文字以内で入力してください`)
         .nullish()
@@ -32,7 +41,7 @@ function optionalText(max: number) {
 
 function optionalDate() {
     return z
-        .union([dateInput, z.literal("")])
+        .union([dateInput, z.literal("")], DATE_MESSAGE)
         .nullish()
         .transform((value) => (value === undefined ? undefined : value === "" || value === null ? null : value))
 }
@@ -64,8 +73,12 @@ export function checkDonationRules(values: {
 }
 
 const donationFields = z.object({
-    donatedAt: dateInput,
-    municipality: z.string().trim().min(1, "自治体名は必須です").max(100, "自治体名は100文字以内で入力してください"),
+    donatedAt: donatedAtInput,
+    municipality: z
+        .string("自治体名は必須です")
+        .trim()
+        .min(1, "自治体名は必須です")
+        .max(100, "自治体名は100文字以内で入力してください"),
     amount: z
         .number("寄付額を入力してください")
         .positive("寄付額は0より大きい数値が必須です")
@@ -78,7 +91,7 @@ const donationFields = z.object({
     oneStopStatus: OneStopStatusEnum.optional(),
     certificateStatus: CertificateStatusEnum.optional(),
     memo: optionalText(2000),
-})
+}, "入力が正しくありません")
 
 export const CreateFurusatoDonationSchema = donationFields.superRefine((value, ctx) => {
     if (!isValidReceiveRange(value.receiveFrom, value.receiveTo)) {
