@@ -153,6 +153,9 @@ describe("GET /api/furusato", () => {
         assert.equal(unavailable.available, false)
         assert.equal(unavailable.donated, 0)
         assert.equal(unavailable.excess, 0)
+        // 上限0円に対する寄付を「超過」とは伝えない
+        assert.equal(toQuotaJson({ ...quota, baseGrossIncome: 0, status: "over" }, false).status, "estimate")
+        assert.equal(toQuotaJson({ ...quota, status: "over" }, false).status, "over")
         // 上限額の上書きがあれば年収が無くても使える
         assert.equal(toQuotaJson({ ...quota, baseGrossIncome: 0 }, true).available, true)
     })
@@ -189,6 +192,54 @@ describe("POST /api/furusato/donations", () => {
         )
         assert.equal(badCombo.status, 400)
         assert.equal(deps.created.length, 0)
+        assert.equal(deps.revalidated, 0)
+    })
+
+    it("欠落・型違い・未知の値でも理由は日本語", async () => {
+        const cases: [unknown, string][] = [
+            [{ ...validBody, donatedAt: undefined }, "受領日は必須です"],
+            [{ ...validBody, donatedAt: 20260501 }, "日付の形式が正しくありません"],
+            [{ ...validBody, municipality: undefined }, "自治体名は必須です"],
+            [{ ...validBody, returnItem: 1 }, "文字列で入力してください"],
+            [{ ...validBody, receiveFrom: 1 }, "日付の形式が正しくありません"],
+            [{ ...validBody, receiveTo: "2026-02-30" }, "日付の形式が正しくありません"],
+            [{ ...validBody, oneStopStatus: "unknown" }, "ワンストップ特例の状態の指定が正しくありません"],
+            [{ ...validBody, certificateStatus: null }, "証明書の状態の指定が正しくありません"],
+            [null, "入力が正しくありません"],
+        ]
+        for (const [body, reason] of cases) {
+            const result = await handleCreateDonation(async () => body, makeDeps())
+            assert.deepEqual(result, { status: 400, body: { status: "error", reason } }, JSON.stringify(body))
+        }
+    })
+
+    it("保存後に読み直せなくても 201 で入力どおりの寄付を返し、再検証する", async () => {
+        for (const findDonation of [async () => null, async () => { throw new Error("db down") }]) {
+            const deps = makeDeps({ findDonation })
+            const result = await handleCreateDonation(async () => ({ ...validBody, receiveTo: "2026-07-31" }), deps)
+            assert.equal(result.status, 201)
+            assert.deepEqual((result.body as { donation: unknown }).donation, {
+                id: "d1",
+                donatedAt: "2026-05-01",
+                municipality: "北海道 紋別市",
+                amount: 30000,
+                returnItem: null,
+                category: null,
+                portalSite: null,
+                receiveFrom: null,
+                receiveTo: "2026-07-31",
+                oneStopStatus: "notApplied",
+                certificateStatus: "notReceived",
+                memo: null,
+            })
+            assert.equal(deps.revalidated, 1)
+        }
+    })
+
+    it("保存に失敗したら 500 で再検証しない", async () => {
+        const deps = makeDeps({ createDonation: async () => { throw new Error("db down") } })
+        const result = await handleCreateDonation(async () => validBody, deps)
+        assert.equal(result.status, 500)
         assert.equal(deps.revalidated, 0)
     })
 
