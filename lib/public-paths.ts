@@ -12,6 +12,8 @@ const PUBLIC_PATH_PREFIXES = [
     "/api/subscriptions/",
     // AIDE が給与明細を代理登録するAPI（Issue #791）。給与専用のBearer認証は route 側で行う。
     "/api/salaries/agent/",
+    // AIDE がふるさと納税の寄付を登録するAPI（Issue #1877）。Bearer認証は route 側で行う。
+    "/api/furusato/",
 ]
 
 const PUBLIC_PATHS = new Set([
@@ -24,6 +26,8 @@ const PUBLIC_PATHS = new Set([
     "/api/subscriptions",
     // AIDEがカードの引き落とし予定を読み、メールの確定額で上書きするAPI。同じ自動実行用Bearer認証で保護する（Issue #1446）。
     "/api/card-withdrawals",
+    // AIDEがふるさと納税の残り枠・寄付を読むAPI。同じ自動実行用Bearer認証で保護する（Issue #1877）。
+    "/api/furusato",
     // ops-dashboardがAIの使用量を読むAPI。OPS_API_TOKENのBearer認証をroute側で行う（Issue #535）。
     "/api/ai-usage",
     // 稼働中のバージョンとコミットSHAだけを返す。deploy.yml のヘルスチェックが未ログインで

@@ -58,7 +58,25 @@ PC・iPadは表、スマホ（`md` 未満）はカードで表示する。
 その年に「確定申告へ切替」の寄付がある、または寄付先が6自治体以上（`ONE_STOP_MUNICIPALITY_LIMIT = 5`）のとき、
 「確定申告をする場合、ワンストップ特例の申請はすべて無効になります」を出す（`FurusatoSummary.oneStopInvalidated`）。
 
+## サーバー間API（#1877）
+
+AIDE（guchi-apps/aide#987）のMCPから、残り枠の確認と寄付の登録をするための口。認証・対象ユーザーは
+`/api/subscriptions` と同じ（`ZAIM_SYNC_SECRET` のBearer、`ZAIM_SYNC_USER_EMAIL` のユーザー）。
+セッションを通らないよう `lib/public-paths.ts` に `/api/furusato`・`/api/furusato/` を登録してある。
+**税額は再計算せず、画面と同じ `getTaxYearData` → `computeQuota` の値を返す**（AIDE側で計算を持たない）。
+判定・整形は `lib/furusato/api.ts`、本物の依存は `lib/furusato/api-deps.ts`、ルートは薄い。
+
+| API | 内容 |
+|---|---|
+| `GET /api/furusato?year=YYYY` | 残り枠（`quota`）・年間集計（`summary`・調整額込み）・寄付一覧（`donations`）。`year` 省略時は東京時間の今年。4桁の西暦以外は400 |
+| `POST /api/furusato/donations` | 寄付を登録。本文は登録フォームと同じ項目（`createDonation` と同じ検証）。成功は201で `{ status: "ok", donation }`、検証エラーは400で `{ status: "error", reason }`（日本語）。登録後は `/furusato` を再検証する |
+
+- 401（シークレット不一致）・404（対象ユーザー無し）の返し方は `/api/subscriptions` と同じ。明細ラボからの切替が終わるまでは503
+- `quota.available` は残り枠カードの `isUnavailable` の否定。給与・賞与の記録も年収の上書きも上限額の上書きも無い年は `false` で、金額項目（`limit`・`donated`・`remaining`・`excess`）は0
+- 金額は円の整数（`Math.round`）、日付は `YYYY-MM-DD`。`donations` の1件は `POST` の `donation` と同じ形
+- 編集・削除のAPIは無い（画面から行う）
+
 ## 移管しなかったもの
 
-- 明細ラボの REST API（`/api/furusato-donations`）。画面はサーバーアクションのみ（`app/actions/furusato.ts`）
+- 明細ラボの REST API（`/api/furusato-donations`）。同名・同形では移していない。代わりに上のサーバー間API（#1877）を新設した。画面はサーバーアクション（`app/actions/furusato.ts`）
 - 年次税務の画面・年次控除（#716）、既存本番データの移行（#717）
