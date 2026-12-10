@@ -20,6 +20,16 @@ import {
 } from "@/lib/receipt-import-batch"
 import { buildReceiptDetailPath, pickReturnFrom, RECEIPT_LIST_PATH, resolveReturnPath } from "@/lib/receipt-return-path"
 
+/**
+ * 送信などのサーバーアクションの後処理が終わるのを待つ（#1901）。後処理の途中で `router.push` すると、
+ * 移動が取り消されて元の画面が描き直されることがある。サーバーアクションは順番に実行されるので、
+ * 何もしない読み取りを1回通せば、それより前のものは片付いている。
+ */
+async function waitForRouterIdle(): Promise<void> {
+    await getReceiptBatchAction([]).catch(() => null)
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+}
+
 /** 写真をCanvasでJPEGに縮める。読み込めない形式（HEICなど）は元のファイルのまま返す。 */
 async function shrinkImage(file: File): Promise<File> {
     try {
@@ -105,6 +115,8 @@ export function ReceiptImportProvider({ children }: { children: React.ReactNode 
     /** `items` がどのまとまり（idの並び）を読んだ結果か */
     const [loadedKey, setLoadedKey] = React.useState("")
     const [cameraOpen, setCameraOpen] = React.useState(false)
+    /** 「1枚」の写真を送っている（確認画面を開くまで） */
+    const [sendingSingle, setSendingSingle] = React.useState(false)
     /** カメラを開いてから送った枚数（カメラ画面の表示用） */
     const [sentInCamera, setSentInCamera] = React.useState(0)
     const queue = React.useRef<Promise<void>>(Promise.resolve())
@@ -177,6 +189,7 @@ export function ReceiptImportProvider({ children }: { children: React.ReactNode 
         (picked: File, mode: ReceiptCaptureMode = "multi") => {
             setUploading((n) => n + 1)
             setSentInCamera((n) => n + 1)
+            if (mode === "single") setSendingSingle(true)
             // 撮影を始めた画面を覚えておき、全件を確認し終えたらそこへ戻す（#1297）
             const from = pickReturnFrom(window.location.pathname + window.location.search)
             // 回線を取り合わないよう、送信は1枚ずつ順に行う（解析はサーバー側で並行して進む）
@@ -193,19 +206,22 @@ export function ReceiptImportProvider({ children }: { children: React.ReactNode 
                     if (result.data.duplicate) toast.info("同じ写真は取り込み済みです。既存の明細をまとまりに加えました")
                     const id = result.data.receiptId
                     if (result.data.status === "ANALYZING") previous.current.set(id, "ANALYZING")
+                    // 「1枚」は送れたらカメラを閉じて、そのレシートの確認画面へ進む（#1620）
+                    if (mode === "single") {
+                        await waitForRouterIdle()
+                        setCameraOpen(false)
+                        router.push(buildReceiptDetailPath(id, null))
+                    }
+                    // まとまりの更新は読み直し（サーバーアクション）を起こすので、移動を始めたあとに行う（#1901）
                     updateBatch((current) => ({
                         ids: current.ids.includes(id) ? current.ids : [...current.ids, id],
                         from: current.ids.length === 0 ? from : current.from,
                     }))
-                    // 「1枚」は送れたらカメラを閉じて、そのレシートの確認画面へ進む（#1620）
-                    if (mode === "single") {
-                        setCameraOpen(false)
-                        router.push(buildReceiptDetailPath(id, null))
-                    }
                 } catch {
                     toast.error("レシートを送れませんでした。通信状況を確かめて、もう一度撮ってください")
                 } finally {
                     setUploading((n) => n - 1)
+                    if (mode === "single") setSendingSingle(false)
                 }
             })
         },
@@ -272,6 +288,7 @@ export function ReceiptImportProvider({ children }: { children: React.ReactNode 
                 onOpenChange={setCameraOpen}
                 sentCount={sentInCamera}
                 analyzingCount={summary.analyzing}
+                sendingSingle={sendingSingle}
                 onSubmit={enqueue}
             />
             {/* 確認画面は上部に並びを出すので、トレイは出さない */}
