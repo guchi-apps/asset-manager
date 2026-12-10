@@ -60,6 +60,8 @@ interface ReceiptCameraProps {
     sentCount: number
     /** 解析中（送信中を含む）の枚数 */
     analyzingCount: number
+    /** 「1枚」の写真を送っている。終わるまで撮った写真を出したまま、操作を止める（#1901） */
+    sendingSingle: boolean
     /** 撮った・選んだ写真を送る。送ったらすぐ次を撮れる（解析は裏で進む。Issue #1517） */
     onSubmit: (file: File, mode: ReceiptCaptureMode) => void
 }
@@ -72,7 +74,7 @@ const SENT_NOTICE_MS = 2500
  * 「写真から選ぶ」もできるようにする（iOSの「写真を撮る／写真から選ぶ」の選択シートを挟まない）。
  * カメラが使えない環境（未許可・カメラ無し・非HTTPS）では、ファイル選択と標準カメラに切り替える。
  */
-export function ReceiptCamera({ open, onOpenChange, sentCount, analyzingCount, onSubmit }: ReceiptCameraProps) {
+export function ReceiptCamera({ open, onOpenChange, sentCount, analyzingCount, sendingSingle, onSubmit }: ReceiptCameraProps) {
     // <video> は state で持つ。ダイアログの中身は Portal 経由で開いた直後の描画には現れないため、
     // ref を effect の冒頭で読むと null のまま起動処理が進み、映像がつながらない（Issue #1107）
     const [video, setVideo] = React.useState<HTMLVideoElement | null>(null)
@@ -196,7 +198,8 @@ export function ReceiptCamera({ open, onOpenChange, sentCount, analyzingCount, o
 
     const send = (files: File[]) => {
         files.forEach((file) => onSubmit(file, mode))
-        setPreview(null)
+        // 「1枚」は確認画面を開くまで写真を残す。送れなかったときはそのまま送り直せる
+        setPreview(mode === "single" ? files[0] : null)
         setSentNotice(sentCount + files.length)
     }
 
@@ -226,7 +229,7 @@ export function ReceiptCamera({ open, onOpenChange, sentCount, analyzingCount, o
         send(picked)
     }
 
-    const title = preview ? "この写真で読み取りますか" : "レシートを撮影"
+    const title = sendingSingle ? "レシートを送っています" : preview ? "この写真で読み取りますか" : "レシートを撮影"
 
     const iconButton =
         "flex size-10 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur transition-colors hover:bg-white/25 disabled:opacity-40"
@@ -319,6 +322,14 @@ export function ReceiptCamera({ open, onOpenChange, sentCount, analyzingCount, o
                             <img src={previewUrl} alt="撮影したレシート" className="absolute inset-0 size-full object-contain pt-16" />
                         )}
 
+                        {sendingSingle && (
+                            <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/60 px-6 text-center">
+                                <Loader2 className="size-10 animate-spin motion-reduce:animate-none" aria-hidden />
+                                <p className="text-[17px] font-bold">送っています…</p>
+                                <p className="text-[13px] text-neutral-300">終わると確認画面を開きます</p>
+                            </div>
+                        )}
+
                         {mode === "multi" && sentNotice !== null && !preview && (
                             <p role="status" className="pointer-events-none absolute top-[calc(6.5rem+env(safe-area-inset-top,0px))] left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-emerald-600/90 px-3.5 py-1 text-[13px] whitespace-nowrap">
                                 <Check className="size-4" aria-hidden />
@@ -385,6 +396,8 @@ export function ReceiptCamera({ open, onOpenChange, sentCount, analyzingCount, o
                         <div
                             className={cn(
                                 "flex shrink-0 items-center px-6 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]",
+                                // 送っている間は場所を残して隠し、二重に送れないようにする
+                                sendingSingle && "invisible",
                                 "landscape:pointer-coarse:w-32 landscape:pointer-coarse:flex-col landscape:pointer-coarse:justify-center landscape:pointer-coarse:px-3 landscape:pointer-coarse:pt-[env(safe-area-inset-top,0px)] landscape:pointer-coarse:pr-[calc(0.75rem+env(safe-area-inset-right,0px))] landscape:pointer-coarse:pb-[env(safe-area-inset-bottom,0px)]",
                                 preview ? "gap-3" : "justify-around landscape:pointer-coarse:flex-col-reverse landscape:pointer-coarse:gap-10"
                             )}
