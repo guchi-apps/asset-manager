@@ -20,7 +20,8 @@ PC・iPadは表、スマホ（`md` 未満）はカードで表示する。
 
 残り枠カード（#1743。`components/furusato/quota-summary-card.tsx`）は、税務確認の残り枠と同じ
 `getTaxYearData` → `computeQuota` で求める。年次控除・手動上書きは反映し、税務確認の試算欄の値（保存されない）は
-反映しない。給与・賞与の記録も年収の上書きも無く、上限額の上書きも無い年は金額を出さない。
+反映しない。上限額の上書きが無く、見込み年収（年収の上書きがあればその値）が0の年は金額を出さない。
+見込み年収には前年の賞与からの見込みも入るため、その年の記録が無くても金額が出ることがある。
 
 ## 資産・Zaimとの関係
 
@@ -72,7 +73,8 @@ AIDE（guchi-apps/aide#987）のMCPから、残り枠の確認と寄付の登録
 | `POST /api/furusato/donations` | 寄付を登録。本文は登録フォームと同じ項目（`createDonation` と同じ検証）。成功は201で `{ status: "ok", donation }`、検証エラーは400で `{ status: "error", reason }`（日本語）。登録後は `/furusato` を再検証する |
 
 - 401（シークレット不一致）・404（対象ユーザー無し）の返し方は `/api/subscriptions` と同じ。明細ラボからの切替が終わるまでは503
-- `quota.available` は残り枠カードの `isUnavailable` の否定。給与・賞与の記録も年収の上書きも上限額の上書きも無い年は `false` で、金額項目（`limit`・`donated`・`remaining`・`excess`）は0
+- `quota.available` は残り枠カードの `isUnavailable` の否定。上限額の上書きが無く、見込み年収（年収の上書きがあればその値）が0の年は `false` で、金額項目（`limit`・`donated`・`remaining`・`excess`）は0、`status` は `estimate`。見込み年収は前年の賞与からも作るため、その年の記録が無くても `true` になる場合がある
+- `POST` は保存できたら必ず201を返す。保存後の読み直しに失敗した場合の `donation` は入力から組み立てる（失敗を返すと送り直しで二重登録になる）
 - 金額は円の整数（`Math.round`）、日付は `YYYY-MM-DD`。`donations` の1件は `POST` の `donation` と同じ形
 - 編集・削除のAPIは無い（画面から行う）
 
