@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createProxyClient } from "@/lib/supabase/proxy"
-import { isPublicPath } from "@/lib/public-paths"
+import { isPublicPath, isSalaryAgentPath } from "@/lib/public-paths"
 import { isAuthUnreachable } from "@/lib/auth-errors"
 import { isMeisaiCutoverComplete, isMeisaiGatedPath } from "@/lib/meisai-cutover"
 import { DEV_AUTH_COOKIE_NAME, hasSupabaseAuthConfig, isDevAuthRequest } from "@/lib/dev-auth"
@@ -17,6 +17,10 @@ function attachPathHeader(response: NextResponse, pathname: string): NextRespons
 // 載せ替えずにリダイレクトすると、無効なrefresh tokenのCookieがブラウザに残り続け、
 // 以降のリクエストのたびにSupabaseへ更新を試みて400 refresh_token_not_foundを繰り返す（Issue #641）。
 function redirectToLogin(request: NextRequest, sessionResponse?: NextResponse): NextResponse {
+    // 公開にしていない給与APIのパス（形式の違うIDなど）は、公開範囲を広げずに404で返す
+    if (isSalaryAgentPath(request.nextUrl.pathname)) {
+        return NextResponse.json({ status: "not_found" }, { status: 404, headers: { "Cache-Control": "no-store" } })
+    }
     const loginUrl = new URL("/login", request.url)
     loginUrl.searchParams.set("callbackUrl", request.nextUrl.pathname + request.nextUrl.search)
     const response = NextResponse.redirect(loginUrl)

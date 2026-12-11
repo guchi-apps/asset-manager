@@ -87,6 +87,9 @@ AIDE/MCPが、本人が指定した1件の給与明細PDF（メール添付）�
 | `POST /api/salaries/agent/commit` | **画面で本人が承認した**プレビューと同じ内容なら登録する |
 | `GET /api/salaries/agent/[id]` | 登録後に実レコードを照合する読み取り専用の口 |
 
+読み取りの2本は、IDが cuid の形式でないとセッション検証の対象のまま（`lib/public-paths.ts`）で、未ログインの呼び出しには
+ログイン画面へのリダイレクトではなく404（`{ "status": "not_found" }`）を返す（#1924）。
+
 ### 認証と所有者
 
 - `Authorization: Bearer <SALARY_AGENT_SECRET>`。issue-deckの共有トークン `ASSET_MANAGER_SALARY_AGENT_SECRET` があれば
