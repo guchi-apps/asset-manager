@@ -45,6 +45,14 @@ const PUBLIC_PATHS = new Set([
     "/sw.js",
 ])
 
+/**
+ * AIDE が呼ぶ給与APIの配下か。未ログインでもログイン画面へリダイレクトせず404を返す。
+ * 呼び出し側はリダイレクトを追い、ログイン画面の200を成功と取り違えるため（Issue #1924）。
+ */
+export function isSalaryAgentPath(pathname: string): boolean {
+    return pathname.startsWith("/api/salaries/agent/")
+}
+
 /** サイドバー不要・セッション取得を省略してよいページ（表示速度優先） */
 const SESSION_SKIP_PATHS = new Set(["/login"])
 

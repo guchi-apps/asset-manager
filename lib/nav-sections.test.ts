@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ANALYSIS_TABS, ASSETS_TABS, INTEGRATION_TABS, PAYROLL_TABS, TAX_TABS, resolveActiveTab, resolveMainMenu, resolveSectionTabs, resolveSettingsHref } from "./nav-sections"
+import { ANALYSIS_TABS, ASSETS_TABS, INTEGRATION_TABS, LONG_PRESS_MENUS,PAYROLL_TABS, TAX_TABS, resolveActiveTab, resolveMainMenu, resolveSectionTabs, resolveSettingsHref } from "./nav-sections"
 
 test("既存URLが対応する親メニューへ解決される", () => {
     const cases: [string, string | null][] = [
@@ -98,4 +98,16 @@ test("歯車の行き先は設定を持つ区分だけに出る（Issue #1003）
         ["/data-fetch", null],
     ]
     for (const [path, expected] of cases) assert.equal(resolveSettingsHref(path), expected, path)
+})
+
+test("長押しメニューは家計簿と投資資産のサマリー以外の画面を指す（Issue #1916）", () => {
+    assert.deepEqual(Object.keys(LONG_PRESS_MENUS).sort(), ["assets", "ledger"])
+    assert.deepEqual(
+        LONG_PRESS_MENUS.ledger?.map((item) => [item.title, item.url]),
+        [["口座", "/ledger?tab=accounts"], ["取引明細", "/ledger?tab=entries"], ["カテゴリ", "/ledger?tab=categories"]]
+    )
+    assert.deepEqual(
+        LONG_PRESS_MENUS.assets?.map((item) => [item.title, item.url]),
+        [["推移・内訳", "/assets/analysis"], ["資産の設定", "/assets/settings"], ["分類の設定", "/assets/groups"]]
+    )
 })

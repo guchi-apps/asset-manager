@@ -18,7 +18,10 @@ import {
 } from "@/app/actions/ledger"
 import { AttachPreviewPanel, receiptPanelPreview } from "@/components/ledger/attach-preview"
 import type { AttachPreviewView, LedgerCandidateView } from "@/lib/ledger-receipt-service"
+import { PointEarningsSection, type PointEarningDraft } from "@/components/ledger/point-earnings-section"
 import { parseYen } from "@/lib/ledger-input"
+import { pointsFor } from "@/lib/point-accrual"
+import { buildReceiptPointEarnings, receiptAutoPoint } from "@/lib/receipt-points"
 import { buildReceiptSplit, type ReceiptSplitDraft } from "@/lib/receipt-payment-split"
 
 const STATUS_LABELS: Record<string, string> = {
@@ -59,7 +62,13 @@ type ReceiptLedgerSession = {
     /** 支払いを分けた登録で、付け先に選んで確認中の取引 */
     splitTarget: LedgerCandidateView | null
     setSplitTarget: Setter<LedgerCandidateView | null>
+    /** 「ポイント還元」の入力（#1933）。保存するのは家計簿への登録のときだけ */
+    points: PointState
+    setPoints: Setter<PointState>
 }
+
+/** `auto` は自動計算の行に入れたポイント数（空は自動計算のまま）、`rows` は手入力のポイントカードの行 */
+type PointState = { auto: string; rows: PointEarningDraft[] }
 
 function useReceiptLedgerSessionState(): ReceiptLedgerSession {
     const [state, setState] = React.useState<ReceiptLedgerState | null>(null)
@@ -70,7 +79,8 @@ function useReceiptLedgerSessionState(): ReceiptLedgerSession {
     const [preview, setPreview] = React.useState<AttachPreviewView | null>(null)
     const [paySplit, setPaySplit] = React.useState<PaySplitState | null>(null)
     const [splitTarget, setSplitTarget] = React.useState<LedgerCandidateView | null>(null)
-    return { state, setState, accountId, setAccountId, busy, setBusy, candidates, setCandidates, preview, setPreview, paySplit, setPaySplit, splitTarget, setSplitTarget }
+    const [points, setPoints] = React.useState<PointState>({ auto: "", rows: [] })
+    return { state, setState, accountId, setAccountId, busy, setBusy, candidates, setCandidates, preview, setPreview, paySplit, setPaySplit, splitTarget, setSplitTarget, points, setPoints }
 }
 
 const ReceiptLedgerSessionContext = React.createContext<ReceiptLedgerSession | null>(null)
@@ -167,8 +177,17 @@ export function useReceiptLedger({
     // 画面の外に途中経過があればそれを使う（#1521）。無ければこの画面の中に持つ
     const local = useReceiptLedgerSessionState()
     const session = React.useContext(ReceiptLedgerSessionContext) ?? local
-    const { state, setState, accountId, setAccountId, busy, setBusy, candidates, setCandidates, preview, setPreview, splitTarget, setSplitTarget } = session
+    const { state, setState, accountId, setAccountId, busy, setBusy, candidates, setCandidates, preview, setPreview, splitTarget, setSplitTarget, points, setPoints } = session
     const split = paySplit?.split ?? null
+    const autoPoint = state
+        ? receiptAutoPoint({
+              accounts: state.accounts,
+              pointAccounts: state.pointAccounts,
+              accountId: accountId === LATER ? null : Number(accountId),
+              split,
+              paid: paySplit?.paid ?? null,
+          })
+        : null
     /** 口座の選択ページを開いている（手入力の口座選択と同じ右スライドのページ。#1295） */
     const [picking, setPicking] = React.useState(false)
     /** 選んでいるのが足した行の口座なら、その行。null は1行目の支払い口座 */
@@ -230,7 +249,14 @@ export function useReceiptLedger({
         setBusy(true)
         try {
             if (!(await beforeRegister())) return
-            const result = await registerReceiptToLedgerAction(receiptId, accountId === LATER ? null : Number(accountId), targetEntryId, attach, split)
+            const result = await registerReceiptToLedgerAction(
+                receiptId,
+                accountId === LATER ? null : Number(accountId),
+                targetEntryId,
+                attach,
+                split,
+                buildReceiptPointEarnings(autoPoint?.account.id ?? null, points.auto, points.rows)
+            )
             if (!result.success) {
                 toast.error(result.error)
                 return
@@ -291,6 +317,9 @@ export function useReceiptLedger({
         preview,
         disabledReason,
         fullPointPayment,
+        autoPoint,
+        points,
+        setPoints,
         chooseAccount,
         showPreview,
         register,
@@ -317,6 +346,27 @@ export function ReceiptLedgerAccount({ ctrl }: { ctrl: ReceiptLedgerController }
             <span className="min-w-0 flex-1 truncate text-sm">{name ?? "口座を選ぶ"}</span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         </button>
+    )
+}
+
+/** 手入力と同じ「ポイント還元」欄（#1933）。登録済みのときは出さない（直すのは家計簿の取引の画面） */
+export function ReceiptLedgerPoints({ ctrl }: { ctrl: ReceiptLedgerController }) {
+    const { state, autoPoint, points, setPoints } = ctrl
+    if (!state || state.entry) return null
+    // 手入力の行で選べるのは自動計算でない口座。非表示の口座は選んである行のぶんだけ
+    const candidates = state.pointAccounts.filter(
+        (a) => a.pointSourceAccountId === null && (!a.hidden || points.rows.some((r) => r.accountId === String(a.id)))
+    )
+    return (
+        <PointEarningsSection
+            auto={autoPoint ? { account: autoPoint.account, estimate: pointsFor(autoPoint.paid, autoPoint.account.pointRateBp) } : null}
+            autoValue={points.auto}
+            onAutoChange={(auto) => setPoints((current) => ({ ...current, auto }))}
+            rows={points.rows}
+            onRowsChange={(rows) => setPoints((current) => ({ ...current, rows }))}
+            candidates={candidates}
+            accountName={(id) => state.pointAccounts.find((a) => a.id === id)?.name ?? "口座"}
+        />
     )
 }
 

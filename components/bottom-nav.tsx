@@ -7,15 +7,17 @@ import { useShellPathname } from "@/components/shell-pathname-provider"
 import { Camera, LayoutDashboard, Menu, NotebookPen, PenLine, Plus, Wallet } from "lucide-react"
 
 import { canUseReceiptsAction } from "@/app/actions/receipts"
+import { NavLongPressMenu } from "@/components/nav-long-press-menu"
 import { useReceiptCapture } from "@/components/receipts/receipt-import-provider"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useSidebar } from "@/components/ui/sidebar"
-import { resolveMainMenu } from "@/lib/nav-sections"
+import { LONG_PRESS_MENUS, resolveMainMenu } from "@/lib/nav-sections"
 import { cn } from "@/lib/utils"
 
 /**
  * スマホの下部タブ（Issue #819）。毎日の入力が片手で届くように、家計簿の操作を5つ並べる。
  * 分析・定期払い・給与・設定は「その他」からサイドバーを開いて辿る。PC（md以上）では出さない。
+ * 家計簿・投資資産は長押しで配下の画面を選べる（Issue #1916）。
  */
 export function BottomNav() {
     const pathname = useShellPathname()
@@ -36,6 +38,9 @@ export function BottomNav() {
     /** 選択中のタブは半透明の白い粒で囲む */
     const activeItem = "bg-[var(--glass-active)] shadow-[inset_0_1px_0_oklch(1_0_0/60%),0_1px_4px_oklch(0_0_0/8%)]"
 
+    /** 長押しメニューを開いている間は、押した項目を持ち上げて示す */
+    const menuAnchorItem = "data-[menu-open=true]:scale-110 data-[menu-open=true]:bg-[var(--glass-active)] transition-all"
+
     return (
         <nav
             aria-label="主なメニュー"
@@ -45,18 +50,22 @@ export function BottomNav() {
                 <LayoutDashboard className="size-5" />
                 ホーム
             </Link>
-            <Link href="/ledger" className={cn(item, menu === "ledger" ? cn("text-primary", activeItem) : "text-muted-foreground")}>
-                <NotebookPen className="size-5" />
-                家計簿
-            </Link>
+            <NavLongPressMenu label="家計簿" items={LONG_PRESS_MENUS.ledger ?? []} side="top" dim>
+                <Link href="/ledger" className={cn(item, menuAnchorItem, menu === "ledger" ? cn("text-primary", activeItem) : "text-muted-foreground")}>
+                    <NotebookPen className="size-5" />
+                    家計簿
+                </Link>
+            </NavLongPressMenu>
             <button type="button" onClick={() => setAddOpen(true)} className={cn(item, "text-primary")} aria-label="取引を追加">
                 <Plus className="size-5" />
                 追加
             </button>
-            <Link href="/assets" className={cn(item, menu === "assets" ? cn("text-primary", activeItem) : "text-muted-foreground")}>
-                <Wallet className="size-5" />
-                投資資産
-            </Link>
+            <NavLongPressMenu label="投資資産" items={LONG_PRESS_MENUS.assets ?? []} side="top" dim>
+                <Link href="/assets" className={cn(item, menuAnchorItem, menu === "assets" ? cn("text-primary", activeItem) : "text-muted-foreground")}>
+                    <Wallet className="size-5" />
+                    投資資産
+                </Link>
+            </NavLongPressMenu>
             <button type="button" onClick={() => setOpenMobile(true)} className={cn(item, "text-muted-foreground")}>
                 <Menu className="size-5" />
                 その他
