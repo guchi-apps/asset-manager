@@ -63,7 +63,7 @@ PC・iPadは表、スマホ（`md` 未満）はカードで表示する。
 
 AIDE（guchi-apps/aide#987）のMCPから、残り枠の確認と寄付の登録をするための口。認証・対象ユーザーは
 `/api/subscriptions` と同じ（`ZAIM_SYNC_SECRET` のBearer、`ZAIM_SYNC_USER_EMAIL` のユーザー）。
-セッションを通らないよう `lib/public-paths.ts` に `/api/furusato`・`/api/furusato/` を登録してある。
+セッションを通らないよう `lib/public-paths.ts` に `/api/furusato`・`/api/furusato/donations` を登録してある。配下は接頭辞で外さないため、ルートを足すときは1本ずつ登録する（#1899）。
 **税額は再計算せず、画面と同じ `getTaxYearData` → `computeQuota` の値を返す**（AIDE側で計算を持たない）。
 判定・整形は `lib/furusato/api.ts`、本物の依存は `lib/furusato/api-deps.ts`、ルートは薄い。
 
