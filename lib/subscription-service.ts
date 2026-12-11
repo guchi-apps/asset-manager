@@ -572,7 +572,7 @@ function toPriceData(price: PriceInput) {
 
 async function assertOwnedSubscription(userId: string, id: number) {
     const found = await prisma.subscription.findFirst({ where: { id, userId }, select: { id: true } })
-    if (!found) throw new Error("定期払いが見つかりません")
+    if (!found) throw new SubscriptionPatchError("定期払いが見つかりません", 404)
 }
 
 export async function updateSubscription(
@@ -638,6 +638,7 @@ async function recordPaymentMethodChangeIfNeeded(subscriptionId: number, payment
 }
 
 /** AIDE の編集 API が返す失敗。`status` はそのまま HTTP ステータスにする。 */
+/** 呼び出し側の指定が原因の失敗。API はこれだけを文言つきの 4xx にし、ほかは固定文言の 500 にする。 */
 export class SubscriptionPatchError extends Error {
     constructor(
         message: string,
@@ -772,7 +773,7 @@ export async function addPrice(userId: string, subscriptionId: number, price: Pr
         where: { subscriptionId, effectiveFrom: fromDayKey(price.effectiveFrom) },
         select: { id: true },
     })
-    if (duplicated) throw new Error("同じ適用開始日の料金がすでにあります")
+    if (duplicated) throw new SubscriptionPatchError("同じ適用開始日の料金がすでにあります", 400)
 
     try {
         const created = await prisma.subscriptionPrice.create({
@@ -788,7 +789,7 @@ export async function addPrice(userId: string, subscriptionId: number, price: Pr
 /** 事前確認と書き込みの間に別リクエストが入っても、利用者には同じ重複エラーを返す。 */
 function toDuplicatedEffectiveFromError(error: unknown): unknown {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
-        return new Error("同じ適用開始日の料金がすでにあります")
+        return new SubscriptionPatchError("同じ適用開始日の料金がすでにあります", 400)
     }
     return error
 }

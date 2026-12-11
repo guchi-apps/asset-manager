@@ -273,6 +273,8 @@ Authorization: Bearer $ZAIM_SYNC_SECRET
 - **AIDE経由で足した料金にはプラン名が付かない。** `asset_manager_add_subscription_price` は `memo` しか送らず、
   `memo` は変更理由として保存される。プラン名を付けるにはAIDE側のツールに `planName` を足す必要がある
   （`POST /api/subscriptions/[id]/prices` と `POST /api/subscriptions` は `planName` を受け付ける）
+- `POST /api/subscriptions/[id]/prices` の失敗は、入力不正と適用開始日の重複が400、存在しないIDが404、
+  それ以外は固定文言の500（#1896）。4xxにする失敗は `SubscriptionPatchError` で投げる
 - `endInfo`: 解約予定のときだけ。`contractEndDate` / `lastBillingDay` / `usableUntil` / `usableUntilIsEstimate`
 - `nextBillingDay` は、終了日が未入力で自動更新もしない解約予定では `null`（更新されない）
 
