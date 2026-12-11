@@ -146,6 +146,7 @@ function CategoryManagement({ categories, tagGroups, onRefresh }: { categories: 
         try {
             const result = await saveCategory(formData)
             if (!result.success) {
+                // ダイアログは開いたままにして、入力を直して保存し直せるようにする
                 toast.error(result.error ?? "保存に失敗しました")
                 return
             }
