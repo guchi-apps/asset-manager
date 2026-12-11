@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 
 import { parseSubscriptionPriceApiInput } from "@/lib/subscription-api-input"
-import { addPrice } from "@/lib/subscription-service"
+import { addPrice, SubscriptionPatchError } from "@/lib/subscription-service"
 import { findZaimSyncUser } from "@/lib/zaim-sync"
 import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
 
@@ -47,10 +47,10 @@ export async function POST(
             price: { id, ...parsed.value },
         }, { status: 201 })
     } catch (error) {
+        if (error instanceof SubscriptionPatchError) {
+            return NextResponse.json({ status: "error", reason: error.message }, { status: error.status })
+        }
         console.error("料金履歴の追加に失敗しました", error)
-        return NextResponse.json({
-            status: "error",
-            reason: error instanceof Error ? error.message : "料金履歴を追加できませんでした",
-        }, { status: 400 })
+        return NextResponse.json({ status: "error", reason: "料金履歴を追加できませんでした" }, { status: 500 })
     }
 }
