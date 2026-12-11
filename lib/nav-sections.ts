@@ -58,6 +58,19 @@ export const ASSETS_TABS: SectionTab[] = [
     { title: "分類の設定", url: "/assets/groups" },
 ]
 
+/**
+ * メニューの項目を長押ししたときに出す、配下の画面（Issue #1916）。どちらもサマリー以外のタブ。
+ * 家計簿のタブは画面内の切り替えなので `?tab=` で指す（`parseLedgerTab`）。
+ */
+export const LONG_PRESS_MENUS: Partial<Record<MainMenuKey, SectionTab[]>> = {
+    ledger: [
+        { title: "口座", url: "/ledger?tab=accounts" },
+        { title: "取引明細", url: "/ledger?tab=entries" },
+        { title: "カテゴリ", url: "/ledger?tab=categories" },
+    ],
+    assets: ASSETS_TABS.slice(1),
+}
+
 /** 給与の共通タブ（Issue #714・#715・#716。給与と賞与は #1182 で1つに統合）。先頭が初期表示 */
 export const PAYROLL_TABS: SectionTab[] = [
     { title: "給与・賞与", url: "/salaries" },

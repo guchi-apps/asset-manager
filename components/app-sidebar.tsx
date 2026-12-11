@@ -20,7 +20,8 @@ import {
 } from "lucide-react"
 import { signOutAction } from "@/app/actions/auth"
 import { ChangelogDialog } from "@/components/changelog-dialog"
-import { MAIN_MENU, resolveMainMenu, type MainMenuKey } from "@/lib/nav-sections"
+import { NavLongPressMenu } from "@/components/nav-long-press-menu"
+import { LONG_PRESS_MENUS, MAIN_MENU, resolveMainMenu, type MainMenuKey } from "@/lib/nav-sections"
 import {
     Sidebar,
     SidebarContent,
@@ -89,7 +90,8 @@ export function AppSidebar({
                     <SidebarMenu>
                         {MAIN_MENU.filter((item) => !hiddenMenus.includes(item.key)).map((item) => {
                             const Icon = MENU_ICONS[item.key]
-                            return (
+                            const subItems = LONG_PRESS_MENUS[item.key]
+                            const menuItem = (
                                 <SidebarMenuItem key={item.key}>
                                     <SidebarMenuButton
                                         asChild
@@ -103,6 +105,20 @@ export function AppSidebar({
                                         </Link>
                                     </SidebarMenuButton>
                                 </SidebarMenuItem>
+                            )
+                            // 配下の画面がある項目は、長押しで直接選べる（Issue #1916）
+                            return subItems ? (
+                                <NavLongPressMenu
+                                    key={item.key}
+                                    label={item.title}
+                                    items={subItems}
+                                    side={isMobile ? "bottom" : "right"}
+                                    onNavigate={closeOnMobile}
+                                >
+                                    {menuItem}
+                                </NavLongPressMenu>
+                            ) : (
+                                menuItem
                             )
                         })}
                     </SidebarMenu>
