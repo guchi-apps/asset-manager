@@ -144,7 +144,12 @@ function CategoryManagement({ categories, tagGroups, onRefresh }: { categories: 
         tagSettings: { groupId: number, optionId: number }[]
     }) => {
         try {
-            await saveCategory(formData)
+            const result = await saveCategory(formData)
+            if (!result.success) {
+                // ダイアログは開いたままにして、入力を直して保存し直せるようにする
+                toast.error(result.error ?? "保存に失敗しました")
+                return
+            }
             toast.success(editingCategory ? "資産を更新しました" : "資産を作成しました")
             setIsDialogOpen(false)
             onRefresh()

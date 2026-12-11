@@ -383,6 +383,14 @@ export function isOrphanedImportRecord(receiptId: number | null, receiptExists: 
     return receiptId !== null && !receiptExists
 }
 
+/**
+ * 家計簿への登録に失敗した理由として返す文言。業務上の理由は素の `Error` で投げているのでそのまま返し、
+ * Prisma などの派生クラスの文面（テーブル・列名を含む）は外へ出さない。
+ */
+export function registrationFailureReason(error: unknown): string {
+    return error instanceof Error && error.constructor === Error ? error.message : "家計簿への登録に失敗しました"
+}
+
 export async function importPayment(userId: string, input: PaymentImportInput): Promise<PaymentImportResult> {
     const existing = await prisma.externalPaymentImport.findUnique({
         where: { userId_source_externalId: { userId, source: input.source, externalId: input.externalId } },
@@ -527,6 +535,7 @@ export async function importPayment(userId: string, input: PaymentImportInput): 
         }
         return { status: "imported", receiptId, zaimMoneyId: null, ledgerEntryId: registered.entryId }
     } catch (error) {
-        return { status: "pendingReview", receiptId, reason: error instanceof Error ? error.message : "家計簿への登録に失敗しました" }
+        console.error("家計簿への登録に失敗しました", error)
+        return { status: "pendingReview", receiptId, reason: registrationFailureReason(error) }
     }
 }

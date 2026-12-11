@@ -19,7 +19,8 @@ Asset Manager へ移した。移管元は meisai-lab の develop（受取予定�
 PC・iPadは表、スマホ（`md` 未満）はカードで表示する。
 
 残り枠カード（#1743。`components/furusato/quota-summary-card.tsx`）は、税務確認の残り枠と同じ
-`getTaxYearData` → `computeQuota` で求める。年次控除・手動上書きは反映し、税務確認の試算欄の値（保存されない）は
+`getTaxYearData` → `computeQuota` で求める。画面と下のサーバー間APIは、どちらも `lib/furusato/year.ts` の
+`loadFurusatoYear` で読み込む（#1900。残り枠の求め方を変えるときはここを直す）。年次控除・手動上書きは反映し、税務確認の試算欄の値（保存されない）は
 反映しない。上限額の上書きが無く、見込み年収（年収の上書きがあればその値）が0の年は金額を出さない。
 見込み年収には前年の賞与からの見込みも入るため、その年の記録が無くても金額が出ることがある。
 
@@ -63,18 +64,22 @@ PC・iPadは表、スマホ（`md` 未満）はカードで表示する。
 
 AIDE（guchi-apps/aide#987）のMCPから、残り枠の確認と寄付の登録をするための口。認証・対象ユーザーは
 `/api/subscriptions` と同じ（`ZAIM_SYNC_SECRET` のBearer、`ZAIM_SYNC_USER_EMAIL` のユーザー）。
-セッションを通らないよう `lib/public-paths.ts` に `/api/furusato`・`/api/furusato/` を登録してある。
+セッションを通らないよう `lib/public-paths.ts` に `/api/furusato`・`/api/furusato/donations` を登録してある。配下は接頭辞で外さないため、ルートを足すときは1本ずつ登録する（#1899）。
 **税額は再計算せず、画面と同じ `getTaxYearData` → `computeQuota` の値を返す**（AIDE側で計算を持たない）。
 判定・整形は `lib/furusato/api.ts`、本物の依存は `lib/furusato/api-deps.ts`、ルートは薄い。
 
 | API | 内容 |
 |---|---|
 | `GET /api/furusato?year=YYYY` | 残り枠（`quota`）・年間集計（`summary`・調整額込み）・寄付一覧（`donations`）。`year` 省略時は東京時間の今年。4桁の西暦以外は400 |
-| `POST /api/furusato/donations` | 寄付を登録。本文は登録フォームと同じ項目（`createDonation` と同じ検証）。成功は201で `{ status: "ok", donation }`、検証エラーは400で `{ status: "error", reason }`（日本語）。登録後は `/furusato` を再検証する |
+| `POST /api/furusato/donations` | 寄付を登録。本文は登録フォームと同じ項目（`createDonation` と同じ検証）。成功は201で `{ status: "ok", result: "created", donation }`、検証エラーは400で `{ status: "error", reason }`（日本語）。登録後は `/furusato` を再検証する |
 
 - 401（シークレット不一致）・404（対象ユーザー無し）の返し方は `/api/subscriptions` と同じ。明細ラボからの切替が終わるまでは503
 - `quota.available` は残り枠カードの `isUnavailable` の否定。上限額の上書きが無く、見込み年収（年収の上書きがあればその値）が0の年は `false` で、金額項目（`limit`・`donated`・`remaining`・`excess`）は0、`status` は `estimate`。見込み年収は前年の賞与からも作るため、その年の記録が無くても `true` になる場合がある
-- `POST` は保存できたら必ず201を返す。保存後の読み直しに失敗した場合の `donation` は入力から組み立てる（失敗を返すと送り直しで二重登録になる）
+- `POST` は保存できたら必ず成功を返す。保存後の読み直しに失敗した場合の `donation` は入力から組み立てる（失敗を返すと送り直しで二重登録になる）
+- **冪等キー `sourceKey`**（任意・1〜191文字。#1897）。保存後に応答が届かず送り直されても二重にならないよう、呼び出し側は**寄付1件ごとに**同じ値を送る（受付メールの Message-ID など。1通に複数の寄付があるなら寄付ごとに区別を足す）。`FurusatoDonation` の `@@unique([userId, sourceKey])` で守る
+  - 同じキーがあれば何も書かず200で `{ status: "ok", result: "unchanged", donation }`。内容が違っていても上書きせず、保存済みの寄付を返す
+  - 同じキーの寄付が画面で削除済みなら409（遅れた送り直しで復活させない）
+  - キーを省略した要求は重複を判定しない
 - 金額は円の整数（`Math.round`）、日付は `YYYY-MM-DD`。`donations` の1件は `POST` の `donation` と同じ形
 - 編集・削除のAPIは無い（画面から行う）
 

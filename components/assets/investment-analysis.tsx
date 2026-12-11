@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { toast } from "sonner"
 import { AssetChartsCombined } from "@/components/dashboard/asset-charts-combined"
 import { CategoryList } from "@/components/dashboard/category-list"
 import { getDashboardData } from "@/app/actions/dashboard"
@@ -37,6 +38,7 @@ export function InvestmentAnalysis({
             setTagGroups(data.tagGroups || [])
         } catch (err) {
             console.error("Fetch error:", err)
+            toast.error("データの取得に失敗しました")
         } finally {
             setIsLoading(false)
         }

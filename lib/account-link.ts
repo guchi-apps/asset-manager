@@ -8,6 +8,10 @@
 // 再紐付けはUser.idを保ったままsupabaseUserIdだけを付け替え、関連データには触らない。
 // 根拠にするのは、Supabaseがプロバイダ（Google）から受け取った本人情報（identities）のうち
 // 確認済みのメールだけ。user_metadataは本人がupdateUser()で書き換えられるため使わない。
+//
+// Userはここでは作らない（Issue #1890）。Supabaseは共有のため、作成を認めるとGoogleアカウントを
+// 持つ誰でもAIを使う機能を呼べて、API料金を発生させられる。利用者を増やすときはUserの行を手で足す
+// （docs/auth-account-link.md）。
 
 export const ACCOUNT_LINK_PROVIDER = "google"
 
@@ -36,18 +40,18 @@ export interface AccountLinkStore {
      * 判定と更新のあいだに別のリクエストが書き換えた場合はfalse（上書きしない）。
      */
     relink(userId: string, expected: string | null, next: string): Promise<boolean>
-    create(input: { email: string; supabaseUserId: string }): Promise<AccountLinkUserRow>
 }
 
 export type AccountLinkResult =
     | { kind: "linked"; userId: string }
     | { kind: "relinked"; userId: string; replacedPreviousId: boolean }
-    | { kind: "created"; userId: string }
     | { kind: "rejected"; reason: AccountLinkRejectReason }
 
 export type AccountLinkRejectReason =
     /** Supabaseのユーザーにメールが無い */
     | "missing_email"
+    /** 同じメールのUserが無い（新規登録は受け付けない） */
+    | "not_registered"
     /** 既存Userのメールと一致するが、プロバイダが確認したメールではない */
     | "unverified"
     /** 同時に別の紐付けが進んでいて、何度読み直しても確定できない */
@@ -81,7 +85,7 @@ export function verifiedProviderEmail(user: AccountLinkAuthUser): string | null 
     return identity ? email : null
 }
 
-/** Prismaの一意制約違反（P2002）。同時に作成・付け替えが走ったときに起きる */
+/** Prismaの一意制約違反（P2002）。同時に付け替えが走ったときに起きる */
 export function isUniqueConstraintError(error: unknown): boolean {
     return (
         typeof error === "object" &&
@@ -92,11 +96,11 @@ export function isUniqueConstraintError(error: unknown): boolean {
 }
 
 /**
- * ログインしたSupabaseユーザーに対応するUserを決める。必要なら作成・再紐付けする。
+ * ログインしたSupabaseユーザーに対応するUserを決める。必要なら再紐付けする。
  *
  * - supabaseUserIdで見つかれば、そのUser（通常のログイン）
  * - 見つからず、同じメールのUserがあれば、確認済みメールのときだけ付け替える（User.idは保持）
- * - どちらも無ければ新規作成
+ * - どちらも無ければ拒否（Userは作らない）
  *
  * DBへの書き込みに失敗した場合（一意制約違反以外）は例外をそのまま投げる。
  */
@@ -111,16 +115,7 @@ export async function resolveAccountLink(
         if (!authUser.email) return { kind: "rejected", reason: "missing_email" }
 
         const byEmail = await store.findByEmail(authUser.email)
-        if (!byEmail) {
-            try {
-                const created = await store.create({ email: authUser.email, supabaseUserId: authUser.id })
-                return { kind: "created", userId: created.id }
-            } catch (error) {
-                // 同じメール・同じIDのUserを別のリクエストが先に作った。読み直して判定し直す
-                if (isUniqueConstraintError(error)) continue
-                throw error
-            }
-        }
+        if (!byEmail) return { kind: "rejected", reason: "not_registered" }
 
         const verified = verifiedProviderEmail(authUser)
         if (!verified || !byEmail.email || normalizeEmail(byEmail.email) !== verified) {

@@ -60,7 +60,7 @@ function makeDeps(overrides: Partial<FurusatoApiDeps> = {}): FurusatoApiDeps & {
         },
         createDonation: async (_userId, input) => {
             state.created.push(input)
-            return { success: true, data: { id: "d1", year: 2026 } }
+            return { success: true, data: { id: "d1", year: 2026, result: "created" } }
         },
         findDonation: async () => row,
         revalidate: () => {
@@ -260,5 +260,55 @@ describe("POST /api/furusato/donations", () => {
         )
         assert.equal(result.status, 400)
         assert.deepEqual(result.body, { status: "error", reason: "受領日の形式が正しくありません" })
+    })
+
+    it("sourceKey を前後の空白を除いて渡す。省略は null", async () => {
+        const keys: (string | null)[] = []
+        const deps = makeDeps({
+            createDonation: async (_userId, _input, sourceKey) => {
+                keys.push(sourceKey)
+                return { success: true, data: { id: "d1", year: 2026, result: "created" } }
+            },
+        })
+        const first = await handleCreateDonation(async () => ({ ...validBody, sourceKey: " <a@example.com> " }), deps)
+        await handleCreateDonation(async () => validBody, deps)
+        assert.equal(first.status, 201)
+        assert.equal((first.body as { result: string }).result, "created")
+        assert.deepEqual(keys, ["<a@example.com>", null])
+    })
+
+    it("sourceKey が空・長すぎる・文字列でないときは 400 で登録しない", async () => {
+        const deps = makeDeps()
+        for (const sourceKey of ["  ", "a".repeat(192), 1]) {
+            const result = await handleCreateDonation(async () => ({ ...validBody, sourceKey }), deps)
+            assert.deepEqual(result, {
+                status: 400,
+                body: { status: "error", reason: "sourceKey は1〜191文字の文字列で指定してください" },
+            })
+        }
+        assert.equal(deps.created.length, 0)
+    })
+
+    it("同じ sourceKey の送り直しは 200・unchanged で既存の寄付を返し、再検証しない", async () => {
+        const deps = makeDeps({
+            createDonation: async () => ({ success: true, data: { id: "d1", year: 2026, result: "unchanged" } }),
+        })
+        const result = await handleCreateDonation(async () => ({ ...validBody, amount: 1, sourceKey: "k" }), deps)
+        assert.equal(result.status, 200)
+        const body = result.body as { status: string; result: string; donation: { amount: number } }
+        assert.equal(body.status, "ok")
+        assert.equal(body.result, "unchanged")
+        assert.equal(body.donation.amount, 30000)
+        assert.equal(deps.revalidated, 0)
+    })
+
+    it("同じ sourceKey の寄付が削除済みなら 409", async () => {
+        const deps = makeDeps({
+            createDonation: async () => ({ success: true, data: { id: "d1", year: 2026, result: "deleted" } }),
+        })
+        const result = await handleCreateDonation(async () => ({ ...validBody, sourceKey: "k" }), deps)
+        assert.equal(result.status, 409)
+        assert.equal((result.body as { status: string }).status, "error")
+        assert.equal(deps.revalidated, 0)
     })
 })

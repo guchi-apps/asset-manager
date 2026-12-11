@@ -9,6 +9,7 @@ import {
     ITEMS_TOTAL_MISMATCH_REASON,
     pickFuelRule,
     validatePaymentImportInput,
+    registrationFailureReason,
 } from "@/lib/payment-import"
 import { describeConversion, formatRate, needsYenConversion } from "@/lib/foreign-amount"
 
@@ -300,5 +301,18 @@ describe("car-careの給油をガソリンに決め打ちする（Issue #1542）
         const fuel = pickFuelRule(new Map([[3, { categoryName: "交通・車", genreName: "ガソリン" }]]))
         const input = { amount: 2903, date: "2026-11-22", place: "ENEOS", name: "ガソリン", confidence: 1 }
         assert.equal(decidePaymentImport(input, fuel).status, "imported")
+    })
+})
+
+describe("registrationFailureReason", () => {
+    it("業務上の理由はそのまま返す", () => {
+        assert.equal(registrationFailureReason(new Error("口座が見つかりません")), "口座が見つかりません")
+    })
+
+    it("派生クラスや Error 以外の文面は返さない", () => {
+        class PrismaClientKnownRequestError extends Error {}
+        assert.equal(registrationFailureReason(new PrismaClientKnownRequestError("column `x`")), "家計簿への登録に失敗しました")
+        assert.equal(registrationFailureReason(new TypeError("x is undefined")), "家計簿への登録に失敗しました")
+        assert.equal(registrationFailureReason("boom"), "家計簿への登録に失敗しました")
     })
 })

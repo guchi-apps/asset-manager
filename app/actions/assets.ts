@@ -122,6 +122,7 @@ export async function addTransaction(categoryId: number, data: {
             revalidatePath("/")
             revalidatePath("/assets")
             revalidatePath(`/assets/${categoryId}`)
+            invalidateDashboard(userId)
             return { success: true }
         }
 

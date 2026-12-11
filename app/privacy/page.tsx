@@ -61,7 +61,7 @@ export default function PrivacyPage() {
                             <section>
                                 <h2 className="text-xl font-semibold text-foreground mb-3">5. ユーザーの権利</h2>
                                 <p>
-                                    ユーザーは、設定画面から自身のプロフィール情報を編集し、またアカウント削除機能を利用して、収集されたすべてのデータをいつでも消去することができます。
+                                    ユーザーは、収集されたすべてのデータの消去をいつでも依頼することができます。ご希望の場合は、「7. 改定と連絡先」に記載の連絡先までご連絡ください。ご本人であることを確認したうえで、データを消去します。
                                 </p>
                             </section>
 
@@ -84,7 +84,7 @@ export default function PrivacyPage() {
 
                             <div className="pt-8 border-t border-border/50 text-sm opacity-60">
                                 <p>制定日: 2026年1月24日</p>
-                                <p>最終改定日: 2026年2月8日</p>
+                                <p>最終改定日: 2026年12月11日</p>
                             </div>
                         </div>
                     </ScrollArea>

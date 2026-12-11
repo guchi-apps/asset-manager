@@ -3,6 +3,7 @@
 //
 // すべての読み書きを `userId` で絞る。他のユーザーの寄付は、id を知っていても読めず、書き換えられない。
 // 寄付は資産（Asset）・取引（Transaction）・Zaimと独立した記録で、ここからそれらへは一切書き込まない。
+import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import {
     checkDonationRules,
@@ -92,32 +93,60 @@ export async function getFurusatoYearTotal(userId: string, year: number, adjustm
 
 // --- 書き込み ---
 
+/** `unchanged`・`deleted` は、同じ `sourceKey` の寄付がすでにあり、何も書き込まなかった */
+export type CreateDonationData = { id: string; year: number; result: "created" | "unchanged" | "deleted" }
+
+async function findBySourceKey(userId: string, sourceKey: string): Promise<CreateDonationData | null> {
+    const row = await prisma.furusatoDonation.findUnique({
+        where: { userId_sourceKey: { userId, sourceKey } },
+        select: { id: true, year: true, deletedAt: true },
+    })
+    // 削除した寄付は、遅れて届いた送り直しで復活させない
+    return row ? { id: row.id, year: row.year, result: row.deletedAt ? "deleted" : "unchanged" } : null
+}
+
 export async function createDonation(
     userId: string,
-    input: CreateFurusatoDonation
-): Promise<FurusatoActionResult<{ id: string; year: number }>> {
+    input: CreateFurusatoDonation,
+    sourceKey: string | null = null
+): Promise<FurusatoActionResult<CreateDonationData>> {
+    if (sourceKey) {
+        const existing = await findBySourceKey(userId, sourceKey)
+        if (existing) return { success: true, data: existing }
+    }
+
     const donatedAt = parseDateInput(input.donatedAt)
     if (!donatedAt) return { success: false, error: "受領日の形式が正しくありません" }
 
-    const donation = await prisma.furusatoDonation.create({
-        data: {
-            userId,
-            // year は受領日から導出する。クライアントからは受け取らない
-            year: donatedAt.getUTCFullYear(),
-            donatedAt,
-            municipality: input.municipality,
-            amount: input.amount,
-            returnItem: input.returnItem ?? null,
-            category: input.category ?? null,
-            portalSite: input.portalSite ?? null,
-            receiveFrom: dateOrNull(input.receiveFrom),
-            receiveTo: dateOrNull(input.receiveTo),
-            oneStopStatus: input.oneStopStatus ?? "notApplied",
-            certificateStatus: input.certificateStatus ?? "notReceived",
-            memo: input.memo ?? null,
-        },
-    })
-    return { success: true, data: { id: donation.id, year: donation.year } }
+    try {
+        const donation = await prisma.furusatoDonation.create({
+            data: {
+                userId,
+                sourceKey,
+                // year は受領日から導出する。クライアントからは受け取らない
+                year: donatedAt.getUTCFullYear(),
+                donatedAt,
+                municipality: input.municipality,
+                amount: input.amount,
+                returnItem: input.returnItem ?? null,
+                category: input.category ?? null,
+                portalSite: input.portalSite ?? null,
+                receiveFrom: dateOrNull(input.receiveFrom),
+                receiveTo: dateOrNull(input.receiveTo),
+                oneStopStatus: input.oneStopStatus ?? "notApplied",
+                certificateStatus: input.certificateStatus ?? "notReceived",
+                memo: input.memo ?? null,
+            },
+        })
+        return { success: true, data: { id: donation.id, year: donation.year, result: "created" } }
+    } catch (error) {
+        // 同じキーの要求が並行して先に作った場合は、一意制約に当たるのでその行を返す
+        if (sourceKey && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+            const existing = await findBySourceKey(userId, sourceKey)
+            if (existing) return { success: true, data: existing }
+        }
+        throw error
+    }
 }
 
 export async function updateDonation(
