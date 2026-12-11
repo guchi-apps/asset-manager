@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { isPublicPath } from "./public-paths"
+import { isPublicPath, isSalaryAgentPath } from "./public-paths"
 import { APP_VERSION, APP_VERSION_PATH, buildAppVersionBody } from "./app-version"
 
 test("/api/app-version は未ログインで取れる公開経路", () => {
@@ -54,6 +54,15 @@ test("公開APIの配下の未知のパスは公開にならない", () => {
     ]) {
         assert.equal(isPublicPath(path), false, path)
     }
+})
+
+test("形式の違うIDの給与APIは公開にせず、リダイレクトしない対象にする", () => {
+    for (const path of ["/api/salaries/agent/12", "/api/salaries/agent/approvals/abc"]) {
+        assert.equal(isPublicPath(path), false, path)
+        assert.equal(isSalaryAgentPath(path), true, path)
+    }
+    assert.equal(isSalaryAgentPath("/api/salaries/import-pdf"), false)
+    assert.equal(isSalaryAgentPath("/salaries/new"), false)
 })
 
 test("APP_COMMIT_SHA があれば sha として返す", () => {

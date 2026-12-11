@@ -26,7 +26,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ status: "error", reason: error instanceof Error ? error.message : "入力が正しくありません" }, { status: 400 })
     }
 
-    // ここから先の失敗はサーバー側の問題。500にして呼び出し側が再送できるようにし、内部のエラー文は返さない
+    // ここから先の失敗はサーバー側の問題。500にして呼び出し側が再送できるようにし、内部のエラー文は返さない。
+    // レシートを保存したあとの失敗は再送で続きが走らないので、500にせず pendingReview で返る（finishPaymentImport）
     try {
         return NextResponse.json(await importPayment(user.id, input))
     } catch (error) {

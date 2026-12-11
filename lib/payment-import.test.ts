@@ -10,6 +10,7 @@ import {
     pickFuelRule,
     validatePaymentImportInput,
     registrationFailureReason,
+    finishPaymentImport,
 } from "@/lib/payment-import"
 import { describeConversion, formatRate, needsYenConversion } from "@/lib/foreign-amount"
 
@@ -314,5 +315,35 @@ describe("registrationFailureReason", () => {
         assert.equal(registrationFailureReason(new PrismaClientKnownRequestError("column `x`")), "家計簿への登録に失敗しました")
         assert.equal(registrationFailureReason(new TypeError("x is undefined")), "家計簿への登録に失敗しました")
         assert.equal(registrationFailureReason("boom"), "家計簿への登録に失敗しました")
+    })
+})
+
+describe("finishPaymentImport", () => {
+    const registerImportedReceipt = async () => ({ result: "created" as const, entryId: 5, heldStatements: 0 })
+
+    it("確定に失敗しても例外にせず、保存済みのレシートを確認待ちで返す（#1924）", async (t) => {
+        t.mock.method(console, "error", () => {})
+        for (const status of ["imported", "confirmed"] as const) {
+            let registered = false
+            const result = await finishPaymentImport("u", 1, { status }, {
+                confirmReceipt: async () => {
+                    throw new Error("確定できません")
+                },
+                registerImportedReceipt: async () => {
+                    registered = true
+                    return registerImportedReceipt()
+                },
+            })
+            assert.deepEqual(result, { status: "pendingReview", receiptId: 1, reason: "確定できません" })
+            assert.equal(registered, false)
+        }
+    })
+
+    it("確定できたら家計簿へ登録する", async () => {
+        const result = await finishPaymentImport("u", 1, { status: "imported" }, {
+            confirmReceipt: async () => {},
+            registerImportedReceipt,
+        })
+        assert.deepEqual(result, { status: "imported", receiptId: 1, zaimMoneyId: null, ledgerEntryId: 5 })
     })
 })

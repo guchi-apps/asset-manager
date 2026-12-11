@@ -519,23 +519,36 @@ export async function importPayment(userId: string, input: PaymentImportInput): 
         throw error
     }
 
-    if (decision.status === "confirmed") {
-        await confirmReceipt(userId, receiptId)
+    return finishPaymentImport(userId, receiptId, decision)
+}
+
+/**
+ * レシートと取込記録を保存したあとの、確定と家計簿への登録。**ここからは例外を投げない。**
+ * 500を返しても、同じ内容の再送は `duplicate` になってこの続きは実行されない（Issue #1924）。
+ * 保存できたレシートは `pendingReview` で返し、確認画面から人が進める。
+ */
+export async function finishPaymentImport(
+    userId: string,
+    receiptId: number,
+    decision: Pick<PaymentImportDecision, "status" | "reason">,
+    deps = { confirmReceipt, registerImportedReceipt }
+): Promise<PaymentImportResult> {
+    if (decision.status !== "imported" && decision.status !== "confirmed") {
         return { status: "pendingReview", receiptId, reason: decision.reason }
     }
-    if (decision.status !== "imported") return { status: "pendingReview", receiptId, reason: decision.reason }
-    await confirmReceipt(userId, receiptId)
-    // Zaimへの登録は廃止し、家計簿へ「口座未定の反映待ち」で登録する（Issue #823・#859）。同じ支払いの別の根拠
-    // （Gmailとcar-care）が付いた取引があればそれに付き、先に届いたカード明細があれば確認待ちに回す。
-    // レシートは保存済みなので、失敗しても例外にしない。
     try {
-        const registered = await registerImportedReceipt(userId, receiptId)
+        await deps.confirmReceipt(userId, receiptId)
+        // 概算の金額は確定で止め、家計簿へは登録しない
+        if (decision.status === "confirmed") return { status: "pendingReview", receiptId, reason: decision.reason }
+        // Zaimへの登録は廃止し、家計簿へ「口座未定の反映待ち」で登録する（Issue #823・#859）。同じ支払いの別の根拠
+        // （Gmailとcar-care）が付いた取引があればそれに付き、先に届いたカード明細があれば確認待ちに回す。
+        const registered = await deps.registerImportedReceipt(userId, receiptId)
         if (registered.result === "choose") {
             return { status: "pendingReview", receiptId, reason: "家計簿の取引の候補が複数あるため確認が必要です" }
         }
         return { status: "imported", receiptId, zaimMoneyId: null, ledgerEntryId: registered.entryId }
     } catch (error) {
-        console.error("家計簿への登録に失敗しました", error)
+        console.error("取り込んだ明細の確定・家計簿への登録に失敗しました", error)
         return { status: "pendingReview", receiptId, reason: registrationFailureReason(error) }
     }
 }
