@@ -9,7 +9,6 @@ export function useIsDarkTheme(): boolean {
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsDark(query.matches);
 
     const handleChange = (event: MediaQueryListEvent) => setIsDark(event.matches);
