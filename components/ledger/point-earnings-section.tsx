@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Gift, Plus, RotateCcw, Trash2 } from "lucide-react"
+import { Ban, Gift, Plus, RotateCcw, Trash2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -23,6 +23,9 @@ export interface PointEarningDraft {
 let pointKey = 0
 export const newPointEarning = (partial: Partial<PointEarningDraft> = {}): PointEarningDraft => ({ key: ++pointKey, accountId: "", points: "", ...partial })
 
+/** 欄が使う口座の項目。取引の入力画面とレシートの確認画面（#1933）で共有する */
+export type PointEarningAccount = Pick<LedgerAccountView, "id" | "name" | "pointRateBp" | "pointBonusLagDays">
+
 /** 入力中のポイントを整数に読む。読めなければ 0 */
 export function readPoints(text: string): number {
     const value = Number(text.replace(/[,，\s]/g, ""))
@@ -30,8 +33,9 @@ export function readPoints(text: string): number {
 }
 
 /**
- * 取引の入力画面の「ポイント還元」欄（#1583）。
+ * 取引の入力画面・レシートの確認画面の「ポイント還元」欄（#1583・#1933）。
  * - 自動計算の口座（PayPayポイントなど）で払ったときは、その口座の行を見込みつきで出し、実際のポイント数で上書きできる
+ * - 自動計算の行の「ポイントなし」は 0pt を入れる（その支払いは付かなかった、として保存する）
  * - 「ポイントカードを追加」で、Zaimと連携していないポイント口座（Vポイントなど）を選び、付いたポイント数を入れる
  */
 export function PointEarningsSection({
@@ -44,20 +48,22 @@ export function PointEarningsSection({
     accountName,
 }: {
     /** 自動計算の口座の行。払った口座が自動計算の元でなければ null */
-    auto: { account: LedgerAccountView; estimate: number } | null
+    auto: { account: PointEarningAccount; estimate: number } | null
     /** 自動計算の行に入れたポイント数。空は自動計算のまま */
     autoValue: string
     onAutoChange: (value: string) => void
     rows: PointEarningDraft[]
     onRowsChange: (rows: PointEarningDraft[]) => void
     /** 手入力の行で選べるポイント口座 */
-    candidates: LedgerAccountView[]
+    candidates: PointEarningAccount[]
     accountName: (id: number) => string
 }) {
     const total = (auto ? (autoValue.trim() === "" ? auto.estimate : readPoints(autoValue)) : 0) + rows.reduce((acc, r) => acc + readPoints(r.points), 0)
     const used = new Set(rows.map((r) => r.accountId))
     const unused = candidates.filter((a) => !used.has(String(a.id)))
     const autoBonus = auto && autoValue.trim() !== "" ? readPoints(autoValue) - auto.estimate : 0
+
+    const noPoints = autoValue.trim() === "0"
 
     return (
         <RowGroup>
@@ -97,12 +103,25 @@ export function PointEarningsSection({
                         </Button>
                     </div>
                     <p className="pl-8 text-xs text-muted-foreground">
-                        {autoValue.trim() === ""
+                        {noPoints
+                            ? "この支払いはポイントが付かないものとして保存します。"
+                            : autoValue.trim() === ""
                             ? `自動計算 ${auto.estimate.toLocaleString("ja-JP")} pt（${auto.account.pointRateBp / 100}%）。キャンペーンなどで実際の付与が違うときは、ポイント数を入れます。`
                             : autoBonus > 0
                               ? `自動計算は ${auto.estimate.toLocaleString("ja-JP")} pt。超えた ${autoBonus.toLocaleString("ja-JP")} pt はボーナスとして、支払いの${auto.account.pointBonusLagDays}日後に付与される前提で数えます。`
                               : `自動計算は ${auto.estimate.toLocaleString("ja-JP")} pt。入れたポイント数で数えます。`}
                     </p>
+                    <Button
+                        type="button"
+                        variant={noPoints ? "default" : "outline"}
+                        size="sm"
+                        className="mt-1 ml-8 self-start rounded-full"
+                        aria-pressed={noPoints}
+                        onClick={() => onAutoChange(noPoints ? "" : "0")}
+                    >
+                        <Ban />
+                        ポイントなし
+                    </Button>
                 </div>
             )}
             {rows.map((row, index) => {

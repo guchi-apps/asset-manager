@@ -59,7 +59,8 @@ import { planSplitAttach, resolveReceiptSplit, splitTargetKind, type ReceiptSpli
 import { buildSplitMark, buildSplitRestore, isUntouchedSplit, pickRestoreRecord, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
 import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePairVerdict } from "@/lib/card-store-match"
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
-import { movePointEarnings } from "@/lib/ledger-point-service"
+import { canEarnPoints, loadZaimLinkedAccountIds, movePointEarnings, savePointEarnings } from "@/lib/ledger-point-service"
+import type { ParsedPointEarning } from "@/lib/ledger-input"
 import { moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
 import { POINT_PAYMENT_LINE_NAME, POINT_PAYMENT_OVER_ERROR, pointPaymentParts, receiptPaidAmount } from "@/lib/ledger-point-payment"
@@ -374,14 +375,15 @@ async function createReceiptEntry(
     amount: number,
     accountId: number | null,
     status: "CONFIRMED" | "PENDING_STATEMENT",
-    options: { leaveUnreviewed?: boolean; payments?: ResolvedReceiptSplit["payments"] } = {}
+    options: { leaveUnreviewed?: boolean; payments?: ResolvedReceiptSplit["payments"]; pointEarnings?: ParsedPointEarning[] } = {}
 ): Promise<number> {
     const payments = options.payments ?? []
+    const pointEarnings = options.pointEarnings ?? []
     const lines = await buildReceiptLines(userId, receipt)
     // 取引の作成とレシートへの紐付けは1つのトランザクションにし、紐付けは「まだ未登録のときだけ」の条件付き更新で取る。
     // 二つのリクエストが同じレシートを同時に読んでも、先に紐付けた側だけが残り、後の側は取引ごと巻き戻る（#894）
     return prisma.$transaction(async (tx) => {
-        await lockAccountsForWrite(tx, userId, [accountId, ...payments.map((x) => x.accountId)])
+        await lockAccountsForWrite(tx, userId, [accountId, ...payments.map((x) => x.accountId), ...pointEarnings.map((x) => x.accountId)])
         const entry = await tx.ledgerEntry.create({
             data: {
                 userId,
@@ -404,6 +406,7 @@ async function createReceiptEntry(
             },
         })
         await claimReceipt(tx, userId, receipt, entry.id, accountId)
+        await savePointEarnings(tx, userId, entry.id, pointEarnings)
         return entry.id
     })
 }
@@ -427,7 +430,8 @@ async function attachReceiptToEntry(
     kind: EvidenceKind,
     entryId: number,
     account: { id: number; hasStatementFeed: boolean } | null,
-    options: AttachOptions = {}
+    options: AttachOptions = {},
+    pointEarnings: ParsedPointEarning[] = []
 ): Promise<void> {
     const entry = await prisma.ledgerEntry.findFirst({ where: { id: entryId, userId }, include: { lines: true, fromAccount: { select: { name: true } } } })
     if (!entry) throw new Error("付け先の取引が見つかりません")
@@ -458,7 +462,9 @@ async function attachReceiptToEntry(
     const accountId = assign ? account.id : entry.fromAccountId
     // 先にレシートを取る（行ロック）。すでに別の取引に紐付いていたら、取引・品目の変更ごと巻き戻す
     await prisma.$transaction(async (tx) => {
-        if (assign) await lockAccountsForWrite(tx, userId, [account.id])
+        if (assign || pointEarnings.length > 0) {
+            await lockAccountsForWrite(tx, userId, [assign ? account.id : null, ...pointEarnings.map((x) => x.accountId)])
+        }
         // プレビューを出してから確定するまでの間に、別の操作で取引が変わっていたら止める（変わった内容を黙って消さない）
         if (options.expectedUpdatedAt !== undefined) {
             await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id = ${entry.id} FOR UPDATE`
@@ -477,6 +483,7 @@ async function attachReceiptToEntry(
                 ...(assign ? { fromAccountId: account.id, status: account.hasStatementFeed ? "PENDING_STATEMENT" : "CONFIRMED" } : {}),
             },
         })
+        await savePointEarnings(tx, userId, entry.id, pointEarnings)
         // 口座が決まったら、同じ取引に付いているほかのレシート・メールの口座も揃える
         if (assign) await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: entry.id }, data: { ledgerAccountId: account.id } })
     })
@@ -499,6 +506,7 @@ const ENTRY_CHANGED = "この取引は、プレビューを開いたあとに別
  * - 無ければ新しく作る（明細が届く口座・口座未定なら「反映待ち」、届かない口座なら「確定」）
  * - `targetEntryId` で選んだ取引に付ける。0 は「別の支払いとして登録」
  * - `split` を渡すと、支払いを複数の口座に分けて登録する（#1694。`accountId` は使わない）
+ * - `pointEarnings` は確認画面で入れた、この支払いで付いたポイント（#1933）。取引を作る・付けるのと同じトランザクションで書く
  */
 export async function registerReceiptToLedger(
     userId: string,
@@ -506,12 +514,13 @@ export async function registerReceiptToLedger(
     accountId: number | null,
     targetEntryId?: number,
     options: AttachOptions = {},
-    split: ReceiptSplitRequest | null = null
+    split: ReceiptSplitRequest | null = null,
+    pointEarnings: ParsedPointEarning[] = []
 ): Promise<RegisterResult> {
     const { receipt, kind, date, amount, tolerance } = await loadRegisterableReceipt(userId, receiptId)
     // 全額をポイント・クーポンで払ったレシート（支払0円。#1693）は口座を動かさないので、付け先を探さず口座なしの確定で作る
-    if (amount === 0) return createFullPointEntry(userId, receipt, date)
-    if (split) return registerSplitReceipt(userId, { receipt, kind, date, amount, tolerance }, split, targetEntryId)
+    if (amount === 0) return createFullPointEntry(userId, receipt, date, { pointEarnings })
+    if (split) return registerSplitReceipt(userId, { receipt, kind, date, amount, tolerance }, split, targetEntryId, pointEarnings)
     const account =
         accountId == null
             ? null
@@ -555,12 +564,12 @@ export async function registerReceiptToLedger(
 
     if (targetEntryId != null && targetEntryId !== 0) {
         if (!all.some((c) => c.id === targetEntryId)) throw new Error("選んだ取引は付け先にできません")
-        await attachReceiptToEntry(userId, receipt, kind, targetEntryId, account, options)
+        await attachReceiptToEntry(userId, receipt, kind, targetEntryId, account, options, pointEarnings)
         return finishChosenAttach(userId, receipt, targetEntryId)
     }
     const decision = decideRegistration(account ? account.hasStatementFeed : null, targetEntryId === 0 ? [] : all.map((c) => c.id))
     if (decision.action === "choose") return { result: "choose", candidates: all.map(toCandidateView) }
-    const entryId = await createReceiptEntry(userId, receipt, date, amount, accountId, decision.status)
+    const entryId = await createReceiptEntry(userId, receipt, date, amount, accountId, decision.status, { pointEarnings })
     await autoLinkSubscription(userId, receipt, entryId)
     return { result: "created", entryId, status: decision.status }
 }
@@ -580,7 +589,8 @@ async function registerSplitReceipt(
     userId: string,
     { receipt, kind, date, amount, tolerance }: Awaited<ReturnType<typeof loadRegisterableReceipt>>,
     request: ReceiptSplitRequest,
-    targetEntryId: number | undefined
+    targetEntryId: number | undefined,
+    pointEarnings: ParsedPointEarning[]
 ): Promise<RegisterResult> {
     const accounts = await loadReceiptLedgerAccounts(userId)
     const feedById = new Map(accounts.map((a) => [a.id, a.hasStatementFeed]))
@@ -636,14 +646,14 @@ async function registerSplitReceipt(
         const target = candidates.find((c) => c.id === targetEntryId)
         if (!target) throw new Error("選んだ取引は付け先にできません")
         if (splitTargetKind(toTarget(target), split, amount) === "keep") {
-            await attachReceiptToEntry(userId, receipt, kind, target.id, null)
+            await attachReceiptToEntry(userId, receipt, kind, target.id, null, {}, pointEarnings)
         } else {
-            await attachSplitReceiptToEntry(userId, receipt, target.id, planSplitAttach(toTarget(target), split, amount), target)
+            await attachSplitReceiptToEntry(userId, receipt, target.id, planSplitAttach(toTarget(target), split, amount), target, pointEarnings)
         }
         return finishChosenAttach(userId, receipt, target.id)
     }
     if (targetEntryId == null && candidates.length > 0) return { result: "choose", candidates: candidates.map(toCandidateView) }
-    const entryId = await createReceiptEntry(userId, receipt, date, amount, split.fromAccountId, split.status, { payments: split.payments })
+    const entryId = await createReceiptEntry(userId, receipt, date, amount, split.fromAccountId, split.status, { payments: split.payments, pointEarnings })
     await autoLinkSubscription(userId, receipt, entryId)
     return { result: "created", entryId, status: split.status }
 }
@@ -657,11 +667,12 @@ async function attachSplitReceiptToEntry(
     receipt: ReceiptWithItems,
     entryId: number,
     plan: ReturnType<typeof planSplitAttach>,
-    before: { amount: number; status: string; fromAccountId: number | null }
+    before: { amount: number; status: string; fromAccountId: number | null },
+    pointEarnings: ParsedPointEarning[]
 ): Promise<void> {
     const lines = await buildReceiptLines(userId, receipt)
     await prisma.$transaction(async (tx) => {
-        await lockAccountsForWrite(tx, userId, [plan.fromAccountId, ...plan.payments.map((p) => p.accountId)])
+        await lockAccountsForWrite(tx, userId, [plan.fromAccountId, ...plan.payments.map((p) => p.accountId), ...pointEarnings.map((p) => p.accountId)])
         await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id = ${entryId} FOR UPDATE`
         const entry = await tx.ledgerEntry.findFirst({ where: { id: entryId, userId }, include: { payments: { select: { id: true } } } })
         if (
@@ -695,6 +706,7 @@ async function attachSplitReceiptToEntry(
                 payments: { create: plan.payments.map((p, order) => ({ userId, accountId: p.accountId, amount: p.amount, order })) },
             },
         })
+        await savePointEarnings(tx, userId, entryId, pointEarnings)
         await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: entryId }, data: { ledgerAccountId: plan.fromAccountId } })
     })
     // 金額が変わって候補でなくなった照合待ちは、別の支払いとして戻す
@@ -706,7 +718,7 @@ async function createFullPointEntry(
     userId: string,
     receipt: ReceiptWithItems,
     date: string,
-    options: { leaveUnreviewed?: boolean } = {}
+    options: { leaveUnreviewed?: boolean; pointEarnings?: ParsedPointEarning[] } = {}
 ): Promise<{ result: "created"; entryId: number; status: "CONFIRMED" }> {
     const entryId = await createReceiptEntry(userId, receipt, date, 0, null, "CONFIRMED", options)
     await autoLinkSubscription(userId, receipt, entryId)
@@ -911,8 +923,15 @@ export async function loadReceiptLedgerAccounts(userId: string) {
 
 /** 登録の画面に出す、選べる口座と、今付いている取引 */
 export async function loadReceiptLedgerState(userId: string, receiptId: number) {
-    const [accounts, receipt] = await Promise.all([
+    const [accounts, pointRows, zaimLinked, receipt] = await Promise.all([
         loadReceiptLedgerAccounts(userId),
+        // 「ポイント還元」欄（#1933）。非表示でも自動計算の口座は出すので、支払い口座の一覧とは別に読む
+        prisma.ledgerAccount.findMany({
+            where: { userId, kind: "POINT" },
+            orderBy: [{ order: "asc" }, { id: "asc" }],
+            select: { id: true, name: true, kind: true, hidden: true, pointSourceAccountId: true, pointRateBp: true, pointBonusLagDays: true },
+        }),
+        loadZaimLinkedAccountIds(userId),
         prisma.receiptImport.findFirst({
             where: { id: receiptId, userId },
             select: { ledgerEntryId: true, ledgerAccountId: true },
@@ -924,7 +943,8 @@ export async function loadReceiptLedgerState(userId: string, receiptId: number) 
               select: { id: true, date: true, amount: true, status: true, origin: true, fromAccountId: true },
           })
         : null
-    return { accounts, entry, ledgerAccountId: receipt?.ledgerAccountId ?? null }
+    const pointAccounts = pointRows.filter((a) => canEarnPoints(a, zaimLinked))
+    return { accounts, pointAccounts, entry, ledgerAccountId: receipt?.ledgerAccountId ?? null }
 }
 
 /* ───────────── 後から届いたカード明細（取り込み側から呼ぶ） ───────────── */
