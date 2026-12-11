@@ -5,6 +5,7 @@ import { cache } from "react"
 import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { getCurrentUserId } from "@/lib/auth"
+import { canSetParent } from "@/lib/category-parent"
 import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 import { getFinancialSnapshot } from "@/lib/user-financial-snapshot"
 import { getCalendarDayKey } from "@/lib/valuation-day"
@@ -52,36 +53,51 @@ export async function saveCategory(data: SaveCategoryData) {
             parentId,
         }
 
-        let categoryId: number | undefined = data.id;
+        const tagSettings = data.tagSettings ?? []
 
-        if (categoryId) {
-            // 所有確認を兼ねて、更新前に自分のカテゴリかを確かめる
-            const existing = await prisma.category.findFirst({ where: { id: categoryId, userId }, select: { order: true } });
-            if (!existing) return { success: false, error: "カテゴリが見つかりません" }
-            await prisma.category.updateMany({
-                where: { id: categoryId, userId },
-                data: {
-                    ...baseData,
-                    order: data.order !== undefined ? data.order : (existing?.order ?? 0)
-                }
-            });
-            await prisma.categoryTag.deleteMany({ where: { categoryId } });
-        } else {
-            const max = await prisma.category.aggregate({ where: { userId }, _max: { order: true } });
-            const cat = await prisma.category.create({ data: { ...baseData, userId, order: (max._max.order ?? -1) + 1 } });
-            categoryId = cat.id;
-            await prisma.asset.create({ data: { categoryId: cat.id, userId, currentValue: 0 } });
-        }
+        // 親・分類の確認と、資産・分類の書き込みを1つのトランザクションにする。
+        // 途中で失敗したときに、分類だけ消えた状態や評価額の無い資産を残さないため（#1894）
+        const error = await prisma.$transaction(async (tx) => {
+            const own = await tx.category.findMany({ where: { userId }, select: { id: true, parentId: true, order: true } })
+            const existing = data.id ? own.find((c) => c.id === data.id) : undefined
+            if (data.id && !existing) return "カテゴリが見つかりません"
+            if (parentId !== null && !canSetParent(own, existing?.id, parentId)) return "この資産は親に指定できません"
 
-        if (data.tagSettings && data.tagSettings.length > 0 && categoryId) {
-            await prisma.categoryTag.createMany({
-                data: data.tagSettings.map((s) => ({
-                    categoryId: categoryId as number,
-                    tagGroupId: s.groupId,
-                    tagOptionId: s.optionId
-                }))
-            });
-        }
+            if (tagSettings.length > 0) {
+                const options = await tx.tagOption.findMany({
+                    where: {
+                        id: { in: tagSettings.map((s) => s.optionId) },
+                        tagGroup: { userId, key: { not: null } },
+                    },
+                    select: { id: true, tagGroupId: true },
+                })
+                const groupByOption = new Map(options.map((o) => [o.id, o.tagGroupId]))
+                if (tagSettings.some((s) => groupByOption.get(s.optionId) !== s.groupId)) return "選択肢が見つかりません"
+            }
+
+            let categoryId: number
+            if (existing) {
+                categoryId = existing.id
+                await tx.category.updateMany({
+                    where: { id: categoryId, userId },
+                    data: { ...baseData, order: data.order ?? existing.order }
+                })
+                await tx.categoryTag.deleteMany({ where: { categoryId } })
+            } else {
+                const order = own.reduce((max, c) => Math.max(max, c.order), -1) + 1
+                const cat = await tx.category.create({ data: { ...baseData, userId, order } })
+                categoryId = cat.id
+                await tx.asset.create({ data: { categoryId, userId, currentValue: 0 } })
+            }
+
+            if (tagSettings.length > 0) {
+                await tx.categoryTag.createMany({
+                    data: tagSettings.map((s) => ({ categoryId, tagGroupId: s.groupId, tagOptionId: s.optionId }))
+                })
+            }
+            return null
+        })
+        if (error) return { success: false, error }
 
         revalidatePath("/");
         invalidateDashboard(userId);
