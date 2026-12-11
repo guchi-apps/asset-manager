@@ -95,6 +95,16 @@ SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES
 - **本番の権限が文書と食い違っている場合**: 文書（vps）を正としている。本番のGRANTを変えたら、ここも直す
 - **既存データに対する挙動**: 空DBに適用するだけなので、データがある状態での失敗や所要時間は見えない
 
+## Next.jsを上げるとき（#1891）
+
+- **`eslint-config-next` は `16.1.6` に据え置いている。** `16.5.1` は `eslint-plugin-react-hooks ^7.1.0` を要求し、
+  7.1.1 では `react-hooks/set-state-in-effect` などが既存コードを90件指摘して `npm run lint`（CI）が落ちる。
+  `next` と版を揃えるときは、指摘の修正と一緒に行う
+- **`agentRules: false` と `experimental.agentUpgrade: false`（`next.config.mjs`）は外さない。** 16.5の `next dev` は
+  既定で `AGENTS.md` を自動生成・更新し、起動したworktreeに未追跡ファイルが残る
+- `npm audit` の残りのうち `deepmerge-ts`・`effect` は、Prisma 6系の `@prisma/config` が版を固定しているためで、
+  `npm audit fix` では消えない
+
 ## リリースworkflowの新方式対応（#748）
 
 `.github/workflows/release-develop-to-main.yml` は issue-deck の新方式（候補作成 → 公開準備 → 本番反映）の入力
