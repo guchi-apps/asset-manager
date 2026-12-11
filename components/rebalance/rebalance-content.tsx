@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { AlertTriangle, Pencil, RefreshCw, Target } from "lucide-react"
+import { toast } from "sonner"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { DriftTable } from "@/components/rebalance/drift-table"
@@ -59,6 +60,7 @@ export function RebalanceContent({ initialData }: RebalanceContentProps) {
             setData(await getRebalanceData())
         } catch (error) {
             console.error("Failed to refresh rebalance data:", error)
+            toast.error("データの取得に失敗しました")
         } finally {
             setIsRefreshing(false)
         }
