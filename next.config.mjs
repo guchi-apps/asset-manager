@@ -22,7 +22,10 @@ const nextConfig = {
     env: {
         NEXT_PUBLIC_APP_VERSION: version,
     },
+    // `next dev` に AGENTS.md を自動生成・更新させない（エージェント向けのルールは CLAUDE.md で管理する）
+    agentRules: false,
     experimental: {
+        agentUpgrade: false,
         serverActions: {
             // レシート画像（最大5MB）をServer Action経由で受け取るため、既定の1MBでは足りない。
             bodySizeLimit: "8mb",
