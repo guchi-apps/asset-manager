@@ -19,7 +19,8 @@ Asset Manager へ移した。移管元は meisai-lab の develop（受取予定�
 PC・iPadは表、スマホ（`md` 未満）はカードで表示する。
 
 残り枠カード（#1743。`components/furusato/quota-summary-card.tsx`）は、税務確認の残り枠と同じ
-`getTaxYearData` → `computeQuota` で求める。年次控除・手動上書きは反映し、税務確認の試算欄の値（保存されない）は
+`getTaxYearData` → `computeQuota` で求める。画面と下のサーバー間APIは、どちらも `lib/furusato/year.ts` の
+`loadFurusatoYear` で読み込む（#1900。残り枠の求め方を変えるときはここを直す）。年次控除・手動上書きは反映し、税務確認の試算欄の値（保存されない）は
 反映しない。上限額の上書きが無く、見込み年収（年収の上書きがあればその値）が0の年は金額を出さない。
 見込み年収には前年の賞与からの見込みも入るため、その年の記録が無くても金額が出ることがある。
 
