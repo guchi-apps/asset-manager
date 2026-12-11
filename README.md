@@ -165,7 +165,7 @@ npx prisma migrate diff \
 
 ### Google ログイン（ローカル開発）
 
-ログインは Supabase Auth 経由の Google OAuth のみです。ローカル開発でも設定が必要です。初回ログイン時にダミーデータが自動投入されます。
+ログインは Supabase Auth 経由の Google OAuth のみです。ローカル開発でも設定が必要です。新規登録は受け付けないため、ログインするメールの`User`を先にDBへ足します（[docs/auth-account-link.md](docs/auth-account-link.md) の「利用者を増やす」）。
 
 複数アプリで共有の**開発用 Supabase プロジェクト**を使います（本番用プロジェクトとは別。詳細は [m-guchi/vps#42](https://github.com/m-guchi/vps/issues/42) 参照）。
 
