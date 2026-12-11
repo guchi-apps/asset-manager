@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { resolveActiveTab, resolveMainMenu, resolveSectionTabs } from "@/lib/nav-sections"
 
 /** 設定のタブは、モーダルにせず全画面で開く（Issue #1076。モーダルは歯車からだけ） */
-function TabLink({ href, ...props }: React.ComponentProps<typeof Link>) {
+export function TabLink({ href, ...props }: React.ComponentProps<typeof Link>) {
     return href.toString().endsWith("/settings") ? <a href={href.toString()} {...props} /> : <Link href={href} {...props} />
 }
 
