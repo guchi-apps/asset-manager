@@ -23,7 +23,7 @@ DB上の`User.supabaseUserId`で確認する。
    `supabaseUserId`を付け替える。`User.id`・資産・取引・連携は変更しない
    - 根拠にするのは `user.identities[]` のうち `provider === "google"` かつ `identity_data.email_verified === true`
      のメールと、Supabase側の `email_confirmed_at`。`user_metadata` は本人が `updateUser()` で書き換えられるので使わない
-3. どちらも無ければ**何も作らず拒否**する（`not_registered`。下の「利用者を増やす」）
+3. どちらも無ければ、StatusHubで許可済みで確認済みメールのときだけ**作成**し、それ以外は拒否する（`not_registered`）
 
 付け替えは `updateMany({ where: { id, supabaseUserId: 旧値 } })` の条件付き更新で行い、同時に別のリクエストが
 書き換えた場合や一意制約違反（P2002）は読み直して最大3回まで判定し直す。確定できない（`conflict`）・
@@ -35,21 +35,31 @@ Supabaseユーザーの削除・全アプリのセッション破棄・User削�
 `isAuthUnreachable` で「今は確認できない」と判定し、middlewareは503、コールバックは `error=unreachable` を返す。
 古いrefresh token（400）はセッション無効として扱い、再ログインへ進める。
 
-## 新規登録は受け付けない（Issue #1890）
+## 利用の許可はStatusHubの共通アクセス設定で決める（Issue #1937）
 
-Supabaseは他のアプリと共有しているため、未知のメールの`User`を自動で作ると、Googleアカウントを持つ誰でも
-ログインしてAIを使う機能を呼べ、API料金を発生させられる。AIを呼ぶアクションはどれも`User`が解決できることを
-条件にしている（`lib/auth.ts` の `getCurrentUserId`）ので、作成経路をなくすことで利用者を限っている。
-`User`を作るのは開発専用の `/api/dev/login` と `scripts/seed-dev-db.ts` だけ。
+ログインできる人・できなくなる人は、StatusHub（`/admin/access`）の共通アクセス設定で管理する。
+アプリは StatusHub の判定API（`POST /api/access/v1/decision`）へ、サーバーが検証した `sub`・メール・`emailVerified` を送る
+（`lib/access/`。`emailVerified` は上の `verifiedProviderEmail` で決め、`user_metadata` は使わない）。
 
-### 利用者を増やす（新しい環境の1人目を含む）
+- 判定は30秒キャッシュ。取得できないときは直前の判定を5分まで使い、超える・一度も判定できていないときは**拒否**（旧い許可リストへのフォールバックは無い）
+- 判定する場所: ログイン（`/auth/callback`・`/auth/native/consume`・`/auth/account-link` が共通の `linkAuthenticatedUser`）、
+  ログイン済みの毎リクエスト（`middleware.ts`）、server action・API の入口（`lib/auth.ts`）。
+  取り消された利用者は `/auth/access-denied` でこのアプリのセッションだけ破棄され、`/login?error=account_link` へ戻る
+- 許可された利用者の `User` が無ければ、初回ログインで自動作成する（確認済みメールのときだけ）。許可の無い人には作らない
+  （共有Supabaseで誰でもAIを使う機能を呼べてしまうのを防ぐ #1890 の趣旨は、許可の判定に置き換わっている）
+- 機械向けのBearer API・開発専用ログイン（`/api/dev/login`）は対象外
+- トークンは issue-deck の共有トークン `ASSET_MANAGER_ACCESS_APP_TOKEN`（StatusHubの「トークン発行」で自動登録）を実行時に読む。
+  ローカルでは `ACCESS_APP_TOKEN` で代替できる。5分以内ごとのハートビートは `instrumentation.ts`
 
-`User`の行を、Googleアカウントのメールと`supabaseUserId = NULL`で手で足す。次のGoogleログインで
-上の規則2により紐付く。
+### 本番へ出す前の手順（先にやらないと反映と同時に全員が拒否される）
 
-```sql
-INSERT INTO `User` (`id`, `email`) VALUES (UUID(), '<Googleアカウントのメール>');
-```
+1. StatusHub の管理画面「アプリ」で `asset-manager`（権限は `member`）を登録し、「トークン発行」を押す
+2. 現在の利用者を `scripts/access-migrate.mjs import asset-manager member`（StatusHubのサーバー上）で取り込み、`diff` の欠落が0であることを確かめる
+3. デプロイ後、管理画面で「反映済み」になり、許可・取り消しが実機で効くことを確かめる
+
+### 利用者を増やす・外す
+
+StatusHub でそのメールに `asset-manager` の権限を付ける（外すときは取り消す）。`User` の行を手で足す必要は無い。
 
 ## 管理された復旧（`error=account_link` が出続ける場合）
 

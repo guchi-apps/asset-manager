@@ -1,6 +1,7 @@
 import type { User } from "@supabase/supabase-js"
 import { cookies } from "next/headers"
 
+import { toAccessSubject, decideAccess } from "@/lib/access/client"
 import { resolveAccountLink, type AccountLinkResult } from "@/lib/account-link"
 import { createPrismaAccountLinkStore } from "@/lib/account-link-store"
 import { signOutLocal, type SignOutClient } from "@/lib/sign-out"
@@ -10,8 +11,17 @@ import { signOutLocal, type SignOutClient } from "@/lib/sign-out"
  * ログには段階と結果だけを出し、メール・ID・トークンは出さない。
  */
 export async function linkAuthenticatedUser(user: User): Promise<AccountLinkResult> {
-    const result = await resolveAccountLink(createPrismaAccountLinkStore(), user)
-    if (result.kind === "relinked") {
+    // StatusHubで許可されていなければ、Userの作成・付け替えには進まない（Issue #1937）
+    const access = await decideAccess(toAccessSubject(user))
+    if (!access.allowed) {
+        const rejected: AccountLinkResult = { kind: "rejected", reason: "access_denied" }
+        console.warn(`[auth] Userへ紐付けませんでした: reason=${rejected.reason} (${access.reason ?? "denied"})`)
+        return rejected
+    }
+    const result = await resolveAccountLink(createPrismaAccountLinkStore(), user, { allowCreate: true })
+    if (result.kind === "created") {
+        console.info("[auth] StatusHubで許可された利用者のUserを作成しました")
+    } else if (result.kind === "relinked") {
         console.info(
             `[auth] 既存のUserを現在のSupabaseユーザーへ紐付けました（以前のID: ${result.replacedPreviousId ? "あり" : "なし"}）`
         )

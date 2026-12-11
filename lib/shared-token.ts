@@ -101,6 +101,11 @@ export async function getSharedToken(name: string): Promise<string | null> {
     return result.value
 }
 
+/** キャッシュを捨てる。再発行で古い値が失効したとき、次の取得で読み直させる。 */
+export function forgetSharedToken(name: string): void {
+    caches.delete(name)
+}
+
 /** 共有トークンを優先し、取れなければ環境変数の値を返す。どちらも無ければ undefined。 */
 export async function getSharedTokenOrEnv(name: string, envValue: string | undefined): Promise<string | undefined> {
     return (await getSharedToken(name)) ?? (envValue || undefined)
