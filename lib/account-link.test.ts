@@ -16,7 +16,7 @@ function uniqueError() {
 
 /** メモリ上のUserテーブル。supabaseUserIdの一意制約を再現する */
 function memoryStore(rows: AccountLinkUserRow[]) {
-    const calls = { relink: 0 }
+    const calls = { relink: 0, create: 0 }
     const store: AccountLinkStore = {
         async findBySupabaseUserId(id) {
             return rows.find((row) => row.supabaseUserId === id) ?? null
@@ -31,6 +31,13 @@ function memoryStore(rows: AccountLinkUserRow[]) {
             if (!row) return false
             row.supabaseUserId = next
             return true
+        },
+        async create(email, supabaseUserId) {
+            calls.create++
+            if (rows.some((row) => row.email === email || row.supabaseUserId === supabaseUserId)) throw uniqueError()
+            const row = { id: `user-${rows.length + 1}`, email, supabaseUserId }
+            rows.push(row)
+            return row
         },
     }
     return { store, rows, calls }
@@ -59,6 +66,21 @@ describe("resolveAccountLink", () => {
         assert.deepEqual(result, { kind: "rejected", reason: "not_registered" })
         assert.deepEqual(rows, [{ id: "user-1", email: "other@example.com", supabaseUserId: "auth-other" }])
         assert.equal(calls.relink, 0)
+    })
+
+    it("StatusHubで許可済み（allowCreate）なら、Userが無くても確認済みメールで作る", async () => {
+        const { store, rows } = memoryStore([])
+        const result = await resolveAccountLink(store, googleUser(), { allowCreate: true })
+        assert.deepEqual(result, { kind: "created", userId: "user-1" })
+        assert.deepEqual(rows, [{ id: "user-1", email: "owner@example.com", supabaseUserId: "auth-new" }])
+    })
+
+    it("allowCreateでも、プロバイダが確認していないメールではUserを作らない", async () => {
+        const { store, rows, calls } = memoryStore([])
+        const result = await resolveAccountLink(store, googleUser({ identities: [] }), { allowCreate: true })
+        assert.deepEqual(result, { kind: "rejected", reason: "unverified" })
+        assert.equal(calls.create, 0)
+        assert.deepEqual(rows, [])
     })
 
     it("ID不一致: 旧IDが残っていても、確認済みメールならUser.idを保って付け替える", async () => {

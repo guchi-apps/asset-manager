@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createProxyClient } from "@/lib/supabase/proxy"
 import { isPublicPath, isSalaryAgentPath } from "@/lib/public-paths"
 import { isAuthUnreachable } from "@/lib/auth-errors"
+import { decideAccess, isAccessUnavailable, toAccessSubject } from "@/lib/access/client"
 import { isMeisaiCutoverComplete, isMeisaiGatedPath } from "@/lib/meisai-cutover"
 import { DEV_AUTH_COOKIE_NAME, hasSupabaseAuthConfig, isDevAuthRequest } from "@/lib/dev-auth"
 
@@ -107,6 +108,20 @@ export default async function middleware(request: NextRequest) {
             return serviceUnavailable()
         }
         return redirectToLogin(request, getResponse())
+    }
+
+    // StatusHubの共通アクセス設定で取り消された利用者には、ログイン済みでも使わせない（Issue #1937）。
+    // セッションを残すと/login⇄/の往復になるため、このアプリのセッションを破棄するルートへ送る。
+    const access = await decideAccess(toAccessSubject(user))
+    // StatusHubの一時障害（取得不能・stale切れ）では、ログイン済みの全員をログアウトさせず503で止める。
+    // セッションを破棄するのは、許可なし・取り消しという明示的な拒否のときだけ。
+    if (isAccessUnavailable(access)) {
+        return serviceUnavailable()
+    }
+    if (!access.allowed) {
+        const response = NextResponse.redirect(new URL("/auth/access-denied", request.url))
+        getResponse().cookies.getAll().forEach((cookie) => response.cookies.set(cookie))
+        return response
     }
 
     return attachPathHeader(getResponse(), pathname)

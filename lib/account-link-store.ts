@@ -15,5 +15,7 @@ export function createPrismaAccountLinkStore(): AccountLinkStore {
             })
             return count === 1
         },
+        create: (email, supabaseUserId) =>
+            prisma.user.create({ data: { email, supabaseUserId, emailVerified: new Date() }, select }),
     }
 }
