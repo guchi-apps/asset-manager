@@ -298,7 +298,7 @@ npm run build:local
 |---------|------|------|
 | organization の共通値 | `SERVER_HOST`・`SERVER_USERNAME`・`SERVER_SSH_PORT`（SSH 接続先）・`SHARED_DB_*`（共有 MariaDB）・`SUPABASE_*` | 他アプリと共有。このリポジトリでの設定は不要 |
 | このリポジトリの secret | `SSH_PRIVATE_KEY`（このアプリ専用のデプロイ鍵）・`DB_NAME`・`DISCORD_ALERT_WEBHOOK_URL` | ログでマスクされる。`TARGET_DIR` は gate 移行（#754）で使わなくなった（撤去は移行を確かめてから） |
-| このリポジトリの variable | `NEXT_PUBLIC_GA_ID` | クライアントバンドルに埋め込まれる公開値 |
+| このリポジトリの variable | `MEISAI_LAB_CUTOVER` | 画面の公開を切り替えるフラグ。1Password には置かず手で設定する |
 
 ワークフローのジョブに書く `env:` ブロックは、対応表から `scripts/generate-workflow-env-block.sh` で生成できます。
 
@@ -311,7 +311,6 @@ npm run build:local
 | フィールド名 | 内容 | 環境変数 |
 |-------------|------|----------|
 | `db-name` | 本番用データベース名 | `DB_NAME`（デプロイ時に `DATABASE_URL` を組み立て） |
-| `ga-id` | Google Analytics 測定 ID | `NEXT_PUBLIC_GA_ID` |
 | `target-dir` | デプロイ先ディレクトリ（**gate 移行（#754）で deploy.yml からは使わなくなった**。置き場は gate が `/home/github-user/apps/asset-manager` に固定する。`diag-cron.yml` がまだ参照する） | 例: `/home/github-user/apps/asset-manager` |
 
 異常時のDiscord通知の Webhook URL（`DISCORD_ALERT_WEBHOOK_URL`）は全リポジトリ共通の 1 本で、このアイテムではなく `op://apps/Notify/alert-webhook-url` を正とします（#767）。送るのは対応が要る異常（Zaim自動取得・積立の自動登録の失敗）だけで、成功・通常ログインは通知しません。CI・デプロイ・リリースの結果通知は、通知先だった Signaly の廃止（#807）で行わなくなりました。
@@ -392,7 +391,6 @@ GitHub の Actions タブ（および issue-deck の画面）からは `Sync sec
 | `DATABASE_URL` | `SHARED_DB_*`（org secret）+ `DB_NAME`（repo secret） | `DB` の `db-*` + `AssetManager` の `db-name` から自動生成 |
 | `NEXT_PUBLIC_SUPABASE_URL` | `SUPABASE_PROJECT_URL`（org variable） | `Supabase` の `project-url` |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `SUPABASE_PUBLISHABLE_KEY`（org variable） | `Supabase` の `publishable-key` |
-| `NEXT_PUBLIC_GA_ID` | `NEXT_PUBLIC_GA_ID`（repo variable） | `AssetManager` の `ga-id` |
 | `DISCORD_ALERT_WEBHOOK_URL` | `DISCORD_ALERT_WEBHOOK_URL`（repo secret） | `Notify` の `alert-webhook-url`（全リポジトリ共通） |
 
 

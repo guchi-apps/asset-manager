@@ -32,14 +32,12 @@ export const metadata: Metadata = {
 };
 
 import { Toaster } from "@/components/ui/sonner";
-import { GoogleAnalytics } from "@next/third-parties/google";
 
 export default async function RootLayout({
     children,
 }: Readonly<{
     children: React.ReactNode;
 }>) {
-    const gaId = process.env.NEXT_PUBLIC_GA_ID;
     const pathname = (await headers()).get("x-pathname") ?? "";
     const currentUser = shouldSkipServerSession(pathname) ? null : await getCurrentUser();
 
@@ -54,7 +52,6 @@ export default async function RootLayout({
     return (
         <html lang="ja" suppressHydrationWarning>
             <body className={`${inter.className} antialiased bg-background text-foreground`}>
-                {gaId && <GoogleAnalytics gaId={gaId} />}
                 <UserProvider initialUser={currentUser}>
                     <ThemeProvider
                         attribute="class"
