@@ -3,37 +3,20 @@ import { cookies } from "next/headers"
 
 import { resolveAccountLink, type AccountLinkResult } from "@/lib/account-link"
 import { createPrismaAccountLinkStore } from "@/lib/account-link-store"
-import { seedDummyData } from "@/lib/db/seed"
 import { signOutLocal, type SignOutClient } from "@/lib/sign-out"
-
-function metadataString(user: User, key: string): string | null {
-    const value = user.user_metadata?.[key]
-    return typeof value === "string" ? value : null
-}
-
-export function displayName(user: User): string | null {
-    return metadataString(user, "full_name") ?? metadataString(user, "name")
-}
 
 /**
  * ログイン済みのSupabaseユーザーをUserへ対応付ける（コールバックと/auth/account-linkの共通処理）。
  * ログには段階と結果だけを出し、メール・ID・トークンは出さない。
  */
 export async function linkAuthenticatedUser(user: User): Promise<AccountLinkResult> {
-    // name・imageは新規作成時の表示用の初期値にだけ使う（本人確認の根拠にはしない）
-    const store = createPrismaAccountLinkStore({
-        name: displayName(user),
-        image: metadataString(user, "avatar_url"),
-    })
-    const result = await resolveAccountLink(store, user)
-    if (result.kind === "created") {
-        await seedDummyData(result.userId)
-    } else if (result.kind === "relinked") {
+    const result = await resolveAccountLink(createPrismaAccountLinkStore(), user)
+    if (result.kind === "relinked") {
         console.info(
             `[auth] 既存のUserを現在のSupabaseユーザーへ紐付けました（以前のID: ${result.replacedPreviousId ? "あり" : "なし"}）`
         )
     } else if (result.kind === "rejected") {
-        console.warn(`[auth] 既存のUserへ紐付けませんでした: reason=${result.reason}`)
+        console.warn(`[auth] Userへ紐付けませんでした: reason=${result.reason}`)
     }
     return result
 }

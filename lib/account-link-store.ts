@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma"
 const select = { id: true, email: true, supabaseUserId: true } as const
 
 /** resolveAccountLinkのPrisma実装。付け替えはsupabaseUserIdの値を条件にした更新で行う */
-export function createPrismaAccountLinkStore(profile: { name: string | null; image: string | null }): AccountLinkStore {
+export function createPrismaAccountLinkStore(): AccountLinkStore {
     return {
         findBySupabaseUserId: (supabaseUserId) => prisma.user.findUnique({ where: { supabaseUserId }, select }),
         findByEmail: (email) => prisma.user.findUnique({ where: { email }, select }),
@@ -15,7 +15,5 @@ export function createPrismaAccountLinkStore(profile: { name: string | null; ima
             })
             return count === 1
         },
-        create: ({ email, supabaseUserId }) =>
-            prisma.user.create({ data: { email, supabaseUserId, ...profile }, select }),
     }
 }

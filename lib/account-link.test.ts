@@ -14,9 +14,9 @@ function uniqueError() {
     return Object.assign(new Error("Unique constraint failed"), { code: "P2002" })
 }
 
-/** メモリ上のUserテーブル。email・supabaseUserIdの一意制約を再現する */
+/** メモリ上のUserテーブル。supabaseUserIdの一意制約を再現する */
 function memoryStore(rows: AccountLinkUserRow[]) {
-    const calls = { relink: 0, create: 0 }
+    const calls = { relink: 0 }
     const store: AccountLinkStore = {
         async findBySupabaseUserId(id) {
             return rows.find((row) => row.supabaseUserId === id) ?? null
@@ -31,15 +31,6 @@ function memoryStore(rows: AccountLinkUserRow[]) {
             if (!row) return false
             row.supabaseUserId = next
             return true
-        },
-        async create({ email, supabaseUserId }) {
-            calls.create++
-            if (rows.some((row) => row.email?.toLowerCase() === email.toLowerCase() || row.supabaseUserId === supabaseUserId)) {
-                throw uniqueError()
-            }
-            const row = { id: `user-${rows.length + 1}`, email, supabaseUserId }
-            rows.push(row)
-            return row
         },
     }
     return { store, rows, calls }
@@ -59,22 +50,22 @@ describe("resolveAccountLink", () => {
     it("通常ログイン: supabaseUserIdで見つかればそのまま使う", async () => {
         const { store, calls } = memoryStore([{ id: "user-1", email: "owner@example.com", supabaseUserId: "auth-new" }])
         assert.deepEqual(await resolveAccountLink(store, googleUser()), { kind: "linked", userId: "user-1" })
-        assert.equal(calls.relink + calls.create, 0)
+        assert.equal(calls.relink, 0)
     })
 
-    it("新規登録: 同じメールのUserが無ければ作成する", async () => {
-        const { store, rows } = memoryStore([{ id: "user-1", email: "other@example.com", supabaseUserId: "auth-other" }])
+    it("新規登録は受け付けない: 同じメールのUserが無ければ作らずに拒否する", async () => {
+        const { store, rows, calls } = memoryStore([{ id: "user-1", email: "other@example.com", supabaseUserId: "auth-other" }])
         const result = await resolveAccountLink(store, googleUser())
-        assert.deepEqual(result, { kind: "created", userId: "user-2" })
-        assert.equal(rows.length, 2)
+        assert.deepEqual(result, { kind: "rejected", reason: "not_registered" })
+        assert.deepEqual(rows, [{ id: "user-1", email: "other@example.com", supabaseUserId: "auth-other" }])
+        assert.equal(calls.relink, 0)
     })
 
     it("ID不一致: 旧IDが残っていても、確認済みメールならUser.idを保って付け替える", async () => {
-        const { store, rows, calls } = memoryStore([{ id: "user-1", email: "owner@example.com", supabaseUserId: "auth-old" }])
+        const { store, rows } = memoryStore([{ id: "user-1", email: "owner@example.com", supabaseUserId: "auth-old" }])
         const result = await resolveAccountLink(store, googleUser())
         assert.deepEqual(result, { kind: "relinked", userId: "user-1", replacedPreviousId: true })
         assert.deepEqual(rows, [{ id: "user-1", email: "owner@example.com", supabaseUserId: "auth-new" }])
-        assert.equal(calls.create, 0)
     })
 
     it("NextAuthからの移行で未紐付けのUserも、確認済みメールなら紐付ける", async () => {
@@ -105,7 +96,7 @@ describe("resolveAccountLink", () => {
             const result = await resolveAccountLink(store, googleUser(overrides))
             assert.deepEqual(result, { kind: "rejected", reason: "unverified" })
             assert.equal(rows[0].supabaseUserId, "auth-old")
-            assert.equal(calls.relink + calls.create, 0)
+            assert.equal(calls.relink, 0)
         })
     }
 
@@ -136,17 +127,6 @@ describe("resolveAccountLink", () => {
         }
         assert.deepEqual(await resolveAccountLink(store, googleUser()), { kind: "rejected", reason: "conflict" })
         assert.notEqual(rows[0].supabaseUserId, "auth-new")
-    })
-
-    it("競合: 新規作成が同時に走って一意制約に当たったら、読み直して作成済みのUserを使う", async () => {
-        const { store, rows } = memoryStore([])
-        const original = store.create
-        store.create = async (input) => {
-            await original(input) // 先に別のリクエストが作成した
-            return original(input)
-        }
-        assert.deepEqual(await resolveAccountLink(store, googleUser()), { kind: "linked", userId: "user-1" })
-        assert.equal(rows.length, 1)
     })
 
     it("保存失敗: 一意制約違反以外のDBエラーはそのまま投げ、Userを変更しない", async () => {
