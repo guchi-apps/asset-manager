@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { selectCertificatesToRevoke, serialsFromPem } from "./asc-api.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "asc-test-"));
-function makeCert(name, serialHex, days) {
+function makeCert(name, serialHex) {
   const key = join(dir, `${name}.key`);
   const crt = join(dir, `${name}.crt`);
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-subj", "/CN=t", "-days", "30", "-set_serial", `0x${serialHex}`], { stdio: "ignore" });
