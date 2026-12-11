@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils"
 /** 長押しとみなすまでの時間 */
 const LONG_PRESS_MS = 500
 /** これ以上指が動いたら、スクロールやスワイプとみなして長押しにしない */
-const MOVE_TOLERANCE_PX = 10
+const MOVE_TOLERANCE_PX = 8
 
 const ITEM_ICONS: Record<string, LucideIcon> = {
     "/ledger?tab=accounts": Landmark,
