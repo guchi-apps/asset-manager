@@ -103,6 +103,21 @@ export const CreateFurusatoDonationSchema = donationFields.superRefine((value, c
 })
 export type CreateFurusatoDonation = z.infer<typeof CreateFurusatoDonationSchema>
 
+const SOURCE_KEY_MESSAGE = "sourceKey は1〜191文字の文字列で指定してください"
+/**
+ * サーバー間APIだけが受ける冪等キー（#1897）。画面のフォーム・更新では受けないので、寄付の項目とは分ける。
+ * 省略・null はキー無し。空文字は指定の誤りとして弾く（キーを付けたつもりで重複を防げない状態にしない）。
+ */
+export const DonationSourceKeySchema = z.object({
+    sourceKey: z
+        .string(SOURCE_KEY_MESSAGE)
+        .trim()
+        .min(1, SOURCE_KEY_MESSAGE)
+        .max(191, SOURCE_KEY_MESSAGE)
+        .nullish()
+        .transform((value) => value ?? null),
+})
+
 /** 更新は送られてきた項目だけを変える。組み合わせの検証は保存済みの値で埋めてから service が行う */
 export const UpdateFurusatoDonationSchema = donationFields.partial()
 export type UpdateFurusatoDonation = z.infer<typeof UpdateFurusatoDonationSchema>

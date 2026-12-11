@@ -1201,9 +1201,12 @@ model FurusatoDonation {
   updatedAt         DateTime  @updatedAt
   /// 論理削除
   deletedAt         DateTime?
+  /// サーバー間APIの冪等キー（#1897）。画面から登録した寄付は null
+  sourceKey         String?   @db.VarChar(191)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, sourceKey])
   @@index([userId, year])
   @@index([userId, donatedAt])
   @@index([userId, deletedAt])

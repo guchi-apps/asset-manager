@@ -3,10 +3,12 @@
 // 認証・対象ユーザーは `/api/subscriptions` と同じ。判定・組み立ては依存を注入して書き、
 // `app/api/furusato/**` のルートは本物の依存（DB・Supabase非依存の認証）を渡すだけにしてある。
 // 税額の計算はここでは持たず、画面（`/furusato`）と同じ `getTaxYearData` → `computeQuota` の結果を整形して返す。
+import type { CreateDonationData } from "@/lib/furusato/service"
 import type { FurusatoSummary } from "@/lib/furusato/summary"
 import { toDateInputValue, type FurusatoActionResult } from "@/lib/furusato/types"
 import {
     CreateFurusatoDonationSchema,
+    DonationSourceKeySchema,
     describeValidationError,
     parseDateInput,
     type CreateFurusatoDonation,
@@ -45,8 +47,9 @@ export type FurusatoApiDeps = {
     loadYear: (userId: string, year: number) => Promise<FurusatoYearData>
     createDonation: (
         userId: string,
-        input: CreateFurusatoDonation
-    ) => Promise<FurusatoActionResult<{ id: string; year: number }>>
+        input: CreateFurusatoDonation,
+        sourceKey: string | null
+    ) => Promise<FurusatoActionResult<CreateDonationData>>
     /** 登録した寄付を読み直す（応答の形を一覧の1件と揃えるため） */
     findDonation: (userId: string, id: string) => Promise<DonationRow | null>
     revalidate: () => void
@@ -161,33 +164,51 @@ export async function handleCreateDonation(readBody: () => Promise<unknown>, dep
     // スキーマの superRefine に入っている
     const parsed = CreateFurusatoDonationSchema.safeParse(body)
     if (!parsed.success) return badRequest(describeValidationError(parsed.error))
+    const key = DonationSourceKeySchema.safeParse(body)
+    if (!key.success) return badRequest(describeValidationError(key.error))
 
     const closed = deps.closedMessage()
     if (closed) return { status: 503, body: { status: "error", reason: closed } }
 
-    let id: string
+    let saved: CreateDonationData
     try {
-        const result = await deps.createDonation(user.id, parsed.data)
+        const result = await deps.createDonation(user.id, parsed.data, key.data.sourceKey)
         if (!result.success) return badRequest(result.error)
-        id = result.data.id
+        saved = result.data
     } catch (error) {
         console.error("[furusato] 寄付の登録に失敗しました", error)
         return { status: 500, body: { status: "error", reason: "寄付を登録できませんでした" } }
     }
 
-    // ここから先は保存済み。失敗を返すと呼び出し側が未登録と判断して送り直すため、必ず201を返す
-    try {
-        deps.revalidate()
-    } catch (error) {
-        console.error("[furusato] 登録後の再検証に失敗しました", error)
+    if (saved.result === "deleted") {
+        return {
+            status: 409,
+            body: {
+                status: "error",
+                reason: "同じ sourceKey の寄付は削除済みのため登録していません。登録し直すなら画面（/furusato）から行うか、別の sourceKey で送ってください",
+            },
+        }
+    }
+
+    // ここから先は保存済み。失敗を返すと呼び出し側が未登録と判断して送り直すため、必ず成功を返す
+    if (saved.result === "created") {
+        try {
+            deps.revalidate()
+        } catch (error) {
+            console.error("[furusato] 登録後の再検証に失敗しました", error)
+        }
     }
     let row: DonationRow | null = null
     try {
-        row = await deps.findDonation(user.id, id)
+        row = await deps.findDonation(user.id, saved.id)
     } catch (error) {
         console.error("[furusato] 登録した寄付の読み直しに失敗しました", error)
     }
-    return { status: 201, body: { status: "ok", donation: toDonationJson(row ?? toSavedRow(id, parsed.data)) } }
+    // 送り直し（unchanged）で読み直せないときも入力から組み立てる。画面で直した値とは違いうる
+    return {
+        status: saved.result === "created" ? 201 : 200,
+        body: { status: "ok", result: saved.result, donation: toDonationJson(row ?? toSavedRow(saved.id, parsed.data)) },
+    }
 }
 
 /** 読み直せないときの応答用。`createDonation` が保存する値を入力から組み立てる */
