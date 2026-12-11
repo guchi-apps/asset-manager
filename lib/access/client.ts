@@ -1,4 +1,5 @@
 import {
+    DENY,
     createAccessClient,
     parseAccessResponse,
     type AccessDecision,
@@ -78,6 +79,11 @@ export function toAccessSubject(user: AccountLinkAuthUser): AccessSubject {
 
 export async function decideAccess(subject: AccessSubject): Promise<AccessDecision> {
     return client().decide(subject)
+}
+
+/** 判定を取得できず（stale切れ・未判定を含む）拒否した場合。明示的な拒否（許可なし・取り消し）とは区別する。 */
+export function isAccessUnavailable(decision: AccessDecision): boolean {
+    return !decision.allowed && decision.reason === DENY.reason
 }
 
 export async function isUserAllowed(user: AccountLinkAuthUser | null | undefined): Promise<boolean> {
