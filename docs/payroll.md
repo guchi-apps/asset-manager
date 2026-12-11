@@ -98,7 +98,7 @@ AIDE/MCPが、本人が指定した1件の給与明細PDF（メール添付）�
 - 登録先は環境変数 `SALARY_AGENT_USER_EMAIL`（1件）のユーザーに固定。リクエストから userId は受け取らない。
   未設定・該当なしは 503 `owner_not_configured`
 - 明細ラボからの切替（`MEISAI_LAB_CUTOVER=1`）前は、他の給与の画面と同じく 404
-- `/api/salaries/agent/` 配下はセッション検証から外している（`lib/public-paths.ts`）。守りは route 側のBearerだけ
+- `/api/salaries/agent/` の上の4本はセッション検証から外している（`lib/public-paths.ts`）。接頭辞では外さないため、ルートを足すときは1本ずつ登録する（#1899）。守りは route 側のBearerだけ
 
 ### 送るもの
 

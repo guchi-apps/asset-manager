@@ -15,13 +15,44 @@ test("公開経路に足したのは /api/app-version だけで、似たパス�
     assert.equal(isPublicPath("/"), false)
 })
 
-test("給与明細の代理登録API（/api/salaries/agent/ 配下）だけをセッション検証から外す", () => {
+test("給与明細の代理登録APIの実在するルートだけをセッション検証から外す", () => {
+    const id = "cmf0a1b2c0000abcd1234efgh"
     assert.equal(isPublicPath("/api/salaries/agent/preview"), true)
     assert.equal(isPublicPath("/api/salaries/agent/commit"), true)
-    assert.equal(isPublicPath("/api/salaries/agent/abc"), true)
+    assert.equal(isPublicPath(`/api/salaries/agent/${id}`), true)
+    assert.equal(isPublicPath(`/api/salaries/agent/approvals/${id}`), true)
     assert.equal(isPublicPath("/api/salaries/import-pdf"), false)
     assert.equal(isPublicPath("/api/salaries/agent"), false)
     assert.equal(isPublicPath("/salaries/new"), false)
+})
+
+test("定期払いのサーバー間APIは、数値IDの編集と料金追加だけを公開する", () => {
+    assert.equal(isPublicPath("/api/subscriptions"), true)
+    assert.equal(isPublicPath("/api/subscriptions/12"), true)
+    assert.equal(isPublicPath("/api/subscriptions/12/prices"), true)
+})
+
+test("公開APIの配下の未知のパスは公開にならない", () => {
+    const id = "cmf0a1b2c0000abcd1234efgh"
+    for (const path of [
+        "/api/subscriptions/export",
+        "/api/subscriptions/12/export",
+        "/api/subscriptions/12/prices/3",
+        "/api/salaries/agent/export",
+        `/api/salaries/agent/${id}/export`,
+        "/api/salaries/agent/approvals",
+        `/api/salaries/agent/approvals/${id}/export`,
+        "/api/salaries/agent/preview/export",
+        "/api/furusato/export",
+        "/api/furusato/donations/12",
+        "/auth/native/export",
+        "/auth/callback/export",
+        "/auth/account-link",
+        "/terms/export",
+        "/privacy-settings",
+    ]) {
+        assert.equal(isPublicPath(path), false, path)
+    }
 })
 
 test("APP_COMMIT_SHA があれば sha として返す", () => {
@@ -38,13 +69,14 @@ test("version は package.json の値", () => {
     assert.match(APP_VERSION, /^\d+\.\d+\.\d+/)
 })
 
-test("iOSアプリのログイン引き継ぎ（/auth/native/ 配下）は未ログインで呼べる", () => {
-    assert.equal(isPublicPath("/auth/native/start"), true)
-    assert.equal(isPublicPath("/auth/native/consume"), true)
+test("ログイン・規約と、iOSアプリのログイン引き継ぎは未ログインで呼べる", () => {
+    for (const path of ["/auth/callback", "/auth/native/start", "/auth/native/consume", "/terms", "/privacy"]) {
+        assert.equal(isPublicPath(path), true, path)
+    }
     assert.equal(isPublicPath("/auth/nativex"), false)
 })
 
-test("ふるさと納税のサーバー間API（/api/furusato と配下）だけをセッション検証から外す", () => {
+test("ふるさと納税のサーバー間API（/api/furusato と寄付の登録）だけをセッション検証から外す", () => {
     assert.equal(isPublicPath("/api/furusato"), true)
     assert.equal(isPublicPath("/api/furusato/donations"), true)
     assert.equal(isPublicPath("/furusato"), false)

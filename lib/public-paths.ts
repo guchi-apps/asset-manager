@@ -1,23 +1,27 @@
-const PUBLIC_PATH_PREFIXES = [
-    "/auth/callback",
-    // iOSアプリの認証シート（Cookie無し）とログイン前のWKWebViewから呼ばれる（Issue #1106）。
-    "/auth/native/",
-    "/auth/verify",
-    "/auth/reset-password",
-    "/auth/confirm-email-change",
-    "/auth/confirm-password-change",
-    "/terms",
-    "/privacy",
-    // AIDE が料金履歴を追加する動的 API。個別の Bearer 認証は route 側で行う。
-    "/api/subscriptions/",
-    // AIDE が給与明細を代理登録するAPI（Issue #791）。給与専用のBearer認証は route 側で行う。
-    "/api/salaries/agent/",
-    // AIDE がふるさと納税の寄付を登録するAPI（Issue #1877）。Bearer認証は route 側で行う。
-    "/api/furusato/",
+// 接頭辞では外さない。配下にセッション前提のルートを足したときに、黙って認証の外へ出るため（Issue #1899）。
+// 公開にするルートは1本ずつ、固定のパスは PUBLIC_PATHS、IDを含むパスは PUBLIC_PATH_PATTERNS に足す。
+const PUBLIC_PATH_PATTERNS = [
+    // AIDE が定期払いを編集し、料金履歴を追加するAPI。個別の Bearer 認証は route 側で行う。
+    /^\/api\/subscriptions\/\d+(\/prices)?$/,
+    // AIDE が給与明細を代理登録するAPI（Issue #791）の、登録結果と承認状態の読み取り。IDは cuid で、
+    // 形式を絞らないと同じ階層に足した別のルートまで公開になる。給与専用のBearer認証は route 側で行う。
+    /^\/api\/salaries\/agent\/c[a-z0-9]{24}$/,
+    /^\/api\/salaries\/agent\/approvals\/c[a-z0-9]{24}$/,
 ]
 
 const PUBLIC_PATHS = new Set([
     "/login",
+    "/auth/callback",
+    // iOSアプリの認証シート（Cookie無し）とログイン前のWKWebViewから呼ばれる（Issue #1106）。
+    "/auth/native/start",
+    "/auth/native/consume",
+    "/terms",
+    "/privacy",
+    // AIDE が給与明細を代理登録するAPI（Issue #791）。給与専用のBearer認証は route 側で行う。
+    "/api/salaries/agent/preview",
+    "/api/salaries/agent/commit",
+    // AIDE がふるさと納税の寄付を登録するAPI（Issue #1877）。Bearer認証は route 側で行う。
+    "/api/furusato/donations",
     // cron等から呼ぶ同期API。セッションではなく ZAIM_SYNC_SECRET のBearer認証で保護する。
     "/api/zaim/sync",
     // ChatGPT/AIDEから呼ぶ請求情報取込API。同じ自動実行用Bearer認証で保護する。
@@ -51,7 +55,7 @@ const SESSION_SKIP_PREFIXES = ["/auth/"]
 export function isPublicPath(pathname: string): boolean {
     if (PUBLIC_PATHS.has(pathname)) return true
     if (pathname.match(/\.(svg|png|jpg|jpeg|gif|webp|ico|woff|woff2|ttf|eot)$/)) return true
-    return PUBLIC_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+    return PUBLIC_PATH_PATTERNS.some((pattern) => pattern.test(pathname))
 }
 
 export function shouldSkipServerSession(pathname: string): boolean {
