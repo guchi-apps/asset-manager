@@ -45,6 +45,7 @@ import { BulkCategorySheet } from "@/components/receipts/bulk-category-sheet"
 import { AmountAccuracyBadges, AmountApproximateNote, YenConversionSuggestion } from "@/components/receipts/amount-accuracy"
 import {
     ReceiptLedgerAccount,
+    ReceiptLedgerPoints,
     ReceiptLedgerAccountPicker,
     ReceiptLedgerRegister,
     useReceiptLedger,
@@ -631,6 +632,11 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                 {!readOnly && (
                     <ReceiptPaymentSplit ctrl={ledger} split={paySplit} totalAmount={toNullableNumber(totalAmount)} />
                 )}
+            </RowGroup>
+
+            {!readOnly && <ReceiptLedgerPoints ctrl={ledger} />}
+
+            <RowGroup>
                 <FieldRow icon={Store} htmlFor="storeName" label="お店・相手">
                     <Input
                         id="storeName"

@@ -118,6 +118,7 @@ import {
     parseYen,
     type AccountInput,
     type CategoryInput,
+    parsePointEarnings,
     type EntryInput,
     type SettlementInput,
 } from "@/lib/ledger-input"
@@ -1151,18 +1152,22 @@ export async function registerReceiptToLedgerAction(
     accountId: number | null,
     targetEntryId?: number,
     attach?: AttachRequest,
-    split?: { payments: { accountId: number; amount: number }[]; later: boolean } | null
+    split?: { payments: { accountId: number; amount: number }[]; later: boolean } | null,
+    pointEarnings?: { accountId: number; points: string }[]
 ): Promise<{ success: true; data: RegisterResult } | { success: false; error: string }> {
     try {
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
+        const points = parsePointEarnings(pointEarnings, "EXPENSE")
+        if (!points.ok) return { success: false, error: points.error }
         const data = await registerReceiptToLedger(
             userId,
             receiptId,
             accountId,
             targetEntryId,
             parseAttachRequest(attach),
-            split && Array.isArray(split.payments) ? { payments: split.payments, later: split.later === true } : null
+            split && Array.isArray(split.payments) ? { payments: split.payments, later: split.later === true } : null,
+            points.value ?? []
         )
         revalidatePath(LEDGER_PATH, "layout")
         revalidatePath("/receipts")

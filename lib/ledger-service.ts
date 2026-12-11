@@ -50,7 +50,7 @@ import { MERGE_MAX_DAY_GAP, pickMergeCandidates, planMerge, type MergeEntry } fr
 import { isLaterSplit, primaryPaymentAccount } from "@/lib/ledger-payments"
 import { rewardAutoExclusionReason, type RewardProgress } from "@/lib/card-reward"
 import { loadRewardProgress } from "@/lib/ledger-reward-service"
-import { canEarnPoints, entryPointTotal, loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
+import { assertPointEarningAccounts, canEarnPoints, entryPointTotal, loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
 import type { PointAccrual } from "@/lib/point-accrual"
 import { loadMileageProgress } from "@/lib/ledger-mileage-service"
 import type { MileageProgress } from "@/lib/etc-mileage"
@@ -2078,21 +2078,6 @@ function rewardOverrideData(input: { rewardOverride?: boolean | null; rewardOver
 /** 取引の保存に付けるポイント還元率の上書き。入力に無ければ何も書かず既存の値を残す */
 function pointEarningRows(userId: string, earnings: readonly ParsedPointEarning[]) {
     return earnings.map((e, index) => ({ userId, accountId: e.accountId, points: e.points, order: index }))
-}
-
-/** ポイント還元（#1583）の口座が、ポイントを入れられる口座か（種類「ポイント」で、Zaimと対応付けていない。自動計算の口座は可） */
-async function assertPointEarningAccounts(tx: Prisma.TransactionClient, userId: string, earnings: readonly ParsedPointEarning[] | undefined): Promise<void> {
-    if (!earnings || earnings.length === 0) return
-    const ids = earnings.map((e) => e.accountId)
-    const [rows, mappings] = await Promise.all([
-        tx.ledgerAccount.findMany({ where: { userId, id: { in: ids } }, select: { id: true, kind: true, pointSourceAccountId: true } }),
-        tx.ledgerSourceAccountMapping.findMany({ where: { userId, provider: "zaim", target: "ACCOUNT", accountId: { in: ids } }, select: { accountId: true } }),
-    ])
-    const zaimLinked = new Set(mappings.map((m) => m.accountId as number))
-    for (const id of ids) {
-        const row = rows.find((r) => r.id === id)
-        if (!row || !canEarnPoints(row, zaimLinked)) throw new Error("ポイント還元には、Zaimと連携していないポイントの口座を選んでください")
-    }
 }
 
 function pointRateData(input: { pointRateBp?: number | null }): { pointRateBp?: number | null } {

@@ -53,6 +53,54 @@ export function canEarnPoints(a: Pick<PointAccountRow, "id" | "kind" | "pointSou
 }
 
 /**
+ * ポイント還元（#1583）の口座が、ポイントを入れられる口座かを確かめる（種類「ポイント」で、Zaimと対応付けていない。自動計算の口座は可）。
+ * 返すのは確かめた口座の行
+ */
+export async function assertPointEarningAccounts(
+    tx: Pick<Prisma.TransactionClient, "ledgerAccount" | "ledgerSourceAccountMapping">,
+    userId: string,
+    earnings: readonly { accountId: number }[] | undefined
+): Promise<{ id: number; pointSourceAccountId: number | null }[]> {
+    if (!earnings || earnings.length === 0) return []
+    const ids = earnings.map((e) => e.accountId)
+    const [rows, mappings] = await Promise.all([
+        tx.ledgerAccount.findMany({ where: { userId, id: { in: ids } }, select: { id: true, kind: true, pointSourceAccountId: true } }),
+        tx.ledgerSourceAccountMapping.findMany({ where: { userId, provider: "zaim", target: "ACCOUNT", accountId: { in: ids } }, select: { accountId: true } }),
+    ])
+    const zaimLinked = new Set(mappings.map((m) => m.accountId as number))
+    for (const id of ids) {
+        const row = rows.find((r) => r.id === id)
+        if (!row || !canEarnPoints(row, zaimLinked)) throw new Error("ポイント還元には、Zaimと連携していないポイントの口座を選んでください")
+    }
+    return rows
+}
+
+/**
+ * レシートの登録で入れたポイントを取引へ書く（#1933）。取引の編集と違って全行は作り直さず、入れた口座の行だけを
+ * 上書き・追加する（付け先の取引にすでにある、ほかの口座のポイントを消さない）。自動計算の口座に入れたら、
+ * 二重に数えないよう取引の還元率の上書きを外す
+ */
+export async function savePointEarnings(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    entryId: number,
+    earnings: readonly { accountId: number; points: number }[]
+): Promise<void> {
+    if (earnings.length === 0) return
+    const accounts = await assertPointEarningAccounts(tx, userId, earnings)
+    const existing = await tx.ledgerPointEarning.findMany({ where: { userId, entryId }, select: { id: true, accountId: true, order: true } })
+    let order = existing.reduce((max, r) => Math.max(max, r.order + 1), 0)
+    for (const e of earnings) {
+        const row = existing.find((r) => r.accountId === e.accountId)
+        if (row) await tx.ledgerPointEarning.update({ where: { id: row.id }, data: { points: e.points } })
+        else await tx.ledgerPointEarning.create({ data: { userId, entryId, accountId: e.accountId, points: e.points, order: order++ } })
+    }
+    if (accounts.some((a) => a.pointSourceAccountId !== null)) {
+        await tx.ledgerEntry.updateMany({ where: { id: entryId, userId }, data: { pointRateBp: null } })
+    }
+}
+
+/**
  * ポイント口座ごとの、`asOf` 時点の利用可能・付与予定（自動計算＋手入力）。どちらも無い口座は含めない（取引は1回の読み込みでまとめて取る）
  */
 export async function loadPointAccruals(userId: string, accounts: readonly PointAccountRow[], asOf: string): Promise<Map<number, PointAccrual>> {
