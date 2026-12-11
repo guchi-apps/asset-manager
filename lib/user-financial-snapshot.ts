@@ -125,17 +125,15 @@ function getCachedFinancialSnapshot(userId: string) {
     )
 }
 
-/** 1リクエスト内でカテゴリ・履歴の DB 取得と計算を1回にまとめる */
+/**
+ * 1リクエスト内でカテゴリ・履歴の DB 取得と計算を1回にまとめる。
+ * 読み取りに失敗したら例外をそのまま投げる。空の集計を返すと「資産が0件」と区別できなくなる（#1893）
+ */
 export const getFinancialSnapshot = cache(async (): Promise<FinancialSnapshot> => {
     const userId = await getCurrentUserId()
     if (!userId) {
         return EMPTY_SNAPSHOT
     }
 
-    try {
-        return await getCachedFinancialSnapshot(userId)()
-    } catch (error) {
-        console.error("[getFinancialSnapshot] Error:", error)
-        return EMPTY_SNAPSHOT
-    }
+    return getCachedFinancialSnapshot(userId)()
 })
