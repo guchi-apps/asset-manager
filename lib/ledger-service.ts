@@ -2045,7 +2045,7 @@ export async function mergeCategory(userId: string, sourceId: number, targetId: 
 
 /**
  * 利用者の家計簿をすべて消す。アカウント削除の画面は #1003 で無くしたため、いまは呼び出し元が無い。
- * データ消去の依頼（`app/privacy/page.tsx`）に応じて利用者を消すときは、`user.delete` の前に呼ぶ。
+ * 利用者を手で消すときは `user.delete` の前に呼ぶ。
  * 家計簿の参照は NoAction なので、品目 → 取引 → カテゴリ（親子を外してから）→ 口座 の順に消す。
  */
 export async function deleteAllLedgerData(userId: string): Promise<void> {

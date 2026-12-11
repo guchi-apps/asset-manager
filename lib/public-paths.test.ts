@@ -48,8 +48,9 @@ test("公開APIの配下の未知のパスは公開にならない", () => {
         "/auth/native/export",
         "/auth/callback/export",
         "/auth/account-link",
-        "/terms/export",
-        "/privacy-settings",
+        // 規約・プライバシーポリシーのページは削除した（Issue #1895）
+        "/terms",
+        "/privacy",
     ]) {
         assert.equal(isPublicPath(path), false, path)
     }
@@ -69,8 +70,8 @@ test("version は package.json の値", () => {
     assert.match(APP_VERSION, /^\d+\.\d+\.\d+/)
 })
 
-test("ログイン・規約と、iOSアプリのログイン引き継ぎは未ログインで呼べる", () => {
-    for (const path of ["/auth/callback", "/auth/native/start", "/auth/native/consume", "/terms", "/privacy"]) {
+test("ログインと、iOSアプリのログイン引き継ぎは未ログインで呼べる", () => {
+    for (const path of ["/auth/callback", "/auth/native/start", "/auth/native/consume"]) {
         assert.equal(isPublicPath(path), true, path)
     }
     assert.equal(isPublicPath("/auth/nativex"), false)
