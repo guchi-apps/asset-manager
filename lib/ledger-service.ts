@@ -50,7 +50,7 @@ import { MERGE_MAX_DAY_GAP, pickMergeCandidates, planMerge, type MergeEntry } fr
 import { isLaterSplit, primaryPaymentAccount } from "@/lib/ledger-payments"
 import { rewardAutoExclusionReason, type RewardProgress } from "@/lib/card-reward"
 import { loadRewardProgress } from "@/lib/ledger-reward-service"
-import { assertPointEarningAccounts, canEarnPoints, entryPointTotal, loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
+import { assertPointEarningAccounts, entryPointTotal, loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
 import type { PointAccrual } from "@/lib/point-accrual"
 import { loadMileageProgress } from "@/lib/ledger-mileage-service"
 import type { MileageProgress } from "@/lib/etc-mileage"
@@ -114,8 +114,8 @@ export interface LedgerAccountView {
     pointBonusLagDays: number
     /** 自動計算・取引の入力画面で入れたポイントの、付与済み（利用可能）・付与予定。どちらも無ければ null。`balance` には含めない */
     pointAccrual: PointAccrual | null
-    /** 取引の入力画面の「ポイント還元」欄で選べる口座か（#1583）。種類「ポイント」で、Zaimと対応付けていないもの（自動計算の口座は可） */
-    pointEarnable: boolean
+    /** Zaimの口座と対応付けた口座か。「ポイント還元」欄で入れたポイントを残高に足さない（Zaimの同期で動くため。#1583・#1971） */
+    zaimLinked: boolean
     /** ETCマイレージを出す口座か（種類が「その他」の口座だけ） */
     mileageEnabled: boolean
     /** ETCマイレージの使用分・還元残高。出さない口座は null */
@@ -436,7 +436,7 @@ function toAccountView(
         pointBaseLagDays: a.pointBaseLagDays,
         pointBonusLagDays: a.pointBonusLagDays,
         pointAccrual: points.get(a.id) ?? null,
-        pointEarnable: canEarnPoints(a, zaimLinked),
+        zaimLinked: zaimLinked.has(a.id),
         mileageEnabled: a.mileageEnabled,
         mileage: mileages.get(a.id) ?? null,
         creditCards: links.cards.get(a.id) ?? [],

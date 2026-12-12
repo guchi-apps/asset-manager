@@ -691,15 +691,15 @@ export function EntryFormDialog({
     /** ポイントの自動計算の元になっている口座（PayPayなど）で払った、確定した支出だけに自動計算の行を出す（#1583） */
     const pointAutoAccount =
         kind === "EXPENSE" && !pending
-            ? accounts.find((a) => a.kind === "POINT" && a.pointEarnable && a.pointSourceAccountId !== null && paidBy(a.pointSourceAccountId) !== 0)
+            ? accounts.find((a) => a.kind === "POINT" && a.pointSourceAccountId !== null && paidBy(a.pointSourceAccountId) !== 0)
             : undefined
     const pointAutoPaid = pointAutoAccount ? paidBy(pointAutoAccount.pointSourceAccountId as number) : 0
     /** 自動計算の行に出す値。入れたポイント数、無ければ還元率で上書きしていた取引の換算、どちらも無ければ空（自動計算のまま） */
     const pointAutoValue =
         autoPoints.trim() !== "" ? autoPoints : pointAutoAccount && legacyRateBp !== null ? String(pointsFromRate(pointAutoPaid, legacyRateBp, { rateBp: pointAutoAccount.pointRateBp })) : ""
-    /** 手入力の行で選べるポイント口座。Zaimと連携しているもの・自動計算の口座は出さない。非表示の口座は選んである行のぶんだけ */
+    /** 手入力の行で選べるポイント口座。自動計算の口座は出さない（Zaimと連携しているものは出す。#1971）。非表示の口座は選んである行のぶんだけ */
     const pointCandidates = accounts.filter(
-        (a) => a.kind === "POINT" && a.pointEarnable && a.pointSourceAccountId === null && (!a.hidden || pointRows.some((r) => r.accountId === String(a.id)))
+        (a) => a.kind === "POINT" && a.pointSourceAccountId === null && (!a.hidden || pointRows.some((r) => r.accountId === String(a.id)))
     )
     /** 折りたたんでいても、オンの項目が分かるように見出しへ出す */
     const moreSummary = [
