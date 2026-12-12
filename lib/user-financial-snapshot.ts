@@ -63,7 +63,8 @@ export type FinancialSnapshot = {
 
 const EMPTY_SNAPSHOT: FinancialSnapshot = { categories: [], historyPoints: [], investmentHistoryPoints: [] }
 
-async function loadFinancialSnapshot(userId: string): Promise<FinancialSnapshot> {
+/** セッションを使わずに読む口（`/api/finance/investments`。#1960）からも使う。キャッシュは通さない */
+export async function loadFinancialSnapshot(userId: string): Promise<FinancialSnapshot> {
     const [allCategories, historyRecords, accounts] = await Promise.all([
         prisma.category.findMany({
             where: { userId },

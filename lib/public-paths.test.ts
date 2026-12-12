@@ -32,6 +32,26 @@ test("定期払いのサーバー間APIは、数値IDの編集と料金追加だ
     assert.equal(isPublicPath("/api/subscriptions/12/prices"), true)
 })
 
+test("金融情報の読み取りAPIは4本だけを公開し、兄弟・配下のパスは保護したまま（#1960）", () => {
+    for (const path of [
+        "/api/finance/accounts",
+        "/api/finance/investments",
+        "/api/finance/subscriptions/breakdown",
+        "/api/finance/credit-cards",
+    ]) {
+        assert.equal(isPublicPath(path), true, path)
+    }
+    for (const path of [
+        "/api/finance",
+        "/api/finance/export",
+        "/api/finance/accounts/1",
+        "/api/finance/subscriptions",
+        "/api/finance/credit-cards/1",
+    ]) {
+        assert.equal(isPublicPath(path), false, path)
+    }
+})
+
 test("公開APIの配下の未知のパスは公開にならない", () => {
     const id = "cmf0a1b2c0000abcd1234efgh"
     for (const path of [
