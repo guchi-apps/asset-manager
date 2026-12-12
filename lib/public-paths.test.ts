@@ -112,3 +112,11 @@ test("ふるさと納税のサーバー間API（/api/furusato と寄付の登録
     assert.equal(isPublicPath("/furusato"), false)
     assert.equal(isPublicPath("/api/furusatox"), false)
 })
+
+test("AIDEの目録と取得の口は2本だけを公開する（#1968）", () => {
+    assert.equal(isPublicPath("/api/aide-data/catalog"), true)
+    assert.equal(isPublicPath("/api/aide-data/query"), true)
+    for (const path of ["/api/aide-data", "/api/aide-data/export", "/api/aide-data/query/1"]) {
+        assert.equal(isPublicPath(path), false, path)
+    }
+})
