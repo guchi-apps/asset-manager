@@ -32,6 +32,11 @@ const PUBLIC_PATHS = new Set([
     "/api/card-withdrawals",
     // AIDEがふるさと納税の残り枠・寄付を読むAPI。同じ自動実行用Bearer認証で保護する（Issue #1877）。
     "/api/furusato",
+    // モローのチャットがAIDE経由で口座・投資・定期払い・カードの情報を読むAPI。同じ自動実行用Bearer認証で保護する（Issue #1960）。
+    "/api/finance/accounts",
+    "/api/finance/investments",
+    "/api/finance/subscriptions/breakdown",
+    "/api/finance/credit-cards",
     // ops-dashboardがAIの使用量を読むAPI。OPS_API_TOKENのBearer認証をroute側で行う（Issue #535）。
     "/api/ai-usage",
     // 稼働中のバージョンとコミットSHAだけを返す。deploy.yml のヘルスチェックが未ログインで
