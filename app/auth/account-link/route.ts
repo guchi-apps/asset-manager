@@ -26,6 +26,13 @@ export async function GET(request: NextRequest) {
 
     try {
         const result = await linkAuthenticatedUser(user)
+        if (result.kind === "rejected" && result.reason === "unavailable") {
+            // StatusHubの一時障害。middlewareと同じく503で止め、セッションは破棄しない
+            return new NextResponse("ログイン状態を確認できませんでした。通信状況を確認して、もう一度お試しください。", {
+                status: 503,
+                headers: { "content-type": "text/plain; charset=utf-8", "retry-after": "30", "cache-control": "no-store" },
+            })
+        }
         if (result.kind === "rejected") {
             await endLocalSession(supabase)
             return NextResponse.redirect(`${origin}/login?error=account_link`)

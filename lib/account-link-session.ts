@@ -1,7 +1,7 @@
 import type { User } from "@supabase/supabase-js"
 import { cookies } from "next/headers"
 
-import { toAccessSubject, decideAccess } from "@/lib/access/client"
+import { toAccessSubject, decideAccess, isAccessUnavailable } from "@/lib/access/client"
 import { resolveAccountLink, type AccountLinkResult } from "@/lib/account-link"
 import { createPrismaAccountLinkStore } from "@/lib/account-link-store"
 import { signOutLocal, type SignOutClient } from "@/lib/sign-out"
@@ -14,7 +14,10 @@ export async function linkAuthenticatedUser(user: User): Promise<AccountLinkResu
     // StatusHubで許可されていなければ、Userの作成・付け替えには進まない（Issue #1937）
     const access = await decideAccess(toAccessSubject(user))
     if (!access.allowed) {
-        const rejected: AccountLinkResult = { kind: "rejected", reason: "access_denied" }
+        const rejected: AccountLinkResult = {
+            kind: "rejected",
+            reason: isAccessUnavailable(access) ? "unavailable" : "access_denied",
+        }
         console.warn(`[auth] Userへ紐付けませんでした: reason=${rejected.reason} (${access.reason ?? "denied"})`)
         return rejected
     }

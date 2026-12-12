@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
         const result = await linkAuthenticatedUser(user)
         if (result.kind === "rejected") {
             await endLocalSession(supabase)
-            return toLogin("account_link")
+            return toLogin(result.reason === "unavailable" ? "unreachable" : "account_link")
         }
     } catch (linkError) {
         console.error("[auth/callback] Userの保存に失敗しました", linkError)
