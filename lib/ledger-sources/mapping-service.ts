@@ -170,8 +170,13 @@ export async function setAccountMapping(
     target: AccountMappingTarget | null,
     accountId: number | null
 ): Promise<void> {
+    const previous = await prisma.ledgerSourceAccountMapping.findUnique({
+        where: { userId_provider_externalName: { userId, provider, externalName } },
+        select: { accountId: true },
+    })
     if (target === null) {
         await prisma.ledgerSourceAccountMapping.deleteMany({ where: { userId, provider, externalName } })
+        await markZaimUnlinked(userId, provider, previous?.accountId ?? null)
         await invalidateLedgerSourceEtag(userId)
         return
     }
@@ -185,7 +190,16 @@ export async function setAccountMapping(
         create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
         update: { target, accountId: target === "ACCOUNT" ? accountId : null },
     })
+    await markZaimUnlinked(userId, provider, previous?.accountId ?? null)
     await invalidateLedgerSourceEtag(userId)
+}
+
+/** Zaimとの対応が無くなった口座に、外した時刻を残す（#1977。`countsManualEarning`）。ほかのZaim口座と対応が残っていれば何もしない */
+async function markZaimUnlinked(userId: string, provider: string, accountId: number | null): Promise<void> {
+    if (provider !== "zaim" || accountId === null) return
+    const remaining = await prisma.ledgerSourceAccountMapping.count({ where: { userId, provider, target: "ACCOUNT", accountId } })
+    if (remaining > 0) return
+    await prisma.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: { pointZaimUnlinkedAt: new Date() } })
 }
 
 /**

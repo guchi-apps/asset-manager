@@ -5,11 +5,13 @@
  * 取引の入力画面の「ポイント還元」欄で入れたポイント（`LedgerPointEarning`。#1583）も足す。
  * - 自動計算の口座では、その取引の自動計算をポイント数で上書きする
  * - 自動計算の無いポイント口座（Vポイントなど）では、支払い日に付与済みとして足す。照合待ち（MATCH_PENDING）の取引は数えない
- * - Zaimと対応付けたポイント口座も選べる（#1971）が、Zaimの同期で残高が動くので残高には数えない（二重計上を防ぐ）
+ * - Zaimと対応付けたポイント口座も選べる（#1971）が、Zaimの同期で残高が動くので残高には数えない（二重計上を防ぐ）。
+ *   対応を外した後も、外す前のぶんは数えない（#1977。`countsManualEarning`）
  */
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { paidByAccount } from "@/lib/ledger-payments"
+import { getCalendarDayKey } from "@/lib/valuation-day"
 import { computeManualPointAccrual, computePointAccrual, pointsFromRate, type PointAccrual, type PointAccrualSettings } from "@/lib/point-accrual"
 
 export interface PointAccountRow {
@@ -58,6 +60,15 @@ export function canEarnPoints(a: Pick<PointAccountRow, "kind">): boolean {
 export function countsManualPoints(a: Pick<PointAccountRow, "id" | "kind" | "pointSourceAccountId">, zaimLinked: ReadonlySet<number>): boolean {
     if (a.kind !== "POINT") return false
     return a.pointSourceAccountId !== null || !zaimLinked.has(a.id)
+}
+
+/**
+ * 手入力のポイント1件を残高に足すか（#1977）。Zaimとの対応を外した口座は、対応中の残高（Zaimの値）に含まれているぶんを足さない。
+ * 外した後に作った取引で、支払い日が外した日以降のものだけを数える。作成時刻も見るのは、外した当日に対応中のまま入れた取引を除くため
+ */
+export function countsManualEarning(entry: { date: string; createdAt: Date }, zaimUnlinkedAt: Date | null): boolean {
+    if (zaimUnlinkedAt === null) return true
+    return entry.createdAt > zaimUnlinkedAt && entry.date >= getCalendarDayKey(zaimUnlinkedAt)
 }
 
 /**
@@ -115,14 +126,19 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         const settings = pointSettingsOf(a)
         return settings ? [{ id: a.id, settings }] : []
     })
-    const [rows, earnings, zaimLinked] = await Promise.all([
+    const [rows, earnings, zaimLinked, unlinked] = await Promise.all([
         loadSourceEntries(userId, targets, asOf),
         prisma.ledgerPointEarning.findMany({
             where: { userId, accountId: { in: pointAccounts.map((a) => a.id) }, entry: { status: { not: "MATCH_PENDING" }, kind: "EXPENSE" } },
-            select: { entryId: true, accountId: true, points: true, entry: { select: { date: true } } },
+            select: { entryId: true, accountId: true, points: true, entry: { select: { date: true, createdAt: true } } },
         }),
         loadZaimLinkedAccountIds(userId),
+        prisma.ledgerAccount.findMany({
+            where: { userId, id: { in: pointAccounts.map((a) => a.id) }, pointZaimUnlinkedAt: { not: null } },
+            select: { id: true, pointZaimUnlinkedAt: true },
+        }),
     ])
+    const unlinkedAt = new Map(unlinked.map((a) => [a.id, a.pointZaimUnlinkedAt]))
     for (const t of targets) {
         // この口座の上書き（取引 id → ポイント数）
         const overrides = new Map(earnings.filter((e) => e.accountId === t.id).map((e) => [e.entryId, e.points]))
@@ -138,7 +154,8 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
     for (const a of pointAccounts) {
         // 自動計算の口座の行は上の上書きとして使ったので、ここでは足さない。Zaimと対応付けた口座は同期の残高のまま
         if (pointSettingsOf(a) || !countsManualPoints(a, zaimLinked)) continue
-        const own = earnings.filter((e) => e.accountId === a.id).map((e) => ({ date: e.entry.date, points: e.points }))
+        const since = unlinkedAt.get(a.id) ?? null
+        const own = earnings.filter((e) => e.accountId === a.id && countsManualEarning(e.entry, since)).map((e) => ({ date: e.entry.date, points: e.points }))
         if (own.length === 0) continue
         result.set(a.id, computeManualPointAccrual(own, a.openingDate, asOf))
     }
