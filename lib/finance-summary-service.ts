@@ -7,6 +7,7 @@ import type { AccountPurpose } from "@/lib/account-purpose"
 import { computeBalance } from "@/lib/ledger-balance"
 import { collectAccountHoldings, resolveCategoryAccounts } from "@/lib/ledger-account-holdings"
 import { paidByAccount } from "@/lib/ledger-payments"
+import { loadPointAccruals } from "@/lib/ledger-point-service"
 import { listSubscriptions } from "@/lib/subscription-service"
 import { todayDayKey } from "@/lib/subscription-billing"
 import { loadFinancialSnapshot } from "@/lib/user-financial-snapshot"
@@ -54,6 +55,7 @@ export async function loadFinanceAccounts(userId: string, purpose?: AccountPurpo
               })
     const latest = new Map(latestRows.map((r) => [r.categoryId, { value: r.currentValue, recordedOn: getCalendarDayKey(r.recordedAt) }]))
     const holdings = collectAccountHoldings(categories, latest)
+    const points = await loadPointAccruals(userId, accounts, todayDayKey())
 
     return buildAccountsSummary(
         accounts.map((a) => ({
@@ -67,6 +69,7 @@ export async function loadFinanceAccounts(userId: string, purpose?: AccountPurpo
             order: a.order,
             balance: computeBalance(a, balanceRows),
             holdings: holdings.get(a.id) ?? null,
+            pointAccrual: points.get(a.id) ?? null,
         })),
         purpose
     )

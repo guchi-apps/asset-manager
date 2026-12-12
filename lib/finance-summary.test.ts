@@ -29,6 +29,7 @@ const account = (over: Partial<FinanceAccountInput>): FinanceAccountInput => ({
     order: 0,
     balance: 0,
     holdings: null,
+    pointAccrual: null,
     ...over,
 })
 
@@ -69,6 +70,47 @@ test("口座: 用途で絞れる", () => {
     )
     assert.deepEqual(result.accounts.map((a) => a.id), [1])
     assert.deepEqual(result.byPurpose.map((p) => p.purpose), ["SAVINGS"])
+})
+
+test("口座: ポイント口座は円の口座と合計に入れず、付与済みを足したptで返す", () => {
+    const rows = [
+        account({ id: 1, balance: 1_000 }),
+        account({ id: 2, name: "ポイントA", kind: "POINT", purpose: null, balance: 300, pointAccrual: { granted: 45 } }),
+        account({ id: 3, name: "隠しポイント", kind: "POINT", hidden: true, balance: 99 }),
+    ]
+    const result = buildAccountsSummary(rows)
+    assert.deepEqual(result.accounts.map((a) => a.id), [1])
+    assert.deepEqual(result.byPurpose, [{ purpose: "LIVING", label: "生活資金", count: 1, totalJpy: 1_000 }])
+    assert.deepEqual(result.pointAccounts, [{ id: 2, name: "ポイントA", groupName: null, points: 345 }])
+    assert.deepEqual(buildAccountsSummary(rows, "LIVING").pointAccounts, [])
+})
+
+test("投資: 非表示・現金扱いは「その他」の行に評価額と割合を出し、増減が無くても行を残す", () => {
+    const categories: Category[] = [
+        { id: 1, name: "株式", currentValue: 300_000, costBasis: 200_000, purpose: "INVESTMENT" },
+        { id: 2, name: "非表示", currentValue: 60_000, costBasis: 60_000, hidden: true, purpose: "INVESTMENT" },
+        { id: 3, name: "待機資金", currentValue: 40_000, costBasis: 40_000, isCash: true, purpose: "INVESTMENT" },
+    ]
+    const point = (date: string): HistoryPoint => ({
+        date,
+        totalAssets: 400_000,
+        totalCost: 300_000,
+        category_1: 300_000,
+        category_cost_1: 200_000,
+        category_2: 60_000,
+        category_cost_2: 60_000,
+        category_3: 40_000,
+        category_cost_3: 40_000,
+    })
+    const result = buildInvestmentsSummary(categories, [point("2026-12-09"), point("2026-12-10")])
+    assert.deepEqual(
+        result.categories.map((c) => [c.id, c.valueJpy, c.sharePercent]),
+        [
+            [1, 300_000, 75],
+            [null, 100_000, 25],
+        ]
+    )
+    assert.deepEqual(result.categories[1].changes, { sincePreviousRecordJpy: 0, sevenDaysJpy: null, thirtyDaysJpy: null })
 })
 
 test("投資: 投資用途のトップレベルだけで評価額・損益を出し、増減は画面と同じ基準日で比べる", () => {

@@ -6,8 +6,10 @@
  */
 import { ACCOUNT_PURPOSE_LABELS, isAccountPurpose, suggestPurposeForKind, type AccountPurpose } from "@/lib/account-purpose"
 import { computeAssetBreakdown } from "@/lib/asset-breakdown"
+import { pointBalanceOf, splitPointAccounts } from "@/lib/ledger-points"
 import { resolveAccountValuation, type AccountHoldings } from "@/lib/ledger-account-holdings"
 import {
+    OTHERS_ROW_NAME,
     availableProfitPeriods,
     buildCategoryProfitRows,
     computeCategoryProfitChanges,
@@ -35,6 +37,8 @@ export interface FinanceAccountInput {
     /** 家計簿の残高（初期残高＋取引の積み上げ。`computeBalance`） */
     balance: number
     holdings: AccountHoldings | null
+    /** 自動計算で付与済みになったポイント。ポイント口座だけが持つ（`loadPointAccruals`） */
+    pointAccrual: { granted: number } | null
 }
 
 export interface FinanceAccount {
@@ -52,18 +56,30 @@ export interface FinanceAccount {
     valuationRecordedOn: string | null
 }
 
+export interface FinancePointAccount {
+    id: number
+    name: string
+    groupName: string | null
+    /** ポイント残高（pt）。円ではないので、金額の合計には足さない */
+    points: number
+}
+
 export interface FinanceAccountsSummary {
     accounts: FinanceAccount[]
+    /** 種類が「ポイント」の口座。用途で絞ったときは空 */
+    pointAccounts: FinancePointAccount[]
     byPurpose: { purpose: AccountPurpose; label: string; count: number; totalJpy: number }[]
 }
 
 /**
- * 非表示を除く家計簿の口座ごとの金額と、用途ごとの合計。金額の出し方は口座タブ（`resolveAccountValuation`）と同じ。
- * Zaimの残高は使わない（AIDEの残高のツールが別に返すため。ここは家計簿の正本の値だけを返す）。
+ * 非表示を除く家計簿の口座ごとの金額と、用途ごとの合計。中身の評価額で数える口座の出し方は口座タブと同じ（`resolveAccountValuation`）。
+ * Zaimの残高は使わない（AIDEの残高のツールが別に返すため。ここは家計簿の正本の値だけを返す）。そのため、口座タブがZaimの残高を
+ * 表示している口座は画面と金額が一致しない。
+ * ポイント口座は口座タブと同じく円の合計に入れず、`pointAccounts` にptで返す（`splitPointAccounts`）。
  */
 export function buildAccountsSummary(rows: readonly FinanceAccountInput[], filter?: AccountPurpose | null): FinanceAccountsSummary {
-    const accounts = rows
-        .filter((r) => !r.hidden)
+    const { yen, point } = splitPointAccounts(rows.filter((r) => !r.hidden).sort((a, b) => a.order - b.order || a.id - b.id))
+    const accounts = yen
         .map((r): FinanceAccount => {
             const purpose: AccountPurpose = isAccountPurpose(r.purpose) ? r.purpose : suggestPurposeForKind(r.kind)
             const valuation = resolveAccountValuation({ kind: r.kind, purpose, balance: r.balance, holdings: r.holdings })
@@ -80,8 +96,9 @@ export function buildAccountsSummary(rows: readonly FinanceAccountInput[], filte
             }
         })
         .filter((a) => !filter || a.purpose === filter)
-    const order = new Map(rows.map((r) => [r.id, r.order]))
-    accounts.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0) || a.id - b.id)
+    const pointAccounts = filter
+        ? []
+        : point.map((r) => ({ id: r.id, name: r.shortName ?? r.name, groupName: r.groupName, points: pointBalanceOf(r) }))
 
     const byPurpose = new Map<AccountPurpose, { count: number; totalJpy: number }>()
     for (const a of accounts) {
@@ -90,6 +107,7 @@ export function buildAccountsSummary(rows: readonly FinanceAccountInput[], filte
     }
     return {
         accounts,
+        pointAccounts,
         byPurpose: [...byPurpose.entries()].map(([purpose, v]) => ({ purpose, label: ACCOUNT_PURPOSE_LABELS[purpose], ...v })),
     }
 }
@@ -150,6 +168,20 @@ export function buildInvestmentsSummary(categories: readonly Category[], history
     const valueOf = new Map(topLevel.map((c) => [c.id, Math.round(Number(c.currentValue) || 0)]))
     const total = Math.round(breakdown.totalAssets)
 
+    // 非表示・現金扱いは画面と同じく「その他」の1行。評価額はここで足し、増減が無くて行が出ないときも評価額があれば足す
+    const others = topLevel.filter((c) => !c.isLiability && (c.hidden || c.isCash))
+    const othersValue = others.reduce((sum, c) => sum + (valueOf.get(c.id) ?? 0), 0)
+    if (othersValue !== 0 && !rows.some((r) => r.id == null)) {
+        const noChange = (available: boolean) => (available ? 0 : null)
+        rows.push({
+            id: null,
+            name: OTHERS_ROW_NAME,
+            dailyChange: noChange(periods.daily),
+            weeklyChange: noChange(periods.weekly),
+            monthlyChange: noChange(periods.monthly),
+        })
+    }
+
     return {
         asOf: lastDate(history),
         totalValueJpy: total,
@@ -162,7 +194,7 @@ export function buildInvestmentsSummary(categories: readonly Category[], history
             thirtyDaysJpy: periods.monthly ? Math.round(performance.monthlyChange) : null,
         },
         categories: rows.map((r) => {
-            const value = r.id != null ? (valueOf.get(r.id) ?? null) : null
+            const value = r.id != null ? (valueOf.get(r.id) ?? null) : othersValue
             return {
                 id: r.id,
                 name: r.name,
