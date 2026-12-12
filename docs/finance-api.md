@@ -28,17 +28,24 @@ Issue #1960。モローのチャットから「口座の残高」「投資資産
 
 | パス | 返すもの | クエリ |
 |---|---|---|
-| `GET /api/finance/accounts` | 非表示を除く口座ごとの金額と、用途ごとの合計 | `purpose`（`INVESTMENT`・`SAVINGS`・`LIVING`・`EMERGENCY`・`CREDIT_CARD`・`LIABILITY`） |
+| `GET /api/finance/accounts` | 非表示を除く口座ごとの金額と用途ごとの合計、ポイント口座の残高（pt） | `purpose`（`INVESTMENT`・`SAVINGS`・`LIVING`・`EMERGENCY`・`CREDIT_CARD`・`LIABILITY`） |
 | `GET /api/finance/investments` | 投資資産の評価額・取得原価・評価損益と、損益額の増減（全体・アセット別） | なし |
 | `GET /api/finance/subscriptions/breakdown` | 定期払いの月額合計と、支払い方法別・ラベル別・契約別の月額と割合 | `limit`（契約別の件数。既定10・最大50） |
 | `GET /api/finance/credit-cards` | カード・基本還元率と、直近の利用額とその割合 | `days`（利用額を数える日数。今日を含む。既定30・最大366） |
 
 ### 値の意味
 
-- **口座の金額（`amountJpy`）** は口座タブと同じ（`resolveAccountValuation`）。証券・投資の口座で中身の資産を結び付けていれば
-  その評価額、それ以外は家計簿の残高。カードの口座はマイナスになる。用途が未設定の口座は種類から決める（`suggestPurposeForKind`）
+- **口座の金額（`amountJpy`）** は、証券・投資の口座で中身の資産を結び付けていればその評価額（口座タブと同じ
+  `resolveAccountValuation`）、それ以外は家計簿の残高。カードの口座はマイナスになる。用途が未設定の口座は種類から決める
+  （`suggestPurposeForKind`）。**口座タブと一致しない口座がある。** 口座タブは、上の評価額で出す口座以外にZaimの残高が
+  取れていればそれを表示するが、このAPIは家計簿の残高を返す
+- **ポイント口座（`pointAccounts`）** は種類が「ポイント」の口座。口座タブと同じく円の `accounts`・`byPurpose` には入れず、
+  残高を `points`（pt。自動計算で付与済みの分を含み、付与予定は含まない）で返す。`purpose` で絞ったときは空になる。
+  Zaim由来のポイント・マイルは含まない
 - **投資の増減（`changes`）** は投資資産 ＞ サマリーの「損益 1日前比・7日前比・30日前比」と同じ値。評価額の記録は日次で揃わない
   ため、「1日前」はその日の記録が無ければ直前の記録と比べる（`sincePreviousRecordJpy`）。比べる記録が無ければ `null`
+- **投資の内訳（`categories`）** は、非表示・現金扱いのアセットを `id: null` の「その他（非表示・現金）」1行にまとめ、
+  評価額と割合はその合計。増減が無くても、評価額があれば行を出す
 - **定期払い** は解約済みを除く。ドル建てでレートが取れなかった契約は合計に入れず `unconvertedNames` に名前だけ返す。
   ラベルは1契約に複数付くので、`byLabel` の割合は足すと100%を超えることがある
 - **カードの利用額** はカードを紐付けた家計簿の口座から支払った支出（`EXPENSE`）の合計。集計から外した取引と、同じ支払いか
@@ -57,4 +64,5 @@ PATH=$PWD/node_modules/.bin:$PATH bash scripts/with-local-env.sh \
 curl -H "Authorization: Bearer <任意の値>" http://localhost:<ポート>/api/finance/accounts
 ```
 
-止めるときは `ss -ltnp | grep <ポート>` で `next-server` のPIDを引いて止める（`npm run dev` の親だけを止めても `next-server` が残る）。
+止めるときは `lsof -ti :<ポート>`（Linux・macOS共通）で `next-server` のPIDを引いて、そのPIDを `kill` する（`npm run dev` の親だけを
+止めても `next-server` が残る）。

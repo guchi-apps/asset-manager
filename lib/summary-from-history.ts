@@ -202,6 +202,9 @@ interface ProfitRowCategory {
     hidden?: boolean
 }
 
+/** 非表示・現金扱いのアセットをまとめた行の名前 */
+export const OTHERS_ROW_NAME = "その他（非表示・現金）"
+
 const hasNonZeroChange = (c: ProfitChanges) =>
     [c.dailyChange, c.weeklyChange, c.monthlyChange].some((v) => v != null && v !== 0)
 
@@ -234,7 +237,7 @@ export function buildCategoryProfitRows(
         rows.push({ id: cat.id, name: cat.name, color: cat.color, ...c })
     }
     if (hasNonZeroChange(others)) {
-        rows.push({ id: null, name: "その他（非表示・現金）", ...others })
+        rows.push({ id: null, name: OTHERS_ROW_NAME, ...others })
     }
     return rows
 }
