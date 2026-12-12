@@ -5,7 +5,7 @@
  * 取引の入力画面の「ポイント還元」欄で入れたポイント（`LedgerPointEarning`。#1583）も足す。
  * - 自動計算の口座では、その取引の自動計算をポイント数で上書きする
  * - 自動計算の無いポイント口座（Vポイントなど）では、支払い日に付与済みとして足す。照合待ち（MATCH_PENDING）の取引は数えない
- * - Zaimと対応付けたポイント口座は、Zaimの同期で残高が動くので手入力は数えない（二重計上を防ぐ）
+ * - Zaimと対応付けたポイント口座も選べる（#1971）が、Zaimの同期で残高が動くので残高には数えない（二重計上を防ぐ）
  */
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
@@ -44,33 +44,37 @@ export async function loadZaimLinkedAccountIds(userId: string): Promise<Set<numb
 }
 
 /**
- * 取引の入力画面でポイントを入れられる口座か（#1583）。種類「ポイント」の口座で、Zaimと対応付けていないもの。
- * 自動計算の口座はZaimと対応付けていても、その取引の自動計算の上書きとして入れられる
+ * 取引の入力画面でポイントを入れられる口座か（#1583）。種類「ポイント」の口座ならどれでもよい。
+ * Zaimと対応付けた口座も選べる（#1971。入れたポイントは取引の記録として残し、残高には足さない。`countsManualPoints`）
  */
-export function canEarnPoints(a: Pick<PointAccountRow, "id" | "kind" | "pointSourceAccountId">, zaimLinked: ReadonlySet<number>): boolean {
+export function canEarnPoints(a: Pick<PointAccountRow, "kind">): boolean {
+    return a.kind === "POINT"
+}
+
+/**
+ * 取引の入力画面で入れたポイントを、自動計算の無い口座の残高（利用可能）に足すか（#1583）。
+ * Zaimと対応付けた口座は、Zaimの同期で残高が動くので足さない（二重計上を防ぐ）。自動計算の口座は対応付けていても数える
+ */
+export function countsManualPoints(a: Pick<PointAccountRow, "id" | "kind" | "pointSourceAccountId">, zaimLinked: ReadonlySet<number>): boolean {
     if (a.kind !== "POINT") return false
     return a.pointSourceAccountId !== null || !zaimLinked.has(a.id)
 }
 
 /**
- * ポイント還元（#1583）の口座が、ポイントを入れられる口座かを確かめる（種類「ポイント」で、Zaimと対応付けていない。自動計算の口座は可）。
+ * ポイント還元（#1583）の口座が、ポイントを入れられる口座（種類「ポイント」）かを確かめる。
  * 返すのは確かめた口座の行
  */
 export async function assertPointEarningAccounts(
-    tx: Pick<Prisma.TransactionClient, "ledgerAccount" | "ledgerSourceAccountMapping">,
+    tx: Pick<Prisma.TransactionClient, "ledgerAccount">,
     userId: string,
     earnings: readonly { accountId: number }[] | undefined
 ): Promise<{ id: number; pointSourceAccountId: number | null }[]> {
     if (!earnings || earnings.length === 0) return []
     const ids = earnings.map((e) => e.accountId)
-    const [rows, mappings] = await Promise.all([
-        tx.ledgerAccount.findMany({ where: { userId, id: { in: ids } }, select: { id: true, kind: true, pointSourceAccountId: true } }),
-        tx.ledgerSourceAccountMapping.findMany({ where: { userId, provider: "zaim", target: "ACCOUNT", accountId: { in: ids } }, select: { accountId: true } }),
-    ])
-    const zaimLinked = new Set(mappings.map((m) => m.accountId as number))
+    const rows = await tx.ledgerAccount.findMany({ where: { userId, id: { in: ids } }, select: { id: true, kind: true, pointSourceAccountId: true } })
     for (const id of ids) {
         const row = rows.find((r) => r.id === id)
-        if (!row || !canEarnPoints(row, zaimLinked)) throw new Error("ポイント還元には、Zaimと連携していないポイントの口座を選んでください")
+        if (!row || !canEarnPoints(row)) throw new Error("ポイント還元には、種類が「ポイント」の口座を選んでください")
     }
     return rows
 }
@@ -132,8 +136,8 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         result.set(t.id, computePointAccrual(entries.filter((e) => e.amount !== 0), t.settings, asOf))
     }
     for (const a of pointAccounts) {
-        // 自動計算の口座の行は上の上書きとして使ったので、ここでは足さない
-        if (pointSettingsOf(a) || !canEarnPoints(a, zaimLinked)) continue
+        // 自動計算の口座の行は上の上書きとして使ったので、ここでは足さない。Zaimと対応付けた口座は同期の残高のまま
+        if (pointSettingsOf(a) || !countsManualPoints(a, zaimLinked)) continue
         const own = earnings.filter((e) => e.accountId === a.id).map((e) => ({ date: e.entry.date, points: e.points }))
         if (own.length === 0) continue
         result.set(a.id, computeManualPointAccrual(own, a.openingDate, asOf))

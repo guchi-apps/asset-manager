@@ -59,7 +59,7 @@ import { planSplitAttach, resolveReceiptSplit, splitTargetKind, type ReceiptSpli
 import { buildSplitMark, buildSplitRestore, isUntouchedSplit, pickRestoreRecord, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
 import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePairVerdict } from "@/lib/card-store-match"
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
-import { canEarnPoints, loadZaimLinkedAccountIds, movePointEarnings, savePointEarnings } from "@/lib/ledger-point-service"
+import { loadZaimLinkedAccountIds, movePointEarnings, savePointEarnings } from "@/lib/ledger-point-service"
 import type { ParsedPointEarning } from "@/lib/ledger-input"
 import { moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
@@ -943,7 +943,8 @@ export async function loadReceiptLedgerState(userId: string, receiptId: number) 
               select: { id: true, date: true, amount: true, status: true, origin: true, fromAccountId: true },
           })
         : null
-    const pointAccounts = pointRows.filter((a) => canEarnPoints(a, zaimLinked))
+    // Zaimと対応付けた口座も選べる（#1971）。入れたポイントは残高に足さないので、画面で断り書きを出す
+    const pointAccounts = pointRows.map((a) => ({ ...a, zaimLinked: zaimLinked.has(a.id) }))
     return { accounts, pointAccounts, entry, ledgerAccountId: receipt?.ledgerAccountId ?? null }
 }
 
