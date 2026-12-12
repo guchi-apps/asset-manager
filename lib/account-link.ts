@@ -59,8 +59,10 @@ export type AccountLinkRejectReason =
     | "not_registered"
     /** 既存Userのメールと一致するが、プロバイダが確認したメールではない */
     | "unverified"
-    /** StatusHubの共通アクセス設定で許可されていない（または判定できない） */
+    /** StatusHubの共通アクセス設定で許可されていない（取り消し・許可なしの明示的な拒否） */
     | "access_denied"
+    /** StatusHubの判定を取得できなかった（一時障害）。拒否ではないので、呼び出し側はセッションを破棄しない */
+    | "unavailable"
     /** 同時に別の紐付けが進んでいて、何度読み直しても確定できない */
     | "conflict"
 
