@@ -12,6 +12,8 @@
 // Userはここでは作らない（Issue #1890）。Supabaseは共有のため、作成を認めるとGoogleアカウントを
 // 持つ誰でもAIを使う機能を呼べて、API料金を発生させられる。利用者を増やすときはUserの行を手で足す
 // （docs/auth-account-link.md）。
+// Issue #1937 以降は、StatusHubの共通アクセス設定で許可された利用者に限り、初回ログインで作る
+// （許可の判定は lib/account-link-session.ts。ここでは許可済みの呼び出しだけが allowCreate を渡す）。
 
 export const ACCOUNT_LINK_PROVIDER = "google"
 
@@ -40,10 +42,13 @@ export interface AccountLinkStore {
      * 判定と更新のあいだに別のリクエストが書き換えた場合はfalse（上書きしない）。
      */
     relink(userId: string, expected: string | null, next: string): Promise<boolean>
+    /** 新しいUserを作る。メールまたはsupabaseUserIdが既にあれば一意制約違反（P2002）で投げる */
+    create(email: string, supabaseUserId: string): Promise<AccountLinkUserRow>
 }
 
 export type AccountLinkResult =
     | { kind: "linked"; userId: string }
+    | { kind: "created"; userId: string }
     | { kind: "relinked"; userId: string; replacedPreviousId: boolean }
     | { kind: "rejected"; reason: AccountLinkRejectReason }
 
@@ -54,6 +59,8 @@ export type AccountLinkRejectReason =
     | "not_registered"
     /** 既存Userのメールと一致するが、プロバイダが確認したメールではない */
     | "unverified"
+    /** StatusHubの共通アクセス設定で許可されていない（または判定できない） */
+    | "access_denied"
     /** 同時に別の紐付けが進んでいて、何度読み直しても確定できない */
     | "conflict"
 
@@ -106,7 +113,8 @@ export function isUniqueConstraintError(error: unknown): boolean {
  */
 export async function resolveAccountLink(
     store: AccountLinkStore,
-    authUser: AccountLinkAuthUser
+    authUser: AccountLinkAuthUser,
+    options: { allowCreate?: boolean } = {}
 ): Promise<AccountLinkResult> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const linked = await store.findBySupabaseUserId(authUser.id)
@@ -115,7 +123,19 @@ export async function resolveAccountLink(
         if (!authUser.email) return { kind: "rejected", reason: "missing_email" }
 
         const byEmail = await store.findByEmail(authUser.email)
-        if (!byEmail) return { kind: "rejected", reason: "not_registered" }
+        if (!byEmail) {
+            // 作ってよいのは、呼び出し側がStatusHubの許可を確かめたとき（allowCreate）だけ（Issue #1937）
+            if (!options.allowCreate) return { kind: "rejected", reason: "not_registered" }
+            const verifiedNew = verifiedProviderEmail(authUser)
+            if (!verifiedNew) return { kind: "rejected", reason: "unverified" }
+            try {
+                const created = await store.create(verifiedNew, authUser.id)
+                return { kind: "created", userId: created.id }
+            } catch (error) {
+                if (!isUniqueConstraintError(error)) throw error
+                continue // 同時に別のリクエストが作った。読み直して判定し直す
+            }
+        }
 
         const verified = verifiedProviderEmail(authUser)
         if (!verified || !byEmail.email || normalizeEmail(byEmail.email) !== verified) {

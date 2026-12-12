@@ -15,6 +15,8 @@ const PUBLIC_PATHS = new Set([
     // iOSアプリの認証シート（Cookie無し）とログイン前のWKWebViewから呼ばれる（Issue #1106）。
     "/auth/native/start",
     "/auth/native/consume",
+    // StatusHubで取り消された利用者のセッションを破棄して/loginへ戻す（Issue #1937）。
+    "/auth/access-denied",
     // AIDE が給与明細を代理登録するAPI（Issue #791）。給与専用のBearer認証は route 側で行う。
     "/api/salaries/agent/preview",
     "/api/salaries/agent/commit",
