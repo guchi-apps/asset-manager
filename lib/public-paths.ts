@@ -37,6 +37,9 @@ const PUBLIC_PATHS = new Set([
     "/api/finance/investments",
     "/api/finance/subscriptions/breakdown",
     "/api/finance/credit-cards",
+    // AIDEの汎用の読み取り道具が中継する目録と取得の口（Issue #1968）。専用の共有トークンのBearer認証をroute側で行う。
+    "/api/aide-data/catalog",
+    "/api/aide-data/query",
     // ops-dashboardがAIの使用量を読むAPI。OPS_API_TOKENのBearer認証をroute側で行う（Issue #535）。
     "/api/ai-usage",
     // 稼働中のバージョンとコミットSHAだけを返す。deploy.yml のヘルスチェックが未ログインで
