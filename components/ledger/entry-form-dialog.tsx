@@ -36,6 +36,9 @@ import { BalanceAdjustDialog } from "@/components/ledger/balance-adjust-dialog"
 import { newPointEarning, PointEarningsSection, type PointEarningDraft } from "@/components/ledger/point-earnings-section"
 import { pointsFor, pointsFromRate } from "@/lib/point-accrual"
 import { LinkedReceiptsPanel } from "@/components/ledger/linked-receipts"
+import { getSubscriptionsPageData, type SubscriptionsPageData } from "@/app/actions/subscriptions"
+import { prefillFromLedgerEntry } from "@/lib/subscription-prefill"
+import { SubscriptionFormDialog } from "@/components/subscriptions/subscription-form-dialog"
 import { StatementReceiptPanel } from "@/components/ledger/statement-receipt-candidates"
 import { createEntryAction, deleteEntryAction, suggestCategoryAction, updateEntryAction } from "@/app/actions/ledger"
 import { canUseReceiptsAction } from "@/app/actions/receipts"
@@ -200,6 +203,8 @@ export function EntryFormDialog({
     const [moreOpen, setMoreOpen] = React.useState(false)
     /** 残高調整ダイアログ（#1032）。入力中の取引は残したまま、別のダイアログとして重ねる */
     const [balanceOpen, setBalanceOpen] = React.useState(false)
+    const [subscriptionData, setSubscriptionData] = React.useState<SubscriptionsPageData | null>(null)
+    const [subscriptionLoading, setSubscriptionLoading] = React.useState(false)
 
     /** 口座選択ページを開いている対象。null は編集画面（#948） */
     const [pane, setPane] = React.useState<"from" | "to" | "category" | "payment" | "offset" | null>(null)
@@ -1332,6 +1337,30 @@ export function EntryFormDialog({
                             <ChevronDown className={cn("size-4 shrink-0 transition-transform", moreOpen && "rotate-180")} aria-hidden />
                         </CollapsibleTrigger>
                         <CollapsibleContent className="flex flex-col gap-4 [&>*]:shrink-0">
+                        {entry && entry.kind === "EXPENSE" && (entry.status === "CONFIRMED" || entry.status === "PENDING_STATEMENT") && (
+                            <div className="rounded-xl border p-3.5">
+                                <p className="text-sm font-medium">定期払い</p>
+                                {entry.subscriptionId !== null ? (
+                                    <p className="mt-2 text-sm text-muted-foreground">{entry.subscriptionName ?? "定期払い"}に紐付いています。</p>
+                                ) : (
+                                    <>
+                                        <Button type="button" variant="outline" className="mt-2" disabled={subscriptionLoading} onClick={async () => {
+                                            setSubscriptionLoading(true)
+                                            try {
+                                                const data = await getSubscriptionsPageData()
+                                                if (!data.today) toast.error("定期払いの設定を読み込めませんでした")
+                                                else setSubscriptionData(data)
+                                            } catch {
+                                                toast.error("定期払いの設定を読み込めませんでした")
+                                            } finally {
+                                                setSubscriptionLoading(false)
+                                            }
+                                        }}><Plus />この明細から定期払いを登録</Button>
+                                        <p className="mt-2 text-xs text-muted-foreground">保存済みの明細をもとに登録します。編集中の内容は先に保存してください。</p>
+                                    </>
+                                )}
+                            </div>
+                        )}
                         <div className={cn("grid gap-2", toggleCount >= 4 ? "grid-cols-4" : toggleCount === 3 ? "grid-cols-3" : "grid-cols-2")}>
                             {showAdvances && (
                                 <ToggleCard
@@ -1817,6 +1846,20 @@ export function EntryFormDialog({
                 onConfirm={handleDelete}
             />
             </DialogContent>
+            {entry && subscriptionData && (
+                <SubscriptionFormDialog
+                    open
+                    onOpenChange={(value) => { if (!value) setSubscriptionData(null) }}
+                    subscription={null}
+                    prefill={prefillFromLedgerEntry(entry)}
+                    sourceEntry={{ id: entry.id, accountId: entry.fromAccountId, pending: entry.status === "PENDING_STATEMENT" }}
+                    paymentMethods={subscriptionData.paymentMethods}
+                    labels={subscriptionData.labels}
+                    ledgerCategories={subscriptionData.ledgerCategories}
+                    today={subscriptionData.today}
+                    onSaved={() => { onOpenChange(false); onSaved() }}
+                />
+            )}
         </Dialog>
         </>
     )

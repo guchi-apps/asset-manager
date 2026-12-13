@@ -193,7 +193,8 @@ async function run(operation: (userId: string) => Promise<void>): Promise<Action
 export async function createSubscriptionAction(
     subscription: unknown,
     price: unknown,
-    linkEntryIds: unknown = []
+    linkEntryIds: unknown = [],
+    sourceEntryId: unknown = null
 ): Promise<ActionResult> {
     const parsedSubscription = parseSubscriptionInput(subscription)
     if (!parsedSubscription.ok) return { success: false, error: parsedSubscription.error }
@@ -203,9 +204,13 @@ export async function createSubscriptionAction(
         return { success: false, error: "紐付ける明細が正しくありません" }
     }
 
+    if (sourceEntryId !== null && (!Number.isInteger(sourceEntryId) || (sourceEntryId as number) <= 0 || linkEntryIds.length > 0)) {
+        return { success: false, error: "紐付ける明細が正しくありません" }
+    }
+
     let linkFailed = false
     const result = await run(async (userId) => {
-        const id = await createSubscription(userId, parsedSubscription.value, parsedPrice.value)
+        const id = await createSubscription(userId, parsedSubscription.value, parsedPrice.value, sourceEntryId === null ? undefined : sourceEntryId as number)
         if (linkEntryIds.length === 0) return
         // 紐付けに失敗しても登録は済んでいる。失敗として返すと登録し直されて二重になるので、成功のまま知らせる
         // （明細は詳細画面の「明細を取り込む」から紐付け直せる）
@@ -214,6 +219,7 @@ export async function createSubscriptionAction(
             linkFailed = true
         })
     })
+    if (result.success && sourceEntryId !== null) revalidatePath("/ledger")
     if (!result.success || linkEntryIds.length === 0) return result
     revalidatePath("/ledger")
     return linkFailed
