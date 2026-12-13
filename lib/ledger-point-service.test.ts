@@ -1,6 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { canEarnPoints, countedManualPoints, countsManualPoints } from "@/lib/ledger-point-service"
+import { canEarnPoints, countedManualPoints, countsManualPoints, isRemovedPointEarning } from "@/lib/ledger-point-service"
 
 describe("ポイント還元で選べる口座・残高に足す口座（#1583・#1971）", () => {
     const zaimLinked = new Set([2, 3])
@@ -29,22 +29,27 @@ describe("Zaimとの対応を外した口座の手入力のポイント（#1977�
     const unlinkedAt = new Date("2026-03-10T03:00:00Z")
 
     it("外したことが無ければ数える", () => {
-        assert.equal(countedManualPoints({ date: "2026-03-01", points: 10, zaimCountedPoints: 0 }, null), 10)
+        assert.equal(countedManualPoints({ points: 10, zaimCountedPoints: 0 }, null), 10)
     })
 
-    it("対応中に入れたポイントは、外した当日や先の日付でも数えない", () => {
-        for (const date of ["2026-03-01", "2026-03-10", "2026-03-20"]) {
-            assert.equal(countedManualPoints({ date, points: 10, zaimCountedPoints: 10 }, unlinkedAt), 0)
-        }
+    it("対応中に入れたポイントは数えない", () => {
+        assert.equal(countedManualPoints({ points: 10, zaimCountedPoints: 10 }, unlinkedAt), 0)
     })
 
-    it("外した後に入れたポイントは、支払い日が外した日以降なら数える", () => {
-        assert.equal(countedManualPoints({ date: "2026-03-10", points: 10, zaimCountedPoints: 0 }, unlinkedAt), 10)
-        assert.equal(countedManualPoints({ date: "2026-03-09", points: 10, zaimCountedPoints: 0 }, unlinkedAt), 0)
+    it("外した後に入れたポイントは、支払い日によらず数える", () => {
+        assert.equal(countedManualPoints({ points: 10, zaimCountedPoints: 0 }, unlinkedAt), 10)
     })
 
-    it("外した後に直したポイントは、差分を数える", () => {
-        assert.equal(countedManualPoints({ date: "2026-03-10", points: 15, zaimCountedPoints: 10 }, unlinkedAt), 5)
-        assert.equal(countedManualPoints({ date: "2026-03-10", points: 8, zaimCountedPoints: 10 }, unlinkedAt), -2)
+    it("外した後に直した・消したポイントは、差分を数える", () => {
+        assert.equal(countedManualPoints({ points: 15, zaimCountedPoints: 10 }, unlinkedAt), 5)
+        assert.equal(countedManualPoints({ points: 8, zaimCountedPoints: 10 }, unlinkedAt), -2)
+        assert.equal(countedManualPoints({ points: 0, zaimCountedPoints: 10 }, unlinkedAt), -10)
+    })
+
+    it("消した行は、基準値のある手入力の口座の 0pt だけ", () => {
+        const manual = { pointSourceAccountId: null }
+        assert.equal(isRemovedPointEarning({ points: 0, zaimCountedPoints: 10 }, manual), true)
+        assert.equal(isRemovedPointEarning({ points: 0, zaimCountedPoints: 0 }, manual), false)
+        assert.equal(isRemovedPointEarning({ points: 0, zaimCountedPoints: 10 }, { pointSourceAccountId: 9 }), false)
     })
 })
