@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
 import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { loadRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import { loadMatchReviews, loadUnmatchedPendings, type MatchReviewView, type UnmatchedPendingView } from "@/lib/ledger-receipt-service"
 import { loadMappingResolver } from "@/lib/ledger-sources/mapping-service"
 import type { SourceRecordInput } from "@/lib/ledger-sources/types"
@@ -163,7 +164,9 @@ export async function resolveMissingRecord(
     if (row.entryId != null) {
         const entry = await prisma.ledgerEntry.findFirst({ where: { id: row.entryId, userId }, select: { id: true, editedFields: true } })
         if (entry && choice === "delete") {
+            const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, [entry.id])
             await prisma.$transaction([
+                ...(adjustments.length > 0 ? [prisma.ledgerEntry.createMany({ data: adjustments })] : []),
                 prisma.ledgerLine.deleteMany({ where: { entryId: entry.id } }),
                 prisma.ledgerAdvance.deleteMany({ where: { entryId: entry.id, userId } }),
                 prisma.ledgerPointEarning.deleteMany({ where: { entryId: entry.id, userId } }),

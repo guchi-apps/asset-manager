@@ -59,7 +59,7 @@ import { planSplitAttach, resolveReceiptSplit, splitTargetKind, type ReceiptSpli
 import { buildSplitMark, buildSplitRestore, isUntouchedSplit, pickRestoreRecord, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
 import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePairVerdict } from "@/lib/card-store-match"
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
-import { loadZaimLinkedAccountIds, movePointEarnings, savePointEarnings } from "@/lib/ledger-point-service"
+import { loadRemovedPointBaseAdjustments, loadZaimLinkedAccountIds, movePointEarnings,savePointEarnings } from "@/lib/ledger-point-service"
 import type { ParsedPointEarning } from "@/lib/ledger-input"
 import { moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
@@ -825,6 +825,8 @@ export async function unregisterReceiptFromLedger(userId: string, receiptId: num
     }
     const ops: Prisma.PrismaPromise<unknown>[] = detach(prisma) as Prisma.PrismaPromise<unknown>[]
     if (entry && !record && others === 0 && entry.origin === "RECEIPT") {
+        const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, [entryId])
+        if (adjustments.length > 0) ops.push(prisma.ledgerEntry.createMany({ data: adjustments }))
         ops.push(
             prisma.ledgerLine.deleteMany({ where: { entryId } }),
             prisma.ledgerAdvance.deleteMany({ where: { entryId, userId } }),
@@ -1373,7 +1375,9 @@ export async function settleUnassignedPending(userId: string, entryId: number, c
     })
     if (!entry) throw new Error("口座未定の取引が見つかりません")
     if (choice === "cancel") {
+        const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, [entry.id])
         await prisma.$transaction([
+            ...(adjustments.length > 0 ? [prisma.ledgerEntry.createMany({ data: adjustments })] : []),
             prisma.receiptImport.updateMany({ where: { userId, ledgerEntryId: entry.id }, data: { ledgerEntryId: null, ledgerAccountId: null } }),
             prisma.ledgerSourceRecord.updateMany({ where: { userId, entryId: entry.id }, data: { entryId: null } }),
             prisma.ledgerLine.deleteMany({ where: { entryId: entry.id } }),
