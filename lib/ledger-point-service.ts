@@ -11,7 +11,6 @@
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { paidByAccount } from "@/lib/ledger-payments"
-import { getCalendarDayKey } from "@/lib/valuation-day"
 import { computeManualPointAccrual, computePointAccrual, pointsFromRate, type PointAccrual, type PointAccrualSettings } from "@/lib/point-accrual"
 
 export interface PointAccountRow {
@@ -64,16 +63,26 @@ export function countsManualPoints(a: Pick<PointAccountRow, "id" | "kind" | "poi
 
 /**
  * 手入力のポイント1件のうち、残高に足すポイント数（#1977）。Zaimとの対応を外した口座は、対応中の残高（Zaimの値）に含まれているぶん
- * （外した時点のポイント数 `zaimCountedPoints`）を引く。外した後に足した・直したぶんは、取引の作成時期によらず数える
- * （減らした場合は負になる）。支払い日が外した日より前の取引は、Zaimの残高に反映済みとして数えない
+ * （外した時点のポイント数 `zaimCountedPoints`）を引く。外した後に足した・直したぶんは、取引の作成時期や支払い日によらず数える
+ * （減らした・行を消した場合は負になる）
  */
 export function countedManualPoints(
-    earning: { date: string; points: number; zaimCountedPoints: number },
+    earning: { points: number; zaimCountedPoints: number },
     zaimUnlinkedAt: Date | null
 ): number {
     if (zaimUnlinkedAt === null) return earning.points
-    if (earning.date < getCalendarDayKey(zaimUnlinkedAt)) return 0
     return earning.points - earning.zaimCountedPoints
+}
+
+/**
+ * 利用者が消した手入力の行を、基準値（`zaimCountedPoints`）を残すために 0pt で持っている行か（#1977）。画面には出さない。
+ * 自動計算の口座の 0pt は「ポイントなし」の上書きなので含めない
+ */
+export function isRemovedPointEarning(
+    earning: { points: number; zaimCountedPoints: number },
+    account: { pointSourceAccountId: number | null } | undefined
+): boolean {
+    return earning.points === 0 && earning.zaimCountedPoints > 0 && account?.pointSourceAccountId === null
 }
 
 /**
@@ -162,7 +171,7 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         const since = unlinkedAt.get(a.id) ?? null
         const own = earnings
             .filter((e) => e.accountId === a.id)
-            .map((e) => ({ date: e.entry.date, points: countedManualPoints({ date: e.entry.date, points: e.points, zaimCountedPoints: e.zaimCountedPoints }, since) }))
+            .map((e) => ({ date: e.entry.date, points: countedManualPoints(e, since) }))
             .filter((e) => e.points !== 0)
         if (own.length === 0) continue
         result.set(a.id, computeManualPointAccrual(own, a.openingDate, asOf))

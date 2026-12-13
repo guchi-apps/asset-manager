@@ -32,7 +32,7 @@ describe("moneyTransactionsPath", () => {
 describe("ETagを破棄する書き込み口", () => {
     const sites: Array<[string, string, number]> = [
         ["lib/ledger-sources/review-service.ts", "invalidateLedgerSourceEtag(userId)", 1],
-        ["lib/ledger-sources/mapping-service.ts", "invalidateLedgerSourceEtag(userId)", 4],
+        ["lib/ledger-sources/mapping-service.ts", "invalidateLedgerSourceEtag(userId)", 3],
         ["lib/ledger-category-import-service.ts", "invalidateLedgerSourceEtag(userId, tx)", 1],
         ["lib/ledger-sources/csv-service.ts", "invalidateLedgerSourceEtag(userId)", 2],
         ["lib/ledger-service.ts", "invalidateLedgerSourceEtag(userId, tx)", 2],
