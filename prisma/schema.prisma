@@ -1685,6 +1685,8 @@ model LedgerPointEarning {
   accountId Int
   /// 付いたポイント（0以上の整数。1pt = 1円として残高に足す）
   points    Int
+  /// Zaimとの対応を外した時点のポイント数（#1977）。Zaimの残高に含まれているので、残高にはこの分を引いて足す。外した後に入れた行は 0
+  zaimCountedPoints Int   @default(0)
   order     Int         @default(0)
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
