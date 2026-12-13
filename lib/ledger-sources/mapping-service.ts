@@ -1,9 +1,10 @@
 /**
  * 取り込み元の名前の対応表の読み書きと、対応表の一括適用（Issue #816）。
  */
+import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
-import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { lockAccountForDelete, lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import {
     buildExternalAccountClassifier,
     guessAccount,
@@ -170,36 +171,44 @@ export async function setAccountMapping(
     target: AccountMappingTarget | null,
     accountId: number | null
 ): Promise<void> {
-    const previous = await prisma.ledgerSourceAccountMapping.findUnique({
-        where: { userId_provider_externalName: { userId, provider, externalName } },
-        select: { accountId: true },
-    })
-    if (target === null) {
-        await prisma.ledgerSourceAccountMapping.deleteMany({ where: { userId, provider, externalName } })
-        await markZaimUnlinked(userId, provider, previous?.accountId ?? null)
-        await invalidateLedgerSourceEtag(userId)
-        return
-    }
     if (target === "ACCOUNT") {
         if (accountId == null) throw new Error("対応させる口座を選んでください")
         const owned = await prisma.ledgerAccount.count({ where: { id: accountId, userId } })
         if (owned === 0) throw new Error("口座が見つかりません")
     }
-    await prisma.ledgerSourceAccountMapping.upsert({
-        where: { userId_provider_externalName: { userId, provider, externalName } },
-        create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
-        update: { target, accountId: target === "ACCOUNT" ? accountId : null },
+    // 対応の変更と外した記録は、片方だけが残らないよう同じトランザクションで書く（途中で失敗すると、再試行では元の口座が分からない）
+    await prisma.$transaction(async (tx) => {
+        // 元の口座はロックして読む。続けて口座の行に排他ロックを取り、同じ口座の対応を並行して外しても
+        // 「残りの対応」を互いに古い内容で数えないようにする（ロックを取らない読み取りはこの後に行う）
+        const [previous] = await tx.$queryRaw<{ accountId: number | null }[]>`
+            SELECT accountId FROM LedgerSourceAccountMapping
+            WHERE userId = ${userId} AND provider = ${provider} AND externalName = ${externalName} FOR UPDATE`
+        const previousId = previous?.accountId == null ? null : Number(previous.accountId)
+        if (previousId !== null) await lockAccountForDelete(tx, userId, previousId)
+        if (target === null) {
+            await tx.ledgerSourceAccountMapping.deleteMany({ where: { userId, provider, externalName } })
+        } else {
+            await tx.ledgerSourceAccountMapping.upsert({
+                where: { userId_provider_externalName: { userId, provider, externalName } },
+                create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
+                update: { target, accountId: target === "ACCOUNT" ? accountId : null },
+            })
+        }
+        await markZaimUnlinked(tx, userId, provider, previousId)
     })
-    await markZaimUnlinked(userId, provider, previous?.accountId ?? null)
     await invalidateLedgerSourceEtag(userId)
 }
 
-/** Zaimとの対応が無くなった口座に、外した時刻を残す（#1977。`countsManualEarning`）。ほかのZaim口座と対応が残っていれば何もしない */
-async function markZaimUnlinked(userId: string, provider: string, accountId: number | null): Promise<void> {
+/**
+ * Zaimとの対応が無くなった口座に、外した時刻と、その時点のポイント（Zaimの残高に含まれているぶん）を残す
+ * （#1977。`countedManualPoints`）。ほかのZaim口座と対応が残っていれば何もしない
+ */
+async function markZaimUnlinked(tx: Prisma.TransactionClient, userId: string, provider: string, accountId: number | null): Promise<void> {
     if (provider !== "zaim" || accountId === null) return
-    const remaining = await prisma.ledgerSourceAccountMapping.count({ where: { userId, provider, target: "ACCOUNT", accountId } })
+    const remaining = await tx.ledgerSourceAccountMapping.count({ where: { userId, provider, target: "ACCOUNT", accountId } })
     if (remaining > 0) return
-    await prisma.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: { pointZaimUnlinkedAt: new Date() } })
+    await tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: { pointZaimUnlinkedAt: new Date() } })
+    await tx.$executeRaw`UPDATE LedgerPointEarning SET zaimCountedPoints = points WHERE userId = ${userId} AND accountId = ${accountId}`
 }
 
 /**
