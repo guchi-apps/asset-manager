@@ -525,34 +525,42 @@ export async function resolveActivePaymentMethodId(userId: string, name: string)
 export async function createSubscription(
     userId: string,
     input: SubscriptionInput,
-    price: PriceInput
+    price: PriceInput,
+    entryId?: number
 ): Promise<number> {
     await assertOwnedPaymentMethod(userId, input.paymentMethodId)
     await assertOwnedLedgerCategory(userId, input.ledgerCategoryId)
     const labelIds = await resolveLabelIds(userId, input.labels)
 
-    const created = await prisma.subscription.create({
-        data: {
-            userId,
-            name: input.name,
-            startDate: fromDayKey(input.startDate),
-            endDate: input.endDate ? fromDayKey(input.endDate) : null,
-            autoRenew: input.autoRenew,
-            cancelPlanned: input.cancelPlanned,
-            installmentCount: input.installmentCount,
-            variableAmount: input.variableAmount ?? false,
-            ledgerCategoryId: input.ledgerCategoryId ?? null,
-            memo: input.memo || null,
-            prices: { create: toPriceData(price) },
-            // 支払い方法も料金と同じく履歴で持つ。契約開始日を最初の適用開始日にする（Issue #517）。
-            paymentMethodHistories: {
-                create: { paymentMethodId: input.paymentMethodId, effectiveFrom: fromDayKey(input.startDate) },
+    return prisma.$transaction(async (tx) => {
+        if (entryId !== undefined) {
+            const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM LedgerEntry WHERE id = ${entryId} AND userId = ${userId} AND kind = 'EXPENSE' AND status IN ('CONFIRMED', 'PENDING_STATEMENT') AND subscriptionId IS NULL FOR UPDATE`
+            if (rows.length !== 1) throw new Error("明細が見つからないか、すでに定期払いに紐付いています。明細を開き直してください")
+        }
+        const created = await tx.subscription.create({
+            data: {
+                userId,
+                name: input.name,
+                startDate: fromDayKey(input.startDate),
+                endDate: input.endDate ? fromDayKey(input.endDate) : null,
+                autoRenew: input.autoRenew,
+                cancelPlanned: input.cancelPlanned,
+                installmentCount: input.installmentCount,
+                variableAmount: input.variableAmount ?? false,
+                ledgerCategoryId: input.ledgerCategoryId ?? null,
+                memo: input.memo || null,
+                prices: { create: toPriceData(price) },
+                // 支払い方法も料金と同じく履歴で持つ。契約開始日を最初の適用開始日にする（Issue #517）。
+                paymentMethodHistories: {
+                    create: { paymentMethodId: input.paymentMethodId, effectiveFrom: fromDayKey(input.startDate) },
+                },
+                labels: { create: labelIds.map((labelId) => ({ labelId })) },
             },
-            labels: { create: labelIds.map((labelId) => ({ labelId })) },
-        },
-        select: { id: true },
+            select: { id: true },
+        })
+        if (entryId !== undefined) await tx.ledgerEntry.update({ where: { id: entryId }, data: { subscriptionId: created.id } })
+        return created.id
     })
-    return created.id
 }
 
 function toPriceData(price: PriceInput) {

@@ -84,3 +84,13 @@ export function prefillFromSuggestion(suggestion: SubscriptionSuggestion): Subsc
         start: suggestion.startDate,
     }
 }
+
+/** 保存済みの支出明細から登録画面の初期値を作る。周期は確認可能な仮の値。 */
+export function prefillFromLedgerEntry(entry: { place: string | null; counterparty: string | null; lines: { name: string }[]; amount: number; date: string }): SubscriptionPrefill {
+    const name = [entry.place, entry.lines[0]?.name, entry.counterparty].find((value) => value?.trim())?.trim()
+    return {
+        ...(name ? { name: name.slice(0, PREFILL_NAME_MAX_LENGTH) } : {}),
+        amount: String(entry.amount), currency: "JPY", cycle: "MONTHLY",
+        day: Number(entry.date.slice(8, 10)), start: entry.date,
+    }
+}

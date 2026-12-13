@@ -168,6 +168,7 @@ export function SubscriptionFormDialog({
     subscription,
     prefill: queryPrefill = null,
     candidate = null,
+    sourceEntry = null,
     paymentMethods,
     labels,
     ledgerCategories,
@@ -181,6 +182,7 @@ export function SubscriptionFormDialog({
     prefill?: SubscriptionPrefill | null
     /** 定期払いの候補（Issue #1349）から開いたとき。初期値を入れ、保存時に見つかった明細を紐付けられる */
     candidate?: SubscriptionSuggestion | null
+    sourceEntry?: { id: number; accountId: number | null; pending: boolean } | null
     paymentMethods: PaymentMethodView[]
     labels: LabelView[]
     ledgerCategories: LedgerCategoryChoice[]
@@ -194,8 +196,9 @@ export function SubscriptionFormDialog({
         const base = initialValues(subscription, paymentMethods, today)
         if (isEdit || !prefill) return base
         // 候補の口座が支払い方法に紐づいていれば、その支払い方法を選んでおく
-        const accountMethod = fromCandidate && candidate.accountId !== null
-            ? paymentMethods.find((m) => m.isActive && m.accountLink.ledgerAccountId === candidate.accountId)
+        const accountId = fromCandidate ? candidate.accountId : sourceEntry?.accountId
+        const accountMethod = accountId != null
+            ? paymentMethods.find((m) => m.isActive && m.accountLink.ledgerAccountId === accountId)
             : undefined
         return {
             ...base,
@@ -280,7 +283,8 @@ export function SubscriptionFormDialog({
                 : await createSubscriptionAction(
                       payload,
                       toPricePayload(price),
-                      fromCandidate && linkEntries ? candidate.occurrences.map((o) => o.id) : []
+                      fromCandidate && linkEntries ? candidate.occurrences.map((o) => o.id) : [],
+                      sourceEntry && linkEntries ? sourceEntry.id : null
                   )
 
             if (!result.success) {
@@ -304,6 +308,8 @@ export function SubscriptionFormDialog({
                     <DialogDescription>
                         {isEdit
                             ? "金額の変更は、詳細の「料金の変更履歴」から新しい料金を足してください。"
+                            : sourceEntry
+                              ? "明細の内容を入れてあります。支払い周期などを確認してから登録してください。"
                             : fromCandidate
                               ? "家計簿の明細から見つけた候補の内容を入れてあります。違うところは直してから登録してください。"
                               : "金額は「いつから いくら」で記録します。あとから値上げを足しても、前の金額は履歴に残ります。"}
@@ -507,6 +513,16 @@ export function SubscriptionFormDialog({
                                 idPrefix="subscription-price"
                                 variableAmount={!isInstallment && values.variableAmount}
                             />
+                        </div>
+                    )}
+
+                    {sourceEntry && (
+                        <div className="flex items-start gap-2 rounded-md border p-3 text-sm">
+                            <Checkbox id="subscription-link-source" checked={linkEntries} onCheckedChange={(checked) => setLinkEntries(checked === true)} className="mt-0.5" />
+                            <Label htmlFor="subscription-link-source" className="flex flex-col gap-1 font-normal">
+                                <span>この明細を定期払いに紐付ける</span>
+                                <span className="text-xs text-muted-foreground">金額・日付・品目は変わりません。{sourceEntry.pending ? "反映待ちの明細は確定後に支払い履歴へ表示されます。" : ""}</span>
+                            </Label>
                         </div>
                     )}
 
