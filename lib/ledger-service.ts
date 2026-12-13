@@ -1175,6 +1175,10 @@ async function writeEntryUpdateInTx(
     await tx.ledgerAdvance.deleteMany({ where: { entryId, userId } })
     await tx.ledgerPayment.deleteMany({ where: { entryId, userId } })
     // ポイント還元（#1583）は送られたときだけ作り直す（送らない経路では既存の行を残す）
+    // 作り直す行には、Zaimの残高に含まれているぶん（#1977）を口座ごとに引き継ぐ
+    const previousEarnings = input.pointEarnings
+        ? await tx.ledgerPointEarning.findMany({ where: { entryId, userId }, select: { accountId: true, zaimCountedPoints: true } })
+        : []
     if (input.pointEarnings) await tx.ledgerPointEarning.deleteMany({ where: { entryId, userId } })
     await tx.ledgerEntry.update({
         where: { id: entryId },
@@ -1204,7 +1208,7 @@ async function writeEntryUpdateInTx(
             lines: { create: lineRowsForUpdate(input.lines, existing.lines) },
             advances: { create: advanceRows(userId, input.advances) },
             payments: { create: paymentRows(userId, input.payments) },
-            ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings) } } : {}),
+            ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings, previousEarnings) } } : {}),
         },
     })
 }
@@ -2076,8 +2080,19 @@ function rewardOverrideData(input: { rewardOverride?: boolean | null; rewardOver
 }
 
 /** 取引の保存に付けるポイント還元率の上書き。入力に無ければ何も書かず既存の値を残す */
-function pointEarningRows(userId: string, earnings: readonly ParsedPointEarning[]) {
-    return earnings.map((e, index) => ({ userId, accountId: e.accountId, points: e.points, order: index }))
+function pointEarningRows(
+    userId: string,
+    earnings: readonly ParsedPointEarning[],
+    previous: readonly { accountId: number; zaimCountedPoints: number }[] = []
+) {
+    const counted = new Map(previous.map((p) => [p.accountId, p.zaimCountedPoints]))
+    return earnings.map((e, index) => ({
+        userId,
+        accountId: e.accountId,
+        points: e.points,
+        order: index,
+        zaimCountedPoints: counted.get(e.accountId) ?? 0,
+    }))
 }
 
 function pointRateData(input: { pointRateBp?: number | null }): { pointRateBp?: number | null } {

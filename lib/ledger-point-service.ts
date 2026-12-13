@@ -6,7 +6,7 @@
  * - 自動計算の口座では、その取引の自動計算をポイント数で上書きする
  * - 自動計算の無いポイント口座（Vポイントなど）では、支払い日に付与済みとして足す。照合待ち（MATCH_PENDING）の取引は数えない
  * - Zaimと対応付けたポイント口座も選べる（#1971）が、Zaimの同期で残高が動くので残高には数えない（二重計上を防ぐ）。
- *   対応を外した後も、外す前のぶんは数えない（#1977。`countsManualEarning`）
+ *   対応を外した後も、外す前のぶんは数えない（#1977。`countedManualPoints`）
  */
 import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
@@ -63,12 +63,17 @@ export function countsManualPoints(a: Pick<PointAccountRow, "id" | "kind" | "poi
 }
 
 /**
- * 手入力のポイント1件を残高に足すか（#1977）。Zaimとの対応を外した口座は、対応中の残高（Zaimの値）に含まれているぶんを足さない。
- * 外した後に作った取引で、支払い日が外した日以降のものだけを数える。作成時刻も見るのは、外した当日に対応中のまま入れた取引を除くため
+ * 手入力のポイント1件のうち、残高に足すポイント数（#1977）。Zaimとの対応を外した口座は、対応中の残高（Zaimの値）に含まれているぶん
+ * （外した時点のポイント数 `zaimCountedPoints`）を引く。外した後に足した・直したぶんは、取引の作成時期によらず数える
+ * （減らした場合は負になる）。支払い日が外した日より前の取引は、Zaimの残高に反映済みとして数えない
  */
-export function countsManualEarning(entry: { date: string; createdAt: Date }, zaimUnlinkedAt: Date | null): boolean {
-    if (zaimUnlinkedAt === null) return true
-    return entry.createdAt > zaimUnlinkedAt && entry.date >= getCalendarDayKey(zaimUnlinkedAt)
+export function countedManualPoints(
+    earning: { date: string; points: number; zaimCountedPoints: number },
+    zaimUnlinkedAt: Date | null
+): number {
+    if (zaimUnlinkedAt === null) return earning.points
+    if (earning.date < getCalendarDayKey(zaimUnlinkedAt)) return 0
+    return earning.points - earning.zaimCountedPoints
 }
 
 /**
@@ -130,7 +135,7 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         loadSourceEntries(userId, targets, asOf),
         prisma.ledgerPointEarning.findMany({
             where: { userId, accountId: { in: pointAccounts.map((a) => a.id) }, entry: { status: { not: "MATCH_PENDING" }, kind: "EXPENSE" } },
-            select: { entryId: true, accountId: true, points: true, entry: { select: { date: true, createdAt: true } } },
+            select: { entryId: true, accountId: true, points: true, zaimCountedPoints: true, entry: { select: { date: true } } },
         }),
         loadZaimLinkedAccountIds(userId),
         prisma.ledgerAccount.findMany({
@@ -155,7 +160,10 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         // 自動計算の口座の行は上の上書きとして使ったので、ここでは足さない。Zaimと対応付けた口座は同期の残高のまま
         if (pointSettingsOf(a) || !countsManualPoints(a, zaimLinked)) continue
         const since = unlinkedAt.get(a.id) ?? null
-        const own = earnings.filter((e) => e.accountId === a.id && countsManualEarning(e.entry, since)).map((e) => ({ date: e.entry.date, points: e.points }))
+        const own = earnings
+            .filter((e) => e.accountId === a.id)
+            .map((e) => ({ date: e.entry.date, points: countedManualPoints({ date: e.entry.date, points: e.points, zaimCountedPoints: e.zaimCountedPoints }, since) }))
+            .filter((e) => e.points !== 0)
         if (own.length === 0) continue
         result.set(a.id, computeManualPointAccrual(own, a.openingDate, asOf))
     }
@@ -186,14 +194,19 @@ type PointEarningTx = Pick<Prisma.TransactionClient, "ledgerPointEarning">
  */
 export async function movePointEarnings(tx: PointEarningTx, userId: string, fromEntryId: number, toEntryId: number): Promise<void> {
     const [from, to] = await Promise.all([
-        tx.ledgerPointEarning.findMany({ where: { userId, entryId: fromEntryId }, select: { id: true, accountId: true } }),
-        tx.ledgerPointEarning.findMany({ where: { userId, entryId: toEntryId }, select: { accountId: true, order: true } }),
+        tx.ledgerPointEarning.findMany({ where: { userId, entryId: fromEntryId }, select: { id: true, accountId: true, zaimCountedPoints: true } }),
+        tx.ledgerPointEarning.findMany({ where: { userId, entryId: toEntryId }, select: { id: true, accountId: true, order: true, zaimCountedPoints: true } }),
     ])
     if (from.length === 0) return
-    const taken = new Set(to.map((r) => r.accountId))
+    const taken = new Map(to.map((r) => [r.accountId, r]))
     let order = to.reduce((max, r) => Math.max(max, r.order + 1), 0)
     for (const row of from) {
-        if (taken.has(row.accountId)) {
+        const kept = taken.get(row.accountId)
+        if (kept) {
+            // Zaimの残高に含まれているぶん（#1977）は、残る行へ引き継ぐ
+            if (row.zaimCountedPoints > kept.zaimCountedPoints) {
+                await tx.ledgerPointEarning.update({ where: { id: kept.id }, data: { zaimCountedPoints: row.zaimCountedPoints } })
+            }
             await tx.ledgerPointEarning.delete({ where: { id: row.id } })
             continue
         }
@@ -206,13 +219,13 @@ export async function movePointEarnings(tx: PointEarningTx, userId: string, from
  * 1つの取引に結合元・結合先の両方の行があれば、結合先の行へ足して結合元の行を消す（1取引・1口座で1行のため）
  */
 export async function reassignPointEarningAccount(tx: PointEarningTx, userId: string, sourceId: number, targetId: number): Promise<void> {
-    const rows = await tx.ledgerPointEarning.findMany({ where: { userId, accountId: { in: [sourceId, targetId] } }, select: { id: true, entryId: true, accountId: true, points: true } })
+    const rows = await tx.ledgerPointEarning.findMany({ where: { userId, accountId: { in: [sourceId, targetId] } }, select: { id: true, entryId: true, accountId: true, points: true, zaimCountedPoints: true } })
     const targetByEntry = new Map(rows.filter((r) => r.accountId === targetId).map((r) => [r.entryId, r]))
     for (const row of rows) {
         if (row.accountId !== sourceId) continue
         const target = targetByEntry.get(row.entryId)
         if (target) {
-            await tx.ledgerPointEarning.update({ where: { id: target.id }, data: { points: target.points + row.points } })
+            await tx.ledgerPointEarning.update({ where: { id: target.id }, data: { points: target.points + row.points, zaimCountedPoints: target.zaimCountedPoints + row.zaimCountedPoints } })
             await tx.ledgerPointEarning.delete({ where: { id: row.id } })
         } else {
             await tx.ledgerPointEarning.update({ where: { id: row.id }, data: { accountId: targetId } })
