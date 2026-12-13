@@ -50,7 +50,7 @@ import { MERGE_MAX_DAY_GAP, pickMergeCandidates, planMerge, type MergeEntry } fr
 import { isLaterSplit, primaryPaymentAccount } from "@/lib/ledger-payments"
 import { rewardAutoExclusionReason, type RewardProgress } from "@/lib/card-reward"
 import { loadRewardProgress } from "@/lib/ledger-reward-service"
-import { assertPointEarningAccounts, entryPointTotal, loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
+import { assertPointEarningAccounts, entryPointTotal, isRemovedPointEarning,loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
 import type { PointAccrual } from "@/lib/point-accrual"
 import { loadMileageProgress } from "@/lib/ledger-mileage-service"
 import type { MileageProgress } from "@/lib/etc-mileage"
@@ -515,7 +515,7 @@ function toEntryView(
         rewardOverrideNote: e.rewardOverrideNote,
         pointRateBp: e.pointRateBp,
         pointEarnings: e.pointEarnings
-            .slice()
+            .filter((p) => !isRemovedPointEarning(p, accountsById.get(p.accountId)))
             .sort((x, y) => x.order - y.order || x.id - y.id)
             .map((p) => ({ accountId: p.accountId, points: p.points })),
         pointTotal: entryPointTotal(e, [...accountsById.values()]),
@@ -1179,6 +1179,13 @@ async function writeEntryUpdateInTx(
     const previousEarnings = input.pointEarnings
         ? await tx.ledgerPointEarning.findMany({ where: { entryId, userId }, select: { accountId: true, zaimCountedPoints: true } })
         : []
+    // 消した手入力の行に基準値があれば 0pt の行として残し、残高の差分と追加し直しに使う（`isRemovedPointEarning`）
+    const removedIds = previousEarnings
+        .filter((p) => p.zaimCountedPoints > 0 && !input.pointEarnings?.some((e) => e.accountId === p.accountId))
+        .map((p) => p.accountId)
+    const keptAsZero = removedIds.length === 0
+        ? []
+        : await tx.ledgerAccount.findMany({ where: { userId, id: { in: removedIds }, pointSourceAccountId: null }, select: { id: true } })
     if (input.pointEarnings) await tx.ledgerPointEarning.deleteMany({ where: { entryId, userId } })
     await tx.ledgerEntry.update({
         where: { id: entryId },
@@ -1208,7 +1215,9 @@ async function writeEntryUpdateInTx(
             lines: { create: lineRowsForUpdate(input.lines, existing.lines) },
             advances: { create: advanceRows(userId, input.advances) },
             payments: { create: paymentRows(userId, input.payments) },
-            ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings, previousEarnings) } } : {}),
+            ...(input.pointEarnings
+                ? { pointEarnings: { create: pointEarningRows(userId, [...input.pointEarnings, ...keptAsZero.map((a) => ({ accountId: a.id, points: 0 }))], previousEarnings) } }
+                : {}),
         },
     })
 }
