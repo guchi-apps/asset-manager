@@ -74,6 +74,72 @@ export function countedManualPoints(
     return earning.points - earning.zaimCountedPoints
 }
 
+/** 取引で付いたとみなすポイント数。ポイントが付くのは支出だけ */
+export function earnedPoints(kind: string, points: number): number {
+    return kind === "EXPENSE" ? points : 0
+}
+
+/**
+ * ポイントの行が消える取引について、Zaimの残高に含まれているぶん（基準値）を差し引く残高調整を作る内容（#1977）。
+ * 対象はZaimとの対応を外した手入力の口座だけ。初期残高の基準日より前の明細には、ポイント情報はないものとする
+ */
+export function removedPointBaseAdjustments(
+    userId: string,
+    rows: readonly { accountId: number; zaimCountedPoints: number; entry: { date: string; status: string } }[],
+    accounts: readonly { id: number; kind: string; pointSourceAccountId: number | null; openingDate: string | null; pointZaimUnlinkedAt: Date | null }[],
+    zaimLinked: ReadonlySet<number>
+) {
+    return rows.flatMap((row) => {
+        const account = accounts.find((a) => a.id === row.accountId)
+        if (!account || account.pointZaimUnlinkedAt === null || account.pointSourceAccountId !== null) return []
+        if (!countsManualPoints(account, zaimLinked)) return []
+        if (row.zaimCountedPoints <= 0 || row.entry.status === "MATCH_PENDING") return []
+        if (account.openingDate !== null && row.entry.date < account.openingDate) return []
+        return [{
+            userId,
+            kind: "ADJUSTMENT" as const,
+            status: "CONFIRMED" as const,
+            date: row.entry.date,
+            amount: row.zaimCountedPoints,
+            fromAccountId: account.id,
+            toAccountId: null,
+            memo: "消したポイント（Zaimの残高に含まれていた分）の差し引き",
+            origin: "BALANCE_EDIT" as const,
+        }]
+    })
+}
+
+/**
+ * `entryIds` のポイントの行を消す前に呼び、残す残高調整の内容を返す（書き込みは呼び出し側が行の削除と同じトランザクションで行う）。
+ * `exceptAccountId` は一緒に削除する口座（調整を作らない）
+ */
+export async function loadRemovedPointBaseAdjustments(
+    db: Pick<Prisma.TransactionClient, "ledgerPointEarning" | "ledgerAccount" | "ledgerSourceAccountMapping">,
+    userId: string,
+    entryIds: readonly number[],
+    exceptAccountId?: number
+) {
+    if (entryIds.length === 0) return []
+    const rows = await db.ledgerPointEarning.findMany({
+        where: { userId, entryId: { in: [...entryIds] }, zaimCountedPoints: { gt: 0 } },
+        select: { accountId: true, zaimCountedPoints: true, entry: { select: { date: true, status: true } } },
+    })
+    const targets = rows.filter((r) => r.accountId !== exceptAccountId)
+    if (targets.length === 0) return []
+    const ids = [...new Set(targets.map((r) => r.accountId))]
+    const [accounts, mappings] = await Promise.all([
+        db.ledgerAccount.findMany({
+            where: { userId, id: { in: ids } },
+            select: { id: true, kind: true, pointSourceAccountId: true, openingDate: true, pointZaimUnlinkedAt: true },
+        }),
+        db.ledgerSourceAccountMapping.findMany({
+            where: { userId, provider: "zaim", target: "ACCOUNT", accountId: { in: ids } },
+            select: { accountId: true },
+        }),
+    ])
+    return removedPointBaseAdjustments(userId, targets, accounts, new Set(mappings.map((m) => m.accountId as number)))
+}
+
 /**
  * 利用者が消した手入力の行を、基準値（`zaimCountedPoints`）を残すために 0pt で持っている行か（#1977）。画面には出さない。
  * 自動計算の口座の 0pt は「ポイントなし」の上書きなので含めない
@@ -143,8 +209,9 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
     const [rows, earnings, zaimLinked, unlinked] = await Promise.all([
         loadSourceEntries(userId, targets, asOf),
         prisma.ledgerPointEarning.findMany({
-            where: { userId, accountId: { in: pointAccounts.map((a) => a.id) }, entry: { status: { not: "MATCH_PENDING" }, kind: "EXPENSE" } },
-            select: { entryId: true, accountId: true, points: true, zaimCountedPoints: true, entry: { select: { date: true } } },
+            // 支出以外へ変えた取引の行も読む。ポイントは0として数え、基準値の差（減額）だけを残す
+            where: { userId, accountId: { in: pointAccounts.map((a) => a.id) }, entry: { status: { not: "MATCH_PENDING" } } },
+            select: { entryId: true, accountId: true, points: true, zaimCountedPoints: true, entry: { select: { date: true, kind: true } } },
         }),
         loadZaimLinkedAccountIds(userId),
         prisma.ledgerAccount.findMany({
@@ -171,7 +238,7 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         const since = unlinkedAt.get(a.id) ?? null
         const own = earnings
             .filter((e) => e.accountId === a.id)
-            .map((e) => ({ date: e.entry.date, points: countedManualPoints(e, since) }))
+            .map((e) => ({ date: e.entry.date, points: countedManualPoints({ ...e, points: earnedPoints(e.entry.kind, e.points) }, since) }))
             .filter((e) => e.points !== 0)
         if (own.length === 0) continue
         result.set(a.id, computeManualPointAccrual(own, a.openingDate, asOf))
