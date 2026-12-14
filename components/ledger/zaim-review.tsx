@@ -415,7 +415,7 @@ export function ZaimReview({
             )}
 
             <Sheet open={detail !== null} onOpenChange={(next) => !next && setDetailId(null)}>
-                <SheetContent side="bottom" showCloseButton={false} swipeToClose onOpenAutoFocus={(ev) => ev.preventDefault()} className="mx-auto flex max-h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0 sm:max-w-xl">
+                <SheetContent side="bottom" showCloseButton={false} onOpenAutoFocus={(ev) => ev.preventDefault()} className="mx-auto flex max-h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0 sm:max-w-xl">
                     {detail && (
                         <>
                             <div data-sheet-drag-handle className="touch-none px-4 pt-2 pb-1 sm:px-5">

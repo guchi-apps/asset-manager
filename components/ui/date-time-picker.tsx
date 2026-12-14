@@ -65,7 +65,6 @@ export function DateTimePicker({ id, date, time, onDateChange, onTimeChange, req
                         <SheetContent
                             side="bottom"
                             showCloseButton={false}
-                            swipeToClose
                             onOpenAutoFocus={(event) => event.preventDefault()}
                             className="mx-auto max-h-[85dvh] gap-0 overflow-y-auto rounded-t-2xl p-0 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:max-w-xl">
                             <SheetHeader data-sheet-drag-handle className="items-center p-3 pb-0">
@@ -235,7 +234,7 @@ function WheelColumn({
     const pad = ((VISIBLE - 1) / 2) * ITEM_H
 
     return (
-        <div className={cn("relative w-24", disabled && "opacity-40")} role="group" aria-label={label}>
+        <div data-sheet-no-swipe className={cn("relative w-24", disabled && "opacity-40")} role="group" aria-label={label}>
             <div className="bg-accent pointer-events-none absolute inset-x-0 rounded-md" style={{ top: pad, height: ITEM_H }} />
             <div
                 ref={ref}

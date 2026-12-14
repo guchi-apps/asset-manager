@@ -9,7 +9,7 @@ import { Camera, LayoutDashboard, Menu, NotebookPen, PenLine, Plus, Wallet } fro
 import { canUseReceiptsAction } from "@/app/actions/receipts"
 import { NavLongPressMenu } from "@/components/nav-long-press-menu"
 import { useReceiptCapture } from "@/components/receipts/receipt-import-provider"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetDragHandle, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useSidebar } from "@/components/ui/sidebar"
 import { LONG_PRESS_MENUS, resolveMainMenu } from "@/lib/nav-sections"
 import { cn } from "@/lib/utils"
@@ -72,7 +72,8 @@ export function BottomNav() {
             </button>
             <Sheet open={addOpen} onOpenChange={setAddOpen}>
                 <SheetContent side="bottom" showCloseButton={false} className="gap-3 rounded-t-2xl pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
-                    <SheetHeader>
+                    <SheetDragHandle className="-mb-3" />
+                    <SheetHeader className="pt-2">
                         <SheetTitle>取引を追加</SheetTitle>
                         <SheetDescription>追加のしかたを選んでください</SheetDescription>
                     </SheetHeader>

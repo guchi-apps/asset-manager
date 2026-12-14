@@ -34,7 +34,7 @@ function formatDistance(meters: number): string {
 }
 
 /** 検索が終わるまでの一覧。取得後の「いまいるお店？」と行に高さを合わせる（#1984） */
-function PlaceListSkeleton() {
+function PlaceListSkeleton({ searching }: { searching: boolean }) {
     return (
         <>
             <div className="mx-4 mt-3 mb-1 flex items-center gap-3 rounded-xl border border-border px-3.5 py-3" aria-hidden>
@@ -52,8 +52,8 @@ function PlaceListSkeleton() {
                 <Skeleton className="h-9 w-20 rounded-lg" />
             </div>
             <p className="flex items-center gap-2 px-4 pt-3 pb-1 text-xs text-muted-foreground" role="status">
-                <Loader2 className="size-3 animate-spin" aria-hidden />
-                近くのお店を検索中…
+                {searching && <Loader2 className="size-3 animate-spin" aria-hidden />}
+                {searching ? "近くのお店を検索中…" : "現在地がわかり次第、お店を検索します"}
             </p>
             <ul className="divide-y divide-border" aria-hidden>
                 {["w-32", "w-40", "w-28", "w-36", "w-32", "w-44", "w-28"].map((width, index) => (
@@ -164,7 +164,6 @@ export function NearbyPlaceSheet({
         <Sheet open={open} onOpenChange={onOpenChange}>
             <SheetContent
                 side="bottom"
-                swipeToClose
                 showCloseButton={false}
                 onOpenAutoFocus={(event) => event.preventDefault()}
                 className="mx-auto flex h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0 sm:max-w-xl">
@@ -186,7 +185,7 @@ export function NearbyPlaceSheet({
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                    {(state.status === "locating" || state.status === "searching") && <PlaceListSkeleton />}
+                    {(state.status === "locating" || state.status === "searching") && <PlaceListSkeleton searching={state.status === "searching"} />}
                     {state.status === "error" && (
                         <div className="px-4 py-5">
                             <p className="text-sm text-destructive">{state.message}</p>

@@ -6,6 +6,7 @@ import { XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { ignoreAmountKeypad } from "@/lib/amount-keypad"
+import { useSwipeToClose } from "@/hooks/use-swipe-to-close"
 import { Button } from "@/components/ui/button"
 
 function Dialog({
@@ -52,6 +53,9 @@ function DialogOverlay({
   )
 }
 
+/** 下寄せの指定（`max-sm:`）と同じ幅。`useIsMobile`（768px未満）とは一致しない */
+const isBottomAligned = () => window.matchMedia("(max-width: 639px)").matches
+
 function DialogContent({
   className,
   children,
@@ -60,20 +64,30 @@ function DialogContent({
   onPointerDownOutside,
   onFocusOutside,
   onInteractOutside,
+  swipeToClose = false,
+  style,
+  ref,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  /** 640px未満で下寄せにしているダイアログを、下へ引いて閉じられるようにする */
+  swipeToClose?: boolean
   /** 別ダイアログの上に重ねるとき true（z-index を上げる） */
   nested?: boolean
 }) {
+  const swipe = useSwipeToClose({ enabled: swipeToClose, isAllowed: isBottomAligned, ref })
+
   return (
     <DialogPortal data-slot="dialog-portal">
-      <DialogOverlay nested={nested} />
+      <DialogOverlay nested={nested} className={cn(swipe.dismissing && "!animate-none")} style={swipe.overlayStyle} />
       <DialogPrimitive.Content
+        ref={swipe.setRefs}
         data-slot="dialog-content"
+        style={{ ...style, ...swipe.contentStyle }}
         className={cn(
           "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] grid grid-cols-[minmax(0,1fr)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border p-6 shadow-lg duration-200 outline-none sm:max-w-lg [html[data-amount-keypad-open]_&]:top-[calc((100dvh-var(--amount-keypad-height))/2)] [html[data-amount-keypad-open]_&]:max-h-[calc(100dvh-var(--amount-keypad-height)-1rem)] [html[data-amount-keypad-open]_&]:overflow-y-auto",
           nested ? "z-[60]" : "z-50",
+          swipe.dismissing && "!animate-none",
           className
         )}
         onPointerDownOutside={(event) => {
@@ -91,6 +105,7 @@ function DialogContent({
         {...props}
       >
         {children}
+        {swipeToClose && <DialogPrimitive.Close ref={swipe.closeRef} tabIndex={-1} aria-hidden className="hidden" />}
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
