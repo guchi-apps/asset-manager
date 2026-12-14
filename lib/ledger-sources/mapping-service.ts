@@ -1,9 +1,11 @@
 /**
  * 取り込み元の名前の対応表の読み書きと、対応表の一括適用（Issue #816）。
  */
+import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
-import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { lockAccountForDelete, lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { loadRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import {
     buildExternalAccountClassifier,
     guessAccount,
@@ -170,22 +172,44 @@ export async function setAccountMapping(
     target: AccountMappingTarget | null,
     accountId: number | null
 ): Promise<void> {
-    if (target === null) {
-        await prisma.ledgerSourceAccountMapping.deleteMany({ where: { userId, provider, externalName } })
-        await invalidateLedgerSourceEtag(userId)
-        return
-    }
     if (target === "ACCOUNT") {
         if (accountId == null) throw new Error("対応させる口座を選んでください")
         const owned = await prisma.ledgerAccount.count({ where: { id: accountId, userId } })
         if (owned === 0) throw new Error("口座が見つかりません")
     }
-    await prisma.ledgerSourceAccountMapping.upsert({
-        where: { userId_provider_externalName: { userId, provider, externalName } },
-        create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
-        update: { target, accountId: target === "ACCOUNT" ? accountId : null },
+    // 対応の変更と外した記録は、片方だけが残らないよう同じトランザクションで書く（途中で失敗すると、再試行では元の口座が分からない）
+    await prisma.$transaction(async (tx) => {
+        // 元の口座はロックして読む。続けて口座の行に排他ロックを取り、同じ口座の対応を並行して外しても
+        // 「残りの対応」を互いに古い内容で数えないようにする（ロックを取らない読み取りはこの後に行う）
+        const [previous] = await tx.$queryRaw<{ accountId: number | null }[]>`
+            SELECT accountId FROM LedgerSourceAccountMapping
+            WHERE userId = ${userId} AND provider = ${provider} AND externalName = ${externalName} FOR UPDATE`
+        const previousId = previous?.accountId == null ? null : Number(previous.accountId)
+        if (previousId !== null) await lockAccountForDelete(tx, userId, previousId)
+        if (target === null) {
+            await tx.ledgerSourceAccountMapping.deleteMany({ where: { userId, provider, externalName } })
+        } else {
+            await tx.ledgerSourceAccountMapping.upsert({
+                where: { userId_provider_externalName: { userId, provider, externalName } },
+                create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
+                update: { target, accountId: target === "ACCOUNT" ? accountId : null },
+            })
+        }
+        await markZaimUnlinked(tx, userId, provider, previousId)
     })
     await invalidateLedgerSourceEtag(userId)
+}
+
+/**
+ * Zaimとの対応が無くなった口座に、外した時刻と、その時点のポイント（Zaimの残高に含まれているぶん）を残す
+ * （#1977。`countedManualPoints`）。ほかのZaim口座と対応が残っていれば何もしない
+ */
+async function markZaimUnlinked(tx: Prisma.TransactionClient, userId: string, provider: string, accountId: number | null): Promise<void> {
+    if (provider !== "zaim" || accountId === null) return
+    const remaining = await tx.ledgerSourceAccountMapping.count({ where: { userId, provider, target: "ACCOUNT", accountId } })
+    if (remaining > 0) return
+    await tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: { pointZaimUnlinkedAt: new Date() } })
+    await tx.$executeRaw`UPDATE LedgerPointEarning SET zaimCountedPoints = points WHERE userId = ${userId} AND accountId = ${accountId}`
 }
 
 /**
@@ -272,7 +296,9 @@ export async function applySourceMappings(userId: string, provider: string): Pro
         // CSVから移した過去の取引は Zaim の「集計の設定」を正とするので触らない（#820）
         const excludable = entries.filter((e) => !removable.includes(e.id) && e.origin !== "CSV").map((e) => e.id)
         if (removable.length > 0) {
+            const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, removable)
             await prisma.$transaction([
+                ...(adjustments.length > 0 ? [prisma.ledgerEntry.createMany({ data: adjustments })] : []),
                 prisma.ledgerSourceRecord.updateMany({ where: { userId, entryId: { in: removable } }, data: { entryId: null } }),
                 prisma.ledgerLine.deleteMany({ where: { entryId: { in: removable } } }),
                 prisma.ledgerAdvance.deleteMany({ where: { userId, entryId: { in: removable } } }),

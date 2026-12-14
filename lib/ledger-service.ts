@@ -50,7 +50,7 @@ import { MERGE_MAX_DAY_GAP, pickMergeCandidates, planMerge, type MergeEntry } fr
 import { isLaterSplit, primaryPaymentAccount } from "@/lib/ledger-payments"
 import { rewardAutoExclusionReason, type RewardProgress } from "@/lib/card-reward"
 import { loadRewardProgress } from "@/lib/ledger-reward-service"
-import { assertPointEarningAccounts, entryPointTotal, loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
+import { assertPointEarningAccounts, entryPointTotal, isRemovedPointEarning,loadPointAccruals, loadRemovedPointBaseAdjustments,loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
 import type { PointAccrual } from "@/lib/point-accrual"
 import { loadMileageProgress } from "@/lib/ledger-mileage-service"
 import type { MileageProgress } from "@/lib/etc-mileage"
@@ -515,7 +515,7 @@ function toEntryView(
         rewardOverrideNote: e.rewardOverrideNote,
         pointRateBp: e.pointRateBp,
         pointEarnings: e.pointEarnings
-            .slice()
+            .filter((p) => !isRemovedPointEarning(p, accountsById.get(p.accountId)))
             .sort((x, y) => x.order - y.order || x.id - y.id)
             .map((p) => ({ accountId: p.accountId, points: p.points })),
         pointTotal: entryPointTotal(e, [...accountsById.values()]),
@@ -1175,6 +1175,17 @@ async function writeEntryUpdateInTx(
     await tx.ledgerAdvance.deleteMany({ where: { entryId, userId } })
     await tx.ledgerPayment.deleteMany({ where: { entryId, userId } })
     // ポイント還元（#1583）は送られたときだけ作り直す（送らない経路では既存の行を残す）
+    // 作り直す行には、Zaimの残高に含まれているぶん（#1977）を口座ごとに引き継ぐ
+    const previousEarnings = input.pointEarnings
+        ? await tx.ledgerPointEarning.findMany({ where: { entryId, userId }, select: { accountId: true, zaimCountedPoints: true } })
+        : []
+    // 消した手入力の行に基準値があれば 0pt の行として残し、残高の差分と追加し直しに使う（`isRemovedPointEarning`）
+    const removedIds = previousEarnings
+        .filter((p) => p.zaimCountedPoints > 0 && !input.pointEarnings?.some((e) => e.accountId === p.accountId))
+        .map((p) => p.accountId)
+    const keptAsZero = removedIds.length === 0
+        ? []
+        : await tx.ledgerAccount.findMany({ where: { userId, id: { in: removedIds }, pointSourceAccountId: null }, select: { id: true } })
     if (input.pointEarnings) await tx.ledgerPointEarning.deleteMany({ where: { entryId, userId } })
     await tx.ledgerEntry.update({
         where: { id: entryId },
@@ -1204,7 +1215,9 @@ async function writeEntryUpdateInTx(
             lines: { create: lineRowsForUpdate(input.lines, existing.lines) },
             advances: { create: advanceRows(userId, input.advances) },
             payments: { create: paymentRows(userId, input.payments) },
-            ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings) } } : {}),
+            ...(input.pointEarnings
+                ? { pointEarnings: { create: pointEarningRows(userId, [...input.pointEarnings, ...keptAsZero.map((a) => ({ accountId: a.id, points: 0 }))], previousEarnings) } }
+                : {}),
         },
     })
 }
@@ -1392,6 +1405,11 @@ export async function deleteEntryInTx(tx: Prisma.TransactionClient, userId: stri
     await tx.ledgerLine.deleteMany({ where: { entryId } })
     await tx.ledgerAdvance.deleteMany({ where: { entryId, userId } })
     await tx.ledgerPayment.deleteMany({ where: { entryId, userId } })
+    const adjustments = await loadRemovedPointBaseAdjustments(tx, userId, [entryId])
+    if (adjustments.length > 0) {
+        await lockAccountsForWrite(tx, userId, adjustments.map((a) => a.fromAccountId))
+        await tx.ledgerEntry.createMany({ data: adjustments })
+    }
     await tx.ledgerPointEarning.deleteMany({ where: { entryId, userId } })
     // この取引を返金元にしていた返金の紐づけを外す（#1259）
     await clearRefundLinks(tx, userId, [entryId])
@@ -1563,9 +1581,14 @@ export async function deleteAccount(userId: string, accountId: number, confirmNa
  * 品目・立て替え・分けた支払いも明示的に消し、レシート・メールの登録を外し、取り込み元の明細は `deleteEntry` と同じく
  * `DISMISSED` にして次の取り込みで作り直さない。
  */
-async function deleteEntriesInTx(tx: Prisma.TransactionClient, userId: string, ids: readonly number[]): Promise<void> {
+async function deleteEntriesInTx(tx: Prisma.TransactionClient, userId: string, ids: readonly number[], deletingAccountId?: number): Promise<void> {
     for (let i = 0; i < ids.length; i += DELETE_CHUNK) {
         const chunk = ids.slice(i, i + DELETE_CHUNK)
+        const adjustments = await loadRemovedPointBaseAdjustments(tx, userId, chunk, deletingAccountId)
+        if (adjustments.length > 0) {
+            await lockAccountsForWrite(tx, userId, adjustments.map((a) => a.fromAccountId))
+            await tx.ledgerEntry.createMany({ data: adjustments })
+        }
         await tx.ledgerLine.deleteMany({ where: { entryId: { in: chunk } } })
         await tx.ledgerAdvance.deleteMany({ where: { entryId: { in: chunk }, userId } })
         await tx.ledgerPointEarning.deleteMany({ where: { entryId: { in: chunk }, userId } })
@@ -1594,7 +1617,7 @@ async function deleteAccountLocked(userId: string, accountId: number): Promise<v
             const entries = await tx.$queryRaw<{ id: number }[]>`
                 SELECT id FROM LedgerEntry WHERE userId = ${userId} AND (fromAccountId = ${accountId} OR toAccountId = ${accountId}
                     OR EXISTS (SELECT 1 FROM LedgerPayment p WHERE p.entryId = LedgerEntry.id AND p.accountId = ${accountId})) FOR UPDATE`
-            await deleteEntriesInTx(tx, userId, entries.map((e) => Number(e.id)))
+            await deleteEntriesInTx(tx, userId, entries.map((e) => Number(e.id)), accountId)
             // 取り込み元の口座名の対応も外す（次の取り込みで「未対応」として出る）
             await tx.ledgerSourceAccountMapping.deleteMany({ where: { userId, accountId } })
             await invalidateLedgerSourceEtag(userId, tx)
@@ -2076,8 +2099,19 @@ function rewardOverrideData(input: { rewardOverride?: boolean | null; rewardOver
 }
 
 /** 取引の保存に付けるポイント還元率の上書き。入力に無ければ何も書かず既存の値を残す */
-function pointEarningRows(userId: string, earnings: readonly ParsedPointEarning[]) {
-    return earnings.map((e, index) => ({ userId, accountId: e.accountId, points: e.points, order: index }))
+function pointEarningRows(
+    userId: string,
+    earnings: readonly ParsedPointEarning[],
+    previous: readonly { accountId: number; zaimCountedPoints: number }[] = []
+) {
+    const counted = new Map(previous.map((p) => [p.accountId, p.zaimCountedPoints]))
+    return earnings.map((e, index) => ({
+        userId,
+        accountId: e.accountId,
+        points: e.points,
+        order: index,
+        zaimCountedPoints: counted.get(e.accountId) ?? 0,
+    }))
 }
 
 function pointRateData(input: { pointRateBp?: number | null }): { pointRateBp?: number | null } {

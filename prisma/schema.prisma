@@ -1385,6 +1385,9 @@ model LedgerAccount {
   pointBaseLagDays Int               @default(1)
   /// ボーナス分（基本を超えた還元率の分）が付与されるまでの日数（支払い日から。翌日起算30日後 = 31）
   pointBonusLagDays Int              @default(31)
+  /// Zaimの口座との対応付けを最後に外した時刻（#1977）。手入力のポイントは、これより前のぶんを残高に足さない
+  /// （対応中の残高はZaimの値で、そこに含まれているため）。null は外したことが無い
+  pointZaimUnlinkedAt DateTime?
   /// ETCマイレージの使用分・残高を出す口座か（ETC利用照会の口座。種類が「その他」の口座だけが true にできる）
   mileageEnabled   Boolean           @default(false)
   createdAt        DateTime          @default(now())
@@ -1682,6 +1685,8 @@ model LedgerPointEarning {
   accountId Int
   /// 付いたポイント（0以上の整数。1pt = 1円として残高に足す）
   points    Int
+  /// Zaimとの対応を外した時点のポイント数（#1977）。Zaimの残高に含まれているので、残高にはこの分を引いて足す。外した後に入れた行は 0
+  zaimCountedPoints Int   @default(0)
   order     Int         @default(0)
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
