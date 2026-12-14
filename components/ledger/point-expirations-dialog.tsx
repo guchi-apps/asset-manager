@@ -1,7 +1,7 @@
 "use client"
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetDragHandle, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { jstTodayKey } from "@/lib/date-field"
 import { buildPointExpiryRows, formatPointAmount, hasPointExpirations, resolvePointUnit, POINT_UNIT_LABELS, sumPointExpirations } from "@/lib/ledger-points"
@@ -60,7 +60,8 @@ export function PointExpirationsDialog({ point, onOpenChange }: { point: ZaimPoi
     if (isMobile) {
         return (
             <Sheet open={point !== null} onOpenChange={onOpenChange}>
-                <SheetContent side="bottom" swipeToClose className="gap-3 rounded-t-2xl px-4 pb-8">
+                <SheetContent side="bottom" className="gap-3 rounded-t-2xl px-4 pb-8">
+                    <SheetDragHandle className="-mb-3" />
                     <SheetHeader className="p-0 pt-2">
                         <SheetTitle>{title}</SheetTitle>
                         <SheetDescription>{description}</SheetDescription>

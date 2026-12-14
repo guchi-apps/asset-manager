@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetDragHandle, SheetTitle } from "@/components/ui/sheet"
 import { FieldRow, RowGroup } from "@/components/ledger/field-row"
 import { AccountPickerPane, EXTERNAL_POINT, EXTERNAL_POINT_LABEL, LATER, PAY_LATER, PickerFrame, PickerItem } from "@/components/ledger/account-picker-pane"
 import { formatDate, formatYen } from "@/components/ledger/format"
@@ -905,6 +905,7 @@ export function EntryFormDialog({
         <>
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent
+                swipeToClose={pane === null}
                 onOpenAutoFocus={entry ? (event) => event.preventDefault() : undefined}
                 onEscapeKeyDown={(event) => {
                     // 口座を選んでいる間のEscは、ダイアログを閉じずに編集画面へ戻す
@@ -924,7 +925,8 @@ export function EntryFormDialog({
                         "col-start-1 row-start-1 flex min-h-0 flex-col transition-transform duration-300 ease-out motion-reduce:transition-none",
                         pane !== null && "-translate-x-full"
                     )}>
-                <DialogHeader className="px-4 pt-4 pb-1 sm:px-5">
+                <SheetDragHandle className="sm:hidden" />
+                <DialogHeader className="px-4 pt-4 pb-1 max-sm:pt-1 sm:px-5">
                     <div className="flex items-center justify-between gap-2 pr-8">
                         <DialogTitle>{entry ? "取引を編集" : "取引を追加"}</DialogTitle>
                         {!entry && canReceipt === true && (
@@ -1736,7 +1738,7 @@ export function EntryFormDialog({
                 <SheetContent
                     side="bottom"
                     showCloseButton={false}
-                    swipeToClose
+                    swipeToClose={!sheetCategory}
                     onOpenAutoFocus={(event) => event.preventDefault()}
                     onEscapeKeyDown={(event) => {
                         // カテゴリを選んでいる間のEscは、シートを閉じずに品目の編集へ戻す

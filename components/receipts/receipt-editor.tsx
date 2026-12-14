@@ -923,7 +923,6 @@ function ItemEditSheet({
             <SheetContent
                 side="bottom"
                 showCloseButton={false}
-                swipeToClose
                 onOpenAutoFocus={(event) => event.preventDefault()}
                 className="mx-auto flex max-h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0 sm:max-w-xl"
             >
