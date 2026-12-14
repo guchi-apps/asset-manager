@@ -6,6 +6,7 @@ import { Loader2, RotateCw } from "lucide-react"
 import { NearbyPlaceMap, type NearbyMapMarker } from "@/components/ledger/nearby-place-map"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { Skeleton } from "@/components/ui/skeleton"
 import type { Coordinates, NearbyPlace } from "@/lib/nearby-places"
 
 type State =
@@ -30,6 +31,48 @@ const SEARCH_LIMIT_MS = 20_000
 
 function formatDistance(meters: number): string {
     return meters >= 1000 ? `${(meters / 1000).toFixed(1)}km` : `${meters}m`
+}
+
+/** 検索が終わるまでの一覧。取得後の「いまいるお店？」と行に高さを合わせる（#1984） */
+function PlaceListSkeleton() {
+    return (
+        <>
+            <div className="mx-4 mt-3 mb-1 flex items-center gap-3 rounded-xl border border-border px-3.5 py-3" aria-hidden>
+                <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex h-4 items-center">
+                        <Skeleton className="h-3 w-16" />
+                    </span>
+                    <span className="flex h-6 items-center">
+                        <Skeleton className="h-4 w-36" />
+                    </span>
+                    <span className="flex h-4 items-center">
+                        <Skeleton className="h-3 w-24" />
+                    </span>
+                </div>
+                <Skeleton className="h-9 w-20 rounded-lg" />
+            </div>
+            <p className="flex items-center gap-2 px-4 pt-3 pb-1 text-xs text-muted-foreground" role="status">
+                <Loader2 className="size-3 animate-spin" aria-hidden />
+                近くのお店を検索中…
+            </p>
+            <ul className="divide-y divide-border" aria-hidden>
+                {["w-32", "w-40", "w-28", "w-36", "w-32", "w-44", "w-28"].map((width, index) => (
+                    <li key={index} className="flex min-h-12 items-center gap-3 px-4 py-2">
+                        <Skeleton className="size-5 shrink-0 rounded-full" />
+                        <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="flex h-5 items-center">
+                                <Skeleton className={`h-3.5 ${width}`} />
+                            </span>
+                            <span className="flex h-4 items-center">
+                                <Skeleton className="h-3 w-16" />
+                            </span>
+                        </div>
+                        <Skeleton className="h-3 w-9" />
+                    </li>
+                ))}
+            </ul>
+        </>
+    )
 }
 
 /** 現在地の周辺のお店を地図と一覧で出し、選んだ店名を返すシート（#1171・#1194）。位置情報は保存しない */
@@ -124,7 +167,7 @@ export function NearbyPlaceSheet({
                 swipeToClose
                 showCloseButton={false}
                 onOpenAutoFocus={(event) => event.preventDefault()}
-                className="mx-auto flex max-h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0 sm:max-w-xl">
+                className="mx-auto flex h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0 sm:max-w-xl">
                 <div data-sheet-drag-handle className="touch-none px-4 pt-2 pb-2">
                     <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border" aria-hidden />
                     <SheetTitle className="text-center text-base">近くのお店</SheetTitle>
@@ -143,12 +186,7 @@ export function NearbyPlaceSheet({
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                    {state.status === "searching" && (
-                        <p className="flex items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground">
-                            <Loader2 className="size-4 animate-spin" aria-hidden />
-                            近くのお店を検索中…
-                        </p>
-                    )}
+                    {(state.status === "locating" || state.status === "searching") && <PlaceListSkeleton />}
                     {state.status === "error" && (
                         <div className="px-4 py-5">
                             <p className="text-sm text-destructive">{state.message}</p>

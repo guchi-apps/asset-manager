@@ -186,7 +186,7 @@ export function CategoryTrend({
                     showCloseButton={false}
                     swipeToClose
                     onOpenAutoFocus={(ev) => ev.preventDefault()}
-                    className="mx-auto flex max-h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0"
+                    className="mx-auto flex h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0"
                 >
                     <div data-sheet-drag-handle className="touch-none px-4 pt-2 pb-1">
                         <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-border" aria-hidden />
