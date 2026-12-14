@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react"
 
 import { getCategoryDetail } from "@/app/actions/ledger"
 import { formatYen } from "@/components/ledger/format"
+import { Skeleton } from "@/components/ui/skeleton"
 import type { CategoryTrendRow } from "@/lib/ledger-category-trend"
 import type { CategoryDetail } from "@/lib/ledger-category-detail-service"
 import { searchQueryString, EMPTY_SEARCH_FILTERS } from "@/lib/ledger-search"
@@ -62,6 +63,7 @@ export function CategoryDetailBody({
         .filter((child) => child.amount !== 0)
         .sort((a, b) => b.amount - a.amount)
     const childMax = Math.max(...children.map((c) => c.amount), 1)
+    const loading = !detail && !failed
     const payeeLabel = kind === "expense" ? "よく使う支払い先" : "おもな入金元"
     const searchHref = range
         ? `/ledger/search?${searchQueryString({
@@ -114,10 +116,11 @@ export function CategoryDetailBody({
             <section className="flex flex-col">
                 <h4 className="flex items-center gap-2 pb-1 text-sm font-semibold">
                     {payeeLabel}（{labels.length}か月）
-                    {!detail && !failed && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="読み込み中" />}
+                    {loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="読み込み中" />}
                 </h4>
                 {failed && <p className="text-xs text-destructive">読み込めませんでした。</p>}
                 {detail && detail.payees.length === 0 && <p className="text-xs text-muted-foreground">取引はありません。</p>}
+                {loading && <SkeletonRows widths={["w-36", "w-28", "w-32", "w-24", "w-40"]} />}
                 {detail?.payees.map((payee, i) => (
                     <div key={`${payee.place}-${i}`} className="flex justify-between gap-2 border-t py-1.5 text-sm first-of-type:border-t-0">
                         <span className={cn("min-w-0 truncate", payee.place === null && "text-muted-foreground")}>
@@ -129,6 +132,12 @@ export function CategoryDetailBody({
                 ))}
             </section>
 
+            {loading && (
+                <section className="flex flex-col">
+                    <h4 className="pb-1 text-sm font-semibold">最近の取引</h4>
+                    <SkeletonRows widths={["w-44", "w-36", "w-48", "w-32", "w-40"]} />
+                </section>
+            )}
             {detail && detail.recent.length > 0 && (
                 <section className="flex flex-col">
                     <h4 className="pb-1 text-sm font-semibold">最近の取引</h4>
@@ -159,6 +168,20 @@ export function CategoryDetailBody({
             )}
         </>
     )
+}
+
+/** 読み込み中の行。取得後の行と同じ高さにして、下の内容とシートが動かないようにする（#1984） */
+function SkeletonRows({ widths }: { widths: string[] }) {
+    return widths.map((width) => (
+        <div key={width} className="flex justify-between gap-2 border-t py-1.5 text-sm first-of-type:border-t-0" aria-hidden>
+            <span className="flex h-5 items-center">
+                <Skeleton className={cn("h-3.5", width)} />
+            </span>
+            <span className="flex h-5 items-center">
+                <Skeleton className="h-3.5 w-14" />
+            </span>
+        </div>
+    ))
 }
 
 const WIDTH = 600
