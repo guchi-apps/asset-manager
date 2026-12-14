@@ -112,7 +112,8 @@ export function removedPointBaseAdjustments(
 
 /**
  * `entryIds` のポイントの行が消えるときに残す残高調整の内容を返す。`exceptAccountId` は一緒に削除する口座（調整を作らない）。
- * 取引を消すときは、直接ではなく `writeRemovedPointBaseAdjustments` を使う
+ * 取引を消すときは `writeRemovedPointBaseAdjustments` を使う。直接呼んでよいのは、返した調整の作成と `ledgerEntry.delete` を
+ * 同じ配列の `$transaction` に入れる経路だけ（二重に走った後の側は `delete` が失敗して、調整の作成も巻き戻る）
  */
 export async function loadRemovedPointBaseAdjustments(
     db: Pick<Prisma.TransactionClient, "ledgerPointEarning" | "ledgerAccount" | "ledgerSourceAccountMapping">,
