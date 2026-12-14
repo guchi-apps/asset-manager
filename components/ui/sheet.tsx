@@ -6,6 +6,7 @@ import { XIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { ignoreAmountKeypad } from "@/lib/amount-keypad"
+import { useSwipeToClose } from "@/hooks/use-swipe-to-close"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -53,81 +54,32 @@ function SheetContent({
   onPointerDownOutside,
   onFocusOutside,
   onInteractOutside,
-  swipeToClose = false,
+  swipeToClose = true,
   style,
-  onPointerDown: onPointerDownProp,
-  onPointerMove: onPointerMoveProp,
+  ref,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
   /**
-   * side="bottom" のとき、`data-sheet-drag-handle` を付けた領域を下へ引くと、シートが指に追従して閉じる。
-   * 暗幕の濃さも引いた量に連動する。
+   * side="bottom" のとき、下へ引くとシートが指に追従して閉じる（既定で有効）。本文は一番上まで
+   * 表示しているときだけ受け付ける。つまみは `SheetDragHandle` を置く。
    */
   swipeToClose?: boolean
 }) {
-  const swipe = swipeToClose && side === "bottom"
-  const closeRef = React.useRef<HTMLButtonElement>(null)
-  const drag = React.useRef<{ id: number; startY: number; lastY: number; lastT: number; v: number; height: number } | null>(null)
-  const [dragY, setDragY] = React.useState(0)
-  const [dragging, setDragging] = React.useState(false)
-  const [dismissing, setDismissing] = React.useState(false)
-  const moved = dragY > 0 || dismissing
-
-  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    onPointerDownProp?.(event)
-    if (!swipe || dismissing || (event.pointerType === "mouse" && event.button !== 0)) return
-    if (!(event.target instanceof Element) || !event.target.closest("[data-sheet-drag-handle]")) return
-    event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { id: event.pointerId, startY: event.clientY, lastY: event.clientY, lastT: event.timeStamp, v: 0, height: event.currentTarget.offsetHeight }
-    setDragging(true)
-  }
-  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    onPointerMoveProp?.(event)
-    const d = drag.current
-    if (!d || d.id !== event.pointerId) return
-    const dt = event.timeStamp - d.lastT
-    if (dt > 0) d.v = (event.clientY - d.lastY) / dt
-    d.lastY = event.clientY
-    d.lastT = event.timeStamp
-    // 上へは動かさない
-    setDragY(Math.max(0, event.clientY - d.startY))
-  }
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
-    const d = drag.current
-    if (!d || d.id !== event.pointerId) return
-    drag.current = null
-    setDragging(false)
-    const dy = Math.max(0, event.clientY - d.startY)
-    if (!cancelled && (dy > Math.min(120, d.height * 0.3) || (d.v > 0.6 && dy > 24))) {
-      // 下まで送りきってから閉じる。Radixの閉じるアニメは0位置から始まるため、このときは無効にする
-      setDismissing(true)
-      setDragY(d.height)
-      window.setTimeout(() => {
-        closeRef.current?.click()
-        window.setTimeout(() => {
-          setDismissing(false)
-          setDragY(0)
-        }, 100)
-      }, 200)
-    } else {
-      setDragY(0)
-    }
-  }
+  const swipe = useSwipeToClose({ enabled: swipeToClose && side === "bottom", ref })
+  const { dismissing } = swipe
 
   return (
     <SheetPortal>
       <SheetOverlay
         className={cn(dismissing && "!animate-none")}
-        style={moved ? { opacity: dismissing ? 0 : Math.max(0, 1 - dragY / 400), transition: dragging ? "none" : "opacity 200ms ease-out" } : undefined}
+        style={swipe.overlayStyle}
       />
       <SheetPrimitive.Content
+        ref={swipe.setRefs}
         data-slot="sheet-content"
-        style={{
-          ...style,
-          ...(moved ? { transform: `translateY(${dragY}px)`, transition: dragging ? "none" : "transform 200ms ease-out" } : null),
-        }}
+        style={{ ...style, ...swipe.contentStyle }}
         className={cn(
           "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col gap-4 shadow-lg transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500",
           side === "right" &&
@@ -141,10 +93,6 @@ function SheetContent({
           dismissing && "!animate-none",
           className
         )}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={(event) => endDrag(event, false)}
-        onPointerCancel={(event) => endDrag(event, true)}
         onPointerDownOutside={(event) => {
           ignoreAmountKeypad(event)
           onPointerDownOutside?.(event)
@@ -160,7 +108,7 @@ function SheetContent({
         {...props}
       >
         {children}
-        {swipe && <SheetPrimitive.Close ref={closeRef} tabIndex={-1} aria-hidden className="hidden" />}
+        {side === "bottom" && <SheetPrimitive.Close ref={swipe.closeRef} tabIndex={-1} aria-hidden className="hidden" />}
         {showCloseButton && (
           <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
             <XIcon className="size-4" />
@@ -169,6 +117,19 @@ function SheetContent({
         )}
       </SheetPrimitive.Content>
     </SheetPortal>
+  )
+}
+
+/** 下へ引いて閉じられることを示すつまみ。ここはスクロール位置にかかわらず引ける */
+function SheetDragHandle({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-sheet-drag-handle
+      className={cn("flex shrink-0 touch-none justify-center pt-2 pb-1", className)}
+      {...props}
+    >
+      <span className="bg-border h-1 w-10 rounded-full" aria-hidden />
+    </div>
   )
 }
 
@@ -223,6 +184,7 @@ export {
   SheetTrigger,
   SheetClose,
   SheetContent,
+  SheetDragHandle,
   SheetHeader,
   SheetFooter,
   SheetTitle,

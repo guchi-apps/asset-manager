@@ -10,7 +10,7 @@ import { CurrencyInput } from "@/components/ui/currency-input"
 import { DateField } from "@/components/ui/date-field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDragHandle, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { EntryFormDialog } from "@/components/ledger/entry-form-dialog"
 import { EntryTimeline } from "@/components/ledger/entry-timeline"
 import { formatDate, formatYen } from "@/components/ledger/format"
@@ -122,7 +122,8 @@ export function SearchContent({ data, filters }: { data: LedgerSearchData; filte
 
             <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
                 <SheetContent side="bottom" className="max-h-[85dvh] gap-0 rounded-t-2xl" aria-describedby={undefined}>
-                    <SheetHeader>
+                    <SheetDragHandle />
+                    <SheetHeader className="pt-1">
                         <SheetTitle>検索条件</SheetTitle>
                     </SheetHeader>
                     <form onSubmit={submit} className="flex min-h-0 flex-col">

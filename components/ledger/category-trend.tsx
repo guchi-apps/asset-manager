@@ -184,7 +184,6 @@ export function CategoryTrend({
                 <SheetContent
                     side="bottom"
                     showCloseButton={false}
-                    swipeToClose
                     onOpenAutoFocus={(ev) => ev.preventDefault()}
                     className="mx-auto flex h-[85dvh] flex-col gap-0 overflow-hidden rounded-t-2xl p-0"
                 >

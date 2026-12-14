@@ -21,6 +21,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import {
     Sheet,
     SheetContent,
+    SheetDragHandle,
     SheetDescription,
     SheetHeader,
     SheetTitle,
@@ -92,7 +93,8 @@ export function SettingsSheetCard({
                 </button>
             </SheetTrigger>
             <SheetContent side="bottom" className="max-h-[85dvh] gap-0 p-0">
-                <SheetHeader className="pr-10 text-left">
+                <SheetDragHandle />
+                <SheetHeader className="pt-1 pr-10 text-left">
                     <SheetTitle className="text-base">{title}</SheetTitle>
                     <SheetDescription>{description}</SheetDescription>
                     {headerAction && <div className="pt-1">{headerAction}</div>}

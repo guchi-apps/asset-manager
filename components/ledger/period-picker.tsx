@@ -3,7 +3,7 @@
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetDragHandle, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { LEDGER_OFFSET_LIMIT, monthIndexParts, offsetForMonth, periodMonthIndex } from "@/lib/ledger-period-index"
 import { cn } from "@/lib/utils"
 
@@ -139,13 +139,10 @@ export function PeriodPicker({
             <SheetTrigger asChild>{children}</SheetTrigger>
             <SheetContent
                 side="bottom"
-                swipeToClose
                 showCloseButton={false}
                 className="rounded-t-2xl px-5 pb-6 sm:mx-auto sm:max-w-md"
             >
-                <div data-sheet-drag-handle className="-mx-5 -mt-1 flex touch-none justify-center pt-3 pb-1">
-                    <span className="h-1 w-10 rounded-full bg-border" aria-hidden />
-                </div>
+                <SheetDragHandle className="-mx-5 -mt-1 pt-3" />
                 <div className="flex items-center justify-between">
                     <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>
                         キャンセル
@@ -156,7 +153,7 @@ export function PeriodPicker({
                     </Button>
                 </div>
                 <SheetDescription className="sr-only">上下にスクロールして年と月を選び、表示するを押します。</SheetDescription>
-                <div className="relative mx-auto flex w-full gap-2" style={{ height: ITEM_HEIGHT * VISIBLE_ROWS }}>
+                <div data-sheet-no-swipe className="relative mx-auto flex w-full gap-2" style={{ height: ITEM_HEIGHT * VISIBLE_ROWS }}>
                     <div
                         aria-hidden
                         className="pointer-events-none absolute inset-x-0 rounded-lg bg-primary/10"

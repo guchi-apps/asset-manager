@@ -28,6 +28,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog"
+import { SheetDragHandle } from "@/components/ui/sheet"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
@@ -391,7 +392,8 @@ function CategoryFormDialog({
 
     return (
         <Dialog open={form !== null} onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className={SHEET_CLASS} onOpenAutoFocus={preventAutoFocus}>
+            <DialogContent swipeToClose className={SHEET_CLASS} onOpenAutoFocus={preventAutoFocus}>
+                <SheetDragHandle className="-mt-4 -mb-2 sm:hidden" />
                 <DialogHeader>
                     <DialogTitle>{form?.mode === "edit" ? "カテゴリを編集" : "カテゴリを追加"}</DialogTitle>
                     <DialogDescription className="sr-only">カテゴリ名と親を入力します</DialogDescription>
@@ -514,7 +516,8 @@ function MergeDialog({
 
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className={SHEET_CLASS} onOpenAutoFocus={preventAutoFocus}>
+            <DialogContent swipeToClose className={SHEET_CLASS} onOpenAutoFocus={preventAutoFocus}>
+                <SheetDragHandle className="-mt-4 -mb-2 sm:hidden" />
                 <DialogHeader>
                     <DialogTitle>「{nameOf(source)}」を統合</DialogTitle>
                     <DialogDescription>
