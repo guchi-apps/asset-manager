@@ -5,7 +5,7 @@ import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
 import { lockAccountForDelete, lockAccountsForWrite } from "@/lib/ledger-account-lock"
-import { loadRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
+import { writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import {
     buildExternalAccountClassifier,
     guessAccount,
@@ -296,16 +296,18 @@ export async function applySourceMappings(userId: string, provider: string): Pro
         // CSVから移した過去の取引は Zaim の「集計の設定」を正とするので触らない（#820）
         const excludable = entries.filter((e) => !removable.includes(e.id) && e.origin !== "CSV").map((e) => e.id)
         if (removable.length > 0) {
-            const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, removable)
-            await prisma.$transaction([
-                ...(adjustments.length > 0 ? [prisma.ledgerEntry.createMany({ data: adjustments })] : []),
-                prisma.ledgerSourceRecord.updateMany({ where: { userId, entryId: { in: removable } }, data: { entryId: null } }),
-                prisma.ledgerLine.deleteMany({ where: { entryId: { in: removable } } }),
-                prisma.ledgerAdvance.deleteMany({ where: { userId, entryId: { in: removable } } }),
-                prisma.ledgerPointEarning.deleteMany({ where: { userId, entryId: { in: removable } } }),
-                prisma.ledgerPayment.deleteMany({ where: { userId, entryId: { in: removable } } }),
-                prisma.ledgerEntry.deleteMany({ where: { id: { in: removable } } }),
-            ])
+            await prisma.$transaction(
+                async (tx) => {
+                    await writeRemovedPointBaseAdjustments(tx, userId, removable)
+                    await tx.ledgerSourceRecord.updateMany({ where: { userId, entryId: { in: removable } }, data: { entryId: null } })
+                    await tx.ledgerLine.deleteMany({ where: { entryId: { in: removable } } })
+                    await tx.ledgerAdvance.deleteMany({ where: { userId, entryId: { in: removable } } })
+                    await tx.ledgerPointEarning.deleteMany({ where: { userId, entryId: { in: removable } } })
+                    await tx.ledgerPayment.deleteMany({ where: { userId, entryId: { in: removable } } })
+                    await tx.ledgerEntry.deleteMany({ where: { id: { in: removable }, userId } })
+                },
+                { timeout: 60_000 }
+            )
         }
         if (excludable.length > 0) {
             await prisma.ledgerEntry.updateMany({ where: { id: { in: excludable } }, data: { excludeFromTotals: true } })

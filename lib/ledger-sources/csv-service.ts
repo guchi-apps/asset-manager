@@ -7,7 +7,7 @@
  * （#1347。`pickLateArrivals`）。**そのあとで同じ期間のCSVを取り込み直すと、その明細は二重になる**（CSV側は明細idで重複を判定できない）。
  */
 import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
-import { loadRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
+import { writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
 import { findOffsettingPairs } from "@/lib/ledger-adjustment-pairs"
@@ -215,17 +215,19 @@ const STALE_IMPORT_MS = 10 * 60 * 1000
 /** 取り込み1回ぶんの取引・品目・記録を消す */
 async function discardBatch(userId: string, batchId: number): Promise<number> {
     const ids = (await prisma.ledgerEntry.findMany({ where: { userId, importBatchId: batchId }, select: { id: true } })).map((e) => e.id)
-    const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, ids)
-    await prisma.$transaction([
-        ...(adjustments.length > 0 ? [prisma.ledgerEntry.createMany({ data: adjustments })] : []),
-        prisma.ledgerLine.deleteMany({ where: { entryId: { in: ids } } }),
-        prisma.ledgerAdvance.deleteMany({ where: { userId, entryId: { in: ids } } }),
-        prisma.ledgerPointEarning.deleteMany({ where: { userId, entryId: { in: ids } } }),
-        prisma.ledgerPayment.deleteMany({ where: { userId, entryId: { in: ids } } }),
-        prisma.receiptImport.updateMany({ where: { userId, ledgerEntryId: { in: ids } }, data: { ledgerEntryId: null, ledgerAccountId: null } }),
-        prisma.ledgerEntry.deleteMany({ where: { id: { in: ids } } }),
-        prisma.ledgerImportBatch.deleteMany({ where: { id: batchId, userId } }),
-    ])
+    await prisma.$transaction(
+        async (tx) => {
+            await writeRemovedPointBaseAdjustments(tx, userId, ids)
+            await tx.ledgerLine.deleteMany({ where: { entryId: { in: ids } } })
+            await tx.ledgerAdvance.deleteMany({ where: { userId, entryId: { in: ids } } })
+            await tx.ledgerPointEarning.deleteMany({ where: { userId, entryId: { in: ids } } })
+            await tx.ledgerPayment.deleteMany({ where: { userId, entryId: { in: ids } } })
+            await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: { in: ids } }, data: { ledgerEntryId: null, ledgerAccountId: null } })
+            await tx.ledgerEntry.deleteMany({ where: { id: { in: ids }, userId } })
+            await tx.ledgerImportBatch.deleteMany({ where: { id: batchId, userId } })
+        },
+        { timeout: 60_000 }
+    )
     return ids.length
 }
 

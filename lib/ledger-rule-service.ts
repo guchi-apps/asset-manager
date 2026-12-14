@@ -2,7 +2,7 @@
  * 分類ルールの読み書きと、取り込み済みの取引への当て直し（Issue #834）。判定は `lib/ledger-rules.ts`。
  */
 import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
-import { loadRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
+import { writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import { prisma } from "@/lib/prisma"
 import { classify, findRule, isTransferIn, transferToAccount, RULE_FIELDS, sortRules, type ClassificationRule, type ParsedRule, type RuleField, type RuleTarget } from "@/lib/ledger-rules"
 import { loadClassificationRules, loadMappingResolver, loadPlaceHistory, readRuleTarget } from "@/lib/ledger-sources/mapping-service"
@@ -258,17 +258,19 @@ async function executeApplyPlan(userId: string, plan: ApplyPlan): Promise<ApplyR
         lines += result.count
     }
     if (removable.length > 0) {
-        const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, removable)
-        await prisma.$transaction([
-            ...(adjustments.length > 0 ? [prisma.ledgerEntry.createMany({ data: adjustments })] : []),
-            prisma.ledgerSourceRecord.updateMany({ where: { userId, entryId: { in: removable } }, data: { entryId: null } }),
-            prisma.receiptImport.updateMany({ where: { userId, ledgerEntryId: { in: removable } }, data: { ledgerEntryId: null, ledgerAccountId: null } }),
-            prisma.ledgerLine.deleteMany({ where: { entryId: { in: removable } } }),
-            prisma.ledgerAdvance.deleteMany({ where: { userId, entryId: { in: removable } } }),
-            prisma.ledgerPointEarning.deleteMany({ where: { userId, entryId: { in: removable } } }),
-            prisma.ledgerPayment.deleteMany({ where: { userId, entryId: { in: removable } } }),
-            prisma.ledgerEntry.deleteMany({ where: { id: { in: removable }, userId } }),
-        ])
+        await prisma.$transaction(
+            async (tx) => {
+                await writeRemovedPointBaseAdjustments(tx, userId, removable)
+                await tx.ledgerSourceRecord.updateMany({ where: { userId, entryId: { in: removable } }, data: { entryId: null } })
+                await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: { in: removable } }, data: { ledgerEntryId: null, ledgerAccountId: null } })
+                await tx.ledgerLine.deleteMany({ where: { entryId: { in: removable } } })
+                await tx.ledgerAdvance.deleteMany({ where: { userId, entryId: { in: removable } } })
+                await tx.ledgerPointEarning.deleteMany({ where: { userId, entryId: { in: removable } } })
+                await tx.ledgerPayment.deleteMany({ where: { userId, entryId: { in: removable } } })
+                await tx.ledgerEntry.deleteMany({ where: { id: { in: removable }, userId } })
+            },
+            { timeout: 60_000 }
+        )
     }
     if (excludable.length > 0) {
         await prisma.ledgerEntry.updateMany({ where: { id: { in: excludable }, userId }, data: { excludeFromTotals: true } })
@@ -279,11 +281,7 @@ async function executeApplyPlan(userId: string, plan: ApplyPlan): Promise<ApplyR
             await tx.ledgerLine.deleteMany({ where: { entryId: t.id } })
             // 振替には立て替え・後払い（#880）は付かない
             await tx.ledgerAdvance.deleteMany({ where: { userId, entryId: t.id } })
-            const adjustments = await loadRemovedPointBaseAdjustments(tx, userId, [t.id])
-            if (adjustments.length > 0) {
-                await lockAccountsForWrite(tx, userId, adjustments.map((a) => a.fromAccountId))
-                await tx.ledgerEntry.createMany({ data: adjustments })
-            }
+            await writeRemovedPointBaseAdjustments(tx, userId, [t.id])
             await tx.ledgerPointEarning.deleteMany({ where: { userId, entryId: t.id } })
             await tx.ledgerPayment.deleteMany({ where: { userId, entryId: t.id } })
             await tx.ledgerEntry.update({
