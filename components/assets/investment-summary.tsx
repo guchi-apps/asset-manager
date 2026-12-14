@@ -1,7 +1,7 @@
 "use client"
 
 import { InvestmentSummaryCard } from "@/components/dashboard/summary-cards"
-import { AllocationPie } from "@/components/assets/allocation-pie"
+import { AllocationBar } from "@/components/assets/allocation-bar"
 import { PayPeriodCard } from "@/components/dashboard/pay-period-card"
 import type { PayPeriodSummary } from "@/lib/pay-period"
 import { MonthlyTrendChart } from "@/components/assets/monthly-trend-chart"
@@ -23,7 +23,7 @@ interface InvestmentSummaryProps {
 }
 
 /**
- * 投資資産 ＞ サマリー（Issue #1409。もとは「概要」）。要約だけを出す: 損益・今期の入金額（#1425）・月次の推移（給料日区切り。#1545）・アセット割合の円グラフ。
+ * 投資資産 ＞ サマリー（Issue #1409。もとは「概要」）。要約だけを出す: 損益・今期の入金額（#1425）・月次の推移（給料日区切り。#1545）・アセット割合の横棒（#1983）。
  * 細かい推移・構成のグラフとアセット別は「推移・内訳」（`/assets/analysis`）にある。
  */
 export function InvestmentSummary({ categories, history, payPeriods }: InvestmentSummaryProps) {
@@ -55,7 +55,7 @@ export function InvestmentSummary({ categories, history, payPeriods }: Investmen
             />
             {payPeriods.length > 0 && <PayPeriodCard periods={payPeriods} />}
             <MonthlyTrendChart history={history} payPeriods={payPeriods} />
-            <AllocationPie categories={topLevelCategories} />
+            <AllocationBar categories={topLevelCategories} />
         </div>
     )
 }
