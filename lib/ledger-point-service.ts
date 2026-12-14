@@ -8,7 +8,8 @@
  * - Zaimと対応付けたポイント口座も選べる（#1971）が、Zaimの同期で残高が動くので残高には数えない（二重計上を防ぐ）。
  *   対応を外した後も、外す前のぶんは数えない（#1977。`countedManualPoints`）
  */
-import type { Prisma } from "@prisma/client"
+import { Prisma } from "@prisma/client"
+import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import { prisma } from "@/lib/prisma"
 import { paidByAccount } from "@/lib/ledger-payments"
 import { computeManualPointAccrual, computePointAccrual, pointsFromRate, type PointAccrual, type PointAccrualSettings } from "@/lib/point-accrual"
@@ -110,8 +111,8 @@ export function removedPointBaseAdjustments(
 }
 
 /**
- * `entryIds` のポイントの行を消す前に呼び、残す残高調整の内容を返す（書き込みは呼び出し側が行の削除と同じトランザクションで行う）。
- * `exceptAccountId` は一緒に削除する口座（調整を作らない）
+ * `entryIds` のポイントの行が消えるときに残す残高調整の内容を返す。`exceptAccountId` は一緒に削除する口座（調整を作らない）。
+ * 取引を消すときは、直接ではなく `writeRemovedPointBaseAdjustments` を使う
  */
 export async function loadRemovedPointBaseAdjustments(
     db: Pick<Prisma.TransactionClient, "ledgerPointEarning" | "ledgerAccount" | "ledgerSourceAccountMapping">,
@@ -138,6 +139,29 @@ export async function loadRemovedPointBaseAdjustments(
         }),
     ])
     return removedPointBaseAdjustments(userId, targets, accounts, new Set(mappings.map((m) => m.accountId as number)))
+}
+
+const ENTRY_LOCK_CHUNK = 500
+
+/**
+ * `entryIds` のポイントの行を消すトランザクションで、行を消す前に呼び、基準値の分の残高調整を書く（#1987）。
+ * 読む前に取引の行を排他ロックする。同じ取引を消す処理が並行しても、後の処理は先の削除が終わってから読むので、
+ * 調整を二重に作らない。ロックを取らない読み取り（`loadRemovedPointBaseAdjustments`）より先に取ること
+ */
+export async function writeRemovedPointBaseAdjustments(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    entryIds: readonly number[],
+    exceptAccountId?: number
+): Promise<void> {
+    const sorted = [...entryIds].sort((a, b) => a - b)
+    for (let i = 0; i < sorted.length; i += ENTRY_LOCK_CHUNK) {
+        await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id IN (${Prisma.join(sorted.slice(i, i + ENTRY_LOCK_CHUNK))}) ORDER BY id FOR UPDATE`
+    }
+    const adjustments = await loadRemovedPointBaseAdjustments(tx, userId, sorted, exceptAccountId)
+    if (adjustments.length === 0) return
+    await lockAccountsForWrite(tx, userId, adjustments.map((a) => a.fromAccountId))
+    await tx.ledgerEntry.createMany({ data: adjustments })
 }
 
 /**

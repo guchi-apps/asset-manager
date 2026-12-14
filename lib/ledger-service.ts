@@ -50,7 +50,7 @@ import { MERGE_MAX_DAY_GAP, pickMergeCandidates, planMerge, type MergeEntry } fr
 import { isLaterSplit, primaryPaymentAccount } from "@/lib/ledger-payments"
 import { rewardAutoExclusionReason, type RewardProgress } from "@/lib/card-reward"
 import { loadRewardProgress } from "@/lib/ledger-reward-service"
-import { assertPointEarningAccounts, entryPointTotal, isRemovedPointEarning,loadPointAccruals, loadRemovedPointBaseAdjustments,loadZaimLinkedAccountIds, reassignPointEarningAccount } from "@/lib/ledger-point-service"
+import { assertPointEarningAccounts, entryPointTotal, isRemovedPointEarning,loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount, writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import type { PointAccrual } from "@/lib/point-accrual"
 import { loadMileageProgress } from "@/lib/ledger-mileage-service"
 import type { MileageProgress } from "@/lib/etc-mileage"
@@ -1252,7 +1252,15 @@ const TRANSFER_MERGE_SELECT = {
     excludeFromTotals: true,
     fromAccount: { select: { name: true } },
     toAccount: { select: { name: true } },
-    _count: { select: { lines: true, advances: true, payments: true, pointEarnings: true } },
+    _count: {
+        select: {
+            lines: true,
+            advances: true,
+            payments: true,
+            // 消した手入力のポイントの基準値を残す 0pt の行（画面に出ない。#1977）は数えない
+            pointEarnings: { where: { OR: [{ points: { not: 0 } }, { zaimCountedPoints: 0 }] } },
+        },
+    },
 } satisfies Prisma.LedgerEntrySelect
 
 type TransferMergeRow = Prisma.LedgerEntryGetPayload<{ select: typeof TRANSFER_MERGE_SELECT }>
@@ -1405,11 +1413,7 @@ export async function deleteEntryInTx(tx: Prisma.TransactionClient, userId: stri
     await tx.ledgerLine.deleteMany({ where: { entryId } })
     await tx.ledgerAdvance.deleteMany({ where: { entryId, userId } })
     await tx.ledgerPayment.deleteMany({ where: { entryId, userId } })
-    const adjustments = await loadRemovedPointBaseAdjustments(tx, userId, [entryId])
-    if (adjustments.length > 0) {
-        await lockAccountsForWrite(tx, userId, adjustments.map((a) => a.fromAccountId))
-        await tx.ledgerEntry.createMany({ data: adjustments })
-    }
+    await writeRemovedPointBaseAdjustments(tx, userId, [entryId])
     await tx.ledgerPointEarning.deleteMany({ where: { entryId, userId } })
     // この取引を返金元にしていた返金の紐づけを外す（#1259）
     await clearRefundLinks(tx, userId, [entryId])
@@ -1584,11 +1588,7 @@ export async function deleteAccount(userId: string, accountId: number, confirmNa
 async function deleteEntriesInTx(tx: Prisma.TransactionClient, userId: string, ids: readonly number[], deletingAccountId?: number): Promise<void> {
     for (let i = 0; i < ids.length; i += DELETE_CHUNK) {
         const chunk = ids.slice(i, i + DELETE_CHUNK)
-        const adjustments = await loadRemovedPointBaseAdjustments(tx, userId, chunk, deletingAccountId)
-        if (adjustments.length > 0) {
-            await lockAccountsForWrite(tx, userId, adjustments.map((a) => a.fromAccountId))
-            await tx.ledgerEntry.createMany({ data: adjustments })
-        }
+        await writeRemovedPointBaseAdjustments(tx, userId, chunk, deletingAccountId)
         await tx.ledgerLine.deleteMany({ where: { entryId: { in: chunk } } })
         await tx.ledgerAdvance.deleteMany({ where: { entryId: { in: chunk }, userId } })
         await tx.ledgerPointEarning.deleteMany({ where: { entryId: { in: chunk }, userId } })
@@ -1670,7 +1670,7 @@ export interface AccountMergeImpact {
     newOpeningBalance: number
 }
 
-const MERGE_ACCOUNT_SELECT = { id: true, name: true, kind: true, openingBalance: true, openingDate: true } satisfies Prisma.LedgerAccountSelect
+const MERGE_ACCOUNT_SELECT = { id: true, name: true, kind: true, openingBalance: true, openingDate: true, pointZaimUnlinkedAt: true } satisfies Prisma.LedgerAccountSelect
 
 async function loadMergeAccounts(db: Prisma.TransactionClient, userId: string, sourceId: number, targetId: number) {
     if (sourceId === targetId) throw new Error("同じ口座には結合できません")
@@ -1787,6 +1787,10 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             await tx.ledgerAccount.updateMany({ where: { userId, pointSourceAccountId: sourceId }, data: { pointSourceAccountId: targetId } })
             // 結合元のポイント口座に付けた支払いのポイント（#1583）は結合先へ付け替える
             await reassignPointEarningAccount(tx, userId, sourceId, targetId)
+            // 付け替えた行の基準値（`zaimCountedPoints`）は、結合先に外した時刻が無いと引かれない。結合元の時刻を引き継ぐ（#1987）
+            if (source.pointZaimUnlinkedAt && !target.pointZaimUnlinkedAt) {
+                await tx.ledgerAccount.updateMany({ where: { id: targetId, userId }, data: { pointZaimUnlinkedAt: source.pointZaimUnlinkedAt } })
+            }
             // 結合元に紐付いていたクレジットカードは結合先へ付け替える（消すと黙ってカード情報が失われる。#1586）
             await tx.creditCard.updateMany({ where: { userId, accountId: sourceId }, data: { accountId: targetId } })
             await tx.ledgerAccount.updateMany({ where: { id: targetId, userId }, data: { openingBalance: plan.newOpeningBalance } })
