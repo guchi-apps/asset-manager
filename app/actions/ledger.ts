@@ -192,6 +192,7 @@ import {
     loadSubscriptionAttachPreview,
     loadSubscriptionLinkState,
     rejectSubscriptionCandidate,
+    splitEntryBySubscriptions,
     unlinkSubscriptionFromEntry,
     type LedgerSubscriptionState,
     type SubscriptionAttachPreviewView,
@@ -1308,6 +1309,21 @@ export async function linkSubscriptionAction(
             ...(expected ? { expectedUpdatedAt: expected } : {}),
         })
     )
+}
+
+/** まとめて請求されたカード明細を、定期払いごとの支出に分けて紐付ける（Issue #2003） */
+export async function splitEntryBySubscriptionsAction(
+    entryId: number,
+    parts: Array<{ subscriptionId: number; amount: number }>,
+    request?: { expectedUpdatedAt?: string }
+): Promise<LedgerActionResult> {
+    const expected =
+        typeof request?.expectedUpdatedAt === "string" && Number.isFinite(new Date(request.expectedUpdatedAt).getTime()) ? request.expectedUpdatedAt : undefined
+    return run("splitEntryBySubscriptions", (userId) => {
+        if (!Number.isInteger(entryId) || !Array.isArray(parts)) throw new Error("指定が正しくありません")
+        const cleaned = parts.map((p) => ({ subscriptionId: parseSubscriptionId(p?.subscriptionId), amount: Number(p?.amount) }))
+        return splitEntryBySubscriptions(userId, entryId, cleaned, expected ? { expectedUpdatedAt: expected } : {})
+    })
 }
 
 export async function unlinkSubscriptionAction(entryId: number): Promise<LedgerActionResult> {
