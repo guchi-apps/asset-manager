@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { formatDate, formatYen } from "@/components/ledger/format"
+import { SubscriptionSplitSection } from "@/components/ledger/subscription-split"
 import {
     attachToStatementAction,
     getAttachPreviewAction,
@@ -693,6 +694,7 @@ export function StatementReceiptPanel({
                     </Button>
                 </div>
             )}
+            {subs?.split && !linked && <SubscriptionSplitSection entryId={entryId} split={subs.split} onSplit={onAttached} />}
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 {!wide ? (
                     <button type="button" className="text-primary underline underline-offset-4" onClick={() => setWide(true)}>
