@@ -19,6 +19,9 @@ import {
 import { estimateVariableAmount } from "@/lib/subscription-estimate"
 import { loadSubscriptionPaymentSamples, type SubscriptionPaymentSample } from "@/lib/subscription-estimate-service"
 import { WIDE_DATE_TOLERANCE_DAYS } from "@/lib/ledger-match"
+import { AMOUNT_GAP_LINE_NAME } from "@/lib/ledger-attach-preview"
+import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { planSubscriptionSplit, splitBlockReason, validateSplitParts, type SplitPart } from "@/lib/ledger-subscription-split"
 import { checkPaymentAccount, registeredAccountAt, type PaymentAccountMismatch, type PaymentMethodAccountEntry } from "@/lib/subscription-payment-account-check"
 import { buildPaymentsView, pickPaymentPlace, PAYMENT_PREVIEW_LIMIT, type SubscriptionPaymentsView } from "@/lib/subscription-payments"
 import {
@@ -66,6 +69,17 @@ export interface LedgerSubscriptionState {
     candidates: LedgerSubscriptionCandidateView[]
     /** 「一覧から選ぶ」の選択肢（解約済みを含む全部。名前順） */
     choices: Array<{ id: number; name: string; ended: boolean }>
+    /**
+     * 「定期払いに分けて紐付ける」（Issue #2003）の情報。対象はカード明細フィード口座の確定済みの支出だけで、
+     * 対象外なら null。分けられない理由があれば `blockedReason` に入る
+     */
+    split: {
+        /** 明細の金額 */
+        total: number
+        blockedReason: string | null
+        /** 選べる定期払いと、取引の日の料金（金額が毎回変わる契約・円以外は null。画面の既定の金額） */
+        options: Array<{ id: number; name: string; ended: boolean; amount: number | null }>
+    } | null
 }
 
 /** 支払い履歴・まとめて取り込む対象は確定済みの支出だけ（反映待ちは金額・日付がまだ決まっていないので数えない） */
@@ -176,7 +190,7 @@ async function loadPaymentMethodAccounts(userId: string, subscriptionIds: number
 export async function loadSubscriptionLinkState(userId: string, entryId: number, wide: boolean): Promise<LedgerSubscriptionState | null> {
     const entry = await prisma.ledgerEntry.findFirst({
         where: { id: entryId, userId, ...ENTRY_LINKABLE_WHERE },
-        select: { id: true, date: true, amount: true, place: true, counterparty: true, subscriptionId: true, rejectedSubscriptionIds: true, fromAccount: { select: { id: true, name: true, shortName: true } }, lines: { select: { name: true } } },
+        select: { id: true, date: true, amount: true, kind: true, status: true, place: true, counterparty: true, subscriptionId: true, rejectedSubscriptionIds: true, fromAccount: { select: { id: true, name: true, shortName: true, hasStatementFeed: true } }, lines: { select: { name: true } } },
     })
     if (!entry) return null
     const rows = (await prisma.subscription.findMany({ where: { userId }, select: subscriptionSelect, orderBy: { name: "asc" } })) as unknown as SubscriptionRow[]
@@ -206,6 +220,41 @@ export async function loadSubscriptionLinkState(userId: string, entryId: number,
         linked,
         candidates,
         choices: sources.map((s) => ({ id: s.id, name: s.name, ended: s.endDate !== null && s.endDate < today })),
+        split: await loadSplitInfo(userId, entry, sources, today),
+    }
+}
+
+/** 分割の対象か（カード明細フィード口座の確定済みの支出） */
+const SPLITTABLE_WHERE = { kind: "EXPENSE", status: "CONFIRMED", fromAccount: { is: { hasStatementFeed: true } } } satisfies Prisma.LedgerEntryWhereInput
+
+async function loadSplitFacts(db: Pick<typeof prisma, "ledgerPayment" | "ledgerAdvance" | "receiptImport" | "ledgerPointEarning" | "ledgerEntry">, userId: string, entry: { id: number; subscriptionId: number | null; spreadMonths: number | null; receiptSplitRestore: unknown }) {
+    const [payments, advances, receipts, pointEarnings, refunds] = await Promise.all([
+        db.ledgerPayment.count({ where: { userId, entryId: entry.id } }),
+        db.ledgerAdvance.count({ where: { userId, entryId: entry.id } }),
+        db.receiptImport.count({ where: { userId, ledgerEntryId: entry.id } }),
+        db.ledgerPointEarning.count({ where: { userId, entryId: entry.id } }),
+        db.ledgerEntry.count({ where: { userId, refundOfEntryId: entry.id } }),
+    ])
+    return { payments, advances, receipts, pointEarnings, refunds, spreadMonths: entry.spreadMonths, hasReceiptSplitRestore: entry.receiptSplitRestore != null, subscriptionId: entry.subscriptionId }
+}
+
+async function loadSplitInfo(
+    userId: string,
+    entry: { id: number; date: string; amount: number; kind: string; status: string; subscriptionId: number | null; fromAccount: { hasStatementFeed: boolean } | null },
+    sources: LedgerSubscriptionSource[],
+    today: DayKey
+): Promise<LedgerSubscriptionState["split"]> {
+    if (entry.kind !== "EXPENSE" || entry.status !== "CONFIRMED" || !entry.fromAccount?.hasStatementFeed) return null
+    const row = await prisma.ledgerEntry.findFirst({ where: { id: entry.id, userId }, select: { spreadMonths: true, receiptSplitRestore: true } })
+    if (!row) return null
+    const facts = await loadSplitFacts(prisma, userId, { id: entry.id, subscriptionId: entry.subscriptionId, spreadMonths: row.spreadMonths, receiptSplitRestore: row.receiptSplitRestore })
+    return {
+        total: entry.amount,
+        blockedReason: splitBlockReason(facts),
+        options: sources.map((s) => {
+            const price = s.prices.length > 0 ? getCurrentPrice(s.prices, entry.date) : null
+            return { id: s.id, name: s.name, ended: s.endDate !== null && s.endDate < today, amount: price && !s.variableAmount && price.currency === "JPY" ? Math.round(price.amount) : null }
+        }),
     }
 }
 
@@ -502,4 +551,84 @@ export async function loadSubscriptionPayments(userId: string, subscriptionId: n
         new Map(categoryRows.map((category) => [category.id, category])),
         methodAccounts.get(subscriptionId) ?? []
     )
+}
+
+export interface SplitEntryOptions {
+    expectedUpdatedAt?: string
+}
+
+/**
+ * まとめて請求されたカード明細を、定期払いごとの支出に分ける（Issue #2003）。
+ * - 定期払いごとに新しい取引（手入力・確定・確認済み）を作る。日付・時刻・口座・特別な支出・特典の設定は元の明細と同じ
+ * - 元の明細は、切り出した分だけ金額を減らす。合計が元の金額と同じなら、最後の1件を元の明細が引き受けて定期払いを付ける
+ * - 取り込み元・取り込みの重複防止キーは元の明細に残す。取り込んだ明細は、次の取り込みで金額・品目を戻さないよう手直し済みにする
+ * 口座の合計は変わらない（同じ口座・同じ日付）。支払いを分けた・立て替え・レシート付きなどの明細は分けない（`splitBlockReason`）。
+ */
+export async function splitEntryBySubscriptions(userId: string, entryId: number, parts: SplitPart[], options: SplitEntryOptions = {}): Promise<void> {
+    const subscriptionIds = parts.map((p) => p.subscriptionId)
+    const subscriptions = await prisma.subscription.findMany({ where: { userId, id: { in: subscriptionIds } }, select: { id: true, name: true, ledgerCategoryId: true } })
+    if (subscriptions.length !== new Set(subscriptionIds).size) throw new Error("定期払いが見つかりません")
+    const before = await prisma.ledgerEntry.findFirst({ where: { id: entryId, userId, ...SPLITTABLE_WHERE }, select: { fromAccountId: true } })
+    if (!before) throw new Error("分けられるカード明細ではありません（カード明細の取り込み口座の確定済みの支出だけです）")
+
+    await prisma.$transaction(async (tx) => {
+        await lockAccountsForWrite(tx, userId, [before.fromAccountId])
+        await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND id = ${entryId} FOR UPDATE`
+        const entry = await tx.ledgerEntry.findFirst({
+            where: { id: entryId, userId, ...SPLITTABLE_WHERE },
+            include: { lines: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
+        })
+        if (!entry) throw new Error("分けられるカード明細ではありません（カード明細の取り込み口座の確定済みの支出だけです）")
+        if (!updatedAtMatches(options.expectedUpdatedAt, entry.updatedAt)) throw new Error(ENTRY_CHANGED)
+        const invalid = validateSplitParts(entry.amount, parts)
+        if (invalid) throw new Error(invalid)
+        const blocked = splitBlockReason(await loadSplitFacts(tx, userId, entry))
+        if (blocked) throw new Error(blocked)
+
+        const plan = planSubscriptionSplit(entry.amount, entry.lines, parts)
+        const byId = new Map(subscriptions.map((s) => [s.id, s]))
+        const fallbackCategoryId = entry.lines.find((l) => l.categoryId != null)?.categoryId ?? null
+
+        for (const part of plan.created) {
+            const subscription = byId.get(part.subscriptionId)!
+            const category = await loadSubscriptionCategory(tx, userId, subscription.ledgerCategoryId)
+            const categoryId = category?.id ?? fallbackCategoryId
+            await tx.ledgerEntry.create({
+                data: {
+                    userId,
+                    kind: "EXPENSE",
+                    status: "CONFIRMED",
+                    date: entry.date,
+                    time: entry.time,
+                    amount: part.amount,
+                    fromAccountId: entry.fromAccountId,
+                    place: subscription.name,
+                    excludeFromTotals: entry.excludeFromTotals,
+                    special: entry.special,
+                    origin: "MANUAL",
+                    subscriptionId: subscription.id,
+                    rewardOverride: entry.rewardOverride,
+                    rewardOverrideNote: entry.rewardOverrideNote,
+                    pointRateBp: entry.pointRateBp,
+                    // 分ける操作で人が確かめたことになるので、確認済みにする（#1494 と同じ）
+                    zaimReviewedAt: entry.zaimReviewedAt ?? new Date(),
+                    lines: { create: [{ order: 0, name: subscription.name, amount: part.amount, categoryId, classifiedBy: categoryId != null ? "MANUAL" : null }] },
+                },
+            })
+        }
+
+        for (const id of plan.lines.removeLineIds) await tx.ledgerLine.delete({ where: { id } })
+        for (const update of plan.lines.updates) await tx.ledgerLine.update({ where: { id: update.id }, data: { amount: update.amount } })
+        const edited = [...new Set([...readEditedFields(entry.editedFields), "amount" as const, "lines" as const])]
+        await tx.ledgerEntry.update({
+            where: { id: entryId },
+            data: {
+                amount: plan.original.amount,
+                ...(plan.original.subscriptionId != null ? { subscriptionId: plan.original.subscriptionId } : {}),
+                ...(entry.sourceProvider ? { editedFields: edited } : {}),
+                zaimReviewedAt: entry.zaimReviewedAt ?? new Date(),
+                ...(plan.lines.gapLine != null ? { lines: { create: [{ order: entry.lines.length, name: AMOUNT_GAP_LINE_NAME, amount: plan.lines.gapLine, categoryId: null, classifiedBy: null }] } } : {}),
+            },
+        })
+    })
 }
