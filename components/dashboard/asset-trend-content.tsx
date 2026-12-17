@@ -5,22 +5,14 @@ import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceLine, XAxis, YA
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { KIND_COLOR, KIND_FILL, KIND_LABEL, KIND_STROKE } from "@/components/dashboard/breakdown-style"
-import { useIsMobile } from "@/hooks/use-mobile"
 import { BREAKDOWN_KEYS, type BreakdownKey } from "@/lib/asset-breakdown"
 import type { BreakdownTrendPoint } from "@/lib/breakdown-trend"
 import { groupByYear } from "@/lib/monthly-history"
 
-const RANGES = [
-    { key: "6M", label: "6か月", months: 6 },
-    { key: "1Y", label: "1年", months: 12 },
-    { key: "ALL", label: "全期間", months: Infinity },
-] as const
-type RangeKey = (typeof RANGES)[number]["key"]
-
 const PLOT_HEIGHT = 280
 const CHART_TOP = 8
 const X_AXIS_HEIGHT = 24
-/** 1か月あたりの最小の幅。これより狭くなる期間は横スクロールにする */
+/** 1か月あたりの最小の幅。全部の月が収まらないときは横スクロールにする */
 const MIN_SLOT_WIDTH = 28
 const MAX_BAR_WIDTH = 40
 
@@ -72,7 +64,7 @@ function TrendChart({ points, selected, onSelect }: { points: BreakdownTrendPoin
     }, [])
 
     const width = Math.max(viewport, points.length * MIN_SLOT_WIDTH)
-    // 開いたときと期間を切り替えたときは、最新の月が見える右端にする
+    // 開いたときと幅が変わったときは、最新の月が見える右端にする
     React.useLayoutEffect(() => {
         const el = scrollRef.current
         if (el) el.scrollLeft = el.scrollWidth
@@ -134,7 +126,7 @@ function TrendChart({ points, selected, onSelect }: { points: BreakdownTrendPoin
     )
 }
 
-/** 区分1つの、表示中の期間の折れ線。縦の幅は区分ごとに合わせる */
+/** 区分1つの、全期間の折れ線。縦の幅は区分ごとに合わせる */
 function Sparkline({ values, className }: { values: number[]; className: string }) {
     if (values.length < 2) return null
     const min = Math.min(...values)
@@ -150,47 +142,26 @@ function Sparkline({ values, className }: { values: number[]; className: string 
 }
 
 export function AssetTrendContent({ points }: { points: BreakdownTrendPoint[] }) {
-    const isMobile = useIsMobile()
-    const [chosenRange, setRange] = React.useState<RangeKey | null>(null)
-    // 選んだ月は期間の開始日で持つ。表示範囲の外になったら最新の月に戻す
+    // 選んだ月は期間の開始日で持つ。記録に無ければ最新の月にする
     const [selectedStart, setSelectedStart] = React.useState<string | null>(null)
-    const range = chosenRange ?? (isMobile ? "6M" : "1Y")
-    const months = RANGES.find((r) => r.key === range)!.months
-    const visible = React.useMemo(() => (Number.isFinite(months) ? points.slice(-months) : points), [points, months])
 
     if (points.length === 0) {
         return <p className="py-8 text-center text-sm text-muted-foreground">推移の記録がありません</p>
     }
 
-    const found = visible.findIndex((p) => p.start === selectedStart)
-    const selected = found >= 0 ? found : visible.length - 1
-    const point = visible[selected]
-    // 前月は表示範囲の外でも比べる
-    const previous = points[points.indexOf(point) - 1]
+    const found = points.findIndex((p) => p.start === selectedStart)
+    const selected = found >= 0 ? found : points.length - 1
+    const point = points[selected]
+    const previous = points[selected - 1]
     const select = (i: number) => {
-        if (visible[i]) setSelectedStart(visible[i].start)
+        if (points[i]) setSelectedStart(points[i].start)
     }
 
     return (
         <>
             <Card className="gap-0 py-0">
                 <CardContent className="px-2 py-3 md:px-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-sm font-semibold">金額の推移（月次）</h2>
-                        <div role="group" aria-label="表示期間" className="flex rounded-lg bg-muted/50 p-0.5">
-                            {RANGES.map((r) => (
-                                <button
-                                    key={r.key}
-                                    type="button"
-                                    aria-pressed={range === r.key}
-                                    onClick={() => setRange(r.key)}
-                                    className={`rounded-md px-2.5 py-1 text-xs ${range === r.key ? "bg-background font-semibold shadow-sm" : "text-muted-foreground"}`}
-                                >
-                                    {r.label}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
+                    <h2 className="text-sm font-semibold">金額の推移（月次）</h2>
                     <div className="my-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                         {BREAKDOWN_KEYS.map((key) => (
                             <span key={key} className="flex items-center gap-1">
@@ -200,7 +171,7 @@ export function AssetTrendContent({ points }: { points: BreakdownTrendPoint[] })
                         ))}
                         <span><span className="font-bold text-foreground">━</span> 純資産</span>
                     </div>
-                    <TrendChart points={visible} selected={selected} onSelect={select} />
+                    <TrendChart points={points} selected={selected} onSelect={select} />
                 </CardContent>
             </Card>
 
@@ -212,7 +183,7 @@ export function AssetTrendContent({ points }: { points: BreakdownTrendPoint[] })
                     <h2 className="text-sm font-semibold tabular-nums" aria-live="polite">
                         {point.year}年{point.label}分{point.isCurrent ? "（現在）" : ""}
                     </h2>
-                    <button type="button" aria-label="次の月" disabled={selected === visible.length - 1} onClick={() => select(selected + 1)} className="rounded-md p-1 disabled:opacity-30">
+                    <button type="button" aria-label="次の月" disabled={selected === points.length - 1} onClick={() => select(selected + 1)} className="rounded-md p-1 disabled:opacity-30">
                         <ChevronRight className="size-4" />
                     </button>
                 </div>
@@ -243,7 +214,7 @@ export function AssetTrendContent({ points }: { points: BreakdownTrendPoint[] })
                             <div className={`text-[10px] tabular-nums md:text-xs ${diff == null || Math.round(diff) === 0 ? "text-muted-foreground" : good ? "text-green-600 dark:text-green-400" : "text-red-500"}`}>
                                 前月比 {diff == null ? "—" : signed(diff)}
                             </div>
-                            <Sparkline values={visible.map((p) => p.values[key])} className={KIND_STROKE[key]} />
+                            <Sparkline values={points.map((p) => p.values[key])} className={KIND_STROKE[key]} />
                         </div>
                     )
                 })}
