@@ -71,6 +71,17 @@ function TrendChart({ points, selected, onSelect }: { points: BreakdownTrendPoin
     }, [width, points.length])
 
     const band = width / points.length
+    // 「前の月」「次の月」で表示範囲の外の月を選んだら、その月が見えるところまで動かす
+    // 上の右端への移動より後に置き、幅が変わったあとも選択中の月を見せる
+    React.useLayoutEffect(() => {
+        const el = scrollRef.current
+        if (!el) return
+        const left = selected * band
+        const right = left + band
+        if (left < el.scrollLeft) el.scrollLeft = left
+        else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth
+    }, [selected, band, viewport])
+
     const plot = PLOT_HEIGHT - CHART_TOP - X_AXIS_HEIGHT
 
     return (
