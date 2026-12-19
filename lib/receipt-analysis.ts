@@ -6,6 +6,7 @@
  * 出力のゆらぎで落ちないよう、`output_config.format` の JSON Schema で構造化出力を強制する。
  */
 
+import { normalizeRegistrationNumber, normalizeStorePhone } from "@/lib/receipt-store-contact"
 import type { AiFeature } from "@/lib/ai-usage"
 import {
     describeLlmFailure,
@@ -66,6 +67,10 @@ export interface AnalyzedReceiptItem {
 
 export interface AnalyzedReceipt {
     storeName: string | null
+    /** 店の電話番号（#2017） */
+    storePhone: string | null
+    /** 適格請求書の登録番号 T＋13桁（#2017） */
+    registrationNumber: string | null
     /** `YYYY-MM-DDTHH:mm`（JST）。時刻が読めない場合は日付だけ。 */
     purchasedAt: string | null
     totalAmount: number | null
@@ -86,6 +91,8 @@ const SYSTEM_PROMPT = [
     "特定の商品に紐づかない値引き（クーポン・会計全体の割引・ポイント利用など）は、items にも商品の amount にも含めず、",
     "receiptDiscounts へ印字の1行につき1件ずつ入れてください。ポイント利用が支払方法の欄に印字されていても入れます。",
     "付与・獲得・残高のポイント、現金・カード・電子マネーなどの支払いは値引きではありません。",
+    "storePhone は店の電話番号です。カード会社・ポイント・サポート窓口の番号は入れないでください。",
+    "registrationNumber は適格請求書（インボイス）の登録番号で、T と13桁の数字です。印字が無い・桁が読めない場合は null にしてください。",
     "消費税は読み落としやすいので、合計の上下にある税の行を必ず確認してください。",
     "- 「小計（税抜）」「外税」「消費税等」「税額」のように、本体価格の小計へ消費税を足して合計を出すレシートは外税です。",
     "  taxIncludedInItems を false にし、taxAmount にはその消費税の行（税率ごとに複数あれば合算）を入れます。",
@@ -130,6 +137,8 @@ function buildResponseSchema(categories: ReceiptCategoryOption[]): Record<string
         additionalProperties: false,
         required: [
             "storeName",
+            "storePhone",
+            "registrationNumber",
             "purchasedAt",
             "totalAmount",
             "taxAmount",
@@ -142,6 +151,14 @@ function buildResponseSchema(categories: ReceiptCategoryOption[]): Record<string
             storeName: {
                 type: ["string", "null"],
                 description: "店舗名。支店名まで印字されていれば含める。",
+            },
+            storePhone: {
+                type: ["string", "null"],
+                description: "店の電話番号。印字のとおり。無ければ null。",
+            },
+            registrationNumber: {
+                type: ["string", "null"],
+                description: "適格請求書の登録番号（T＋13桁）。無ければ null。",
             },
             purchasedAt: {
                 type: ["string", "null"],
@@ -319,6 +336,8 @@ export function normalizeAnalyzedReceipt(parsed: unknown): AnalyzedReceipt {
 
     return {
         storeName: typeof raw.storeName === "string" && raw.storeName.trim() ? raw.storeName.trim() : null,
+        storePhone: normalizeStorePhone(raw.storePhone),
+        registrationNumber: normalizeRegistrationNumber(raw.registrationNumber),
         purchasedAt:
             typeof raw.purchasedAt === "string" && raw.purchasedAt.trim()
                 ? raw.purchasedAt.trim()
@@ -433,7 +452,13 @@ async function analyzeWithTaxRetry(
 
     const secondGap = receiptTotalGap(second)
     if (secondGap === null || second.items.length === 0) return first
-    return Math.abs(secondGap) < Math.abs(firstGap) ? second : first
+    const [chosen, other] = Math.abs(secondGap) < Math.abs(firstGap) ? [second, first] : [first, second]
+    // 読み直しは消費税が目的なので、片方でだけ読めた番号は落とさない（#2017）
+    return {
+        ...chosen,
+        storePhone: chosen.storePhone ?? other.storePhone,
+        registrationNumber: chosen.registrationNumber ?? other.registrationNumber,
+    }
 }
 
 /** AIを使える設定がそろっていなければ投げる。`outcome` は「できないこと」の文言。 */

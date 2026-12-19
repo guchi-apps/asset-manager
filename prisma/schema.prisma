@@ -341,6 +341,10 @@ model ReceiptImport {
   /// 画像のSHA-256。同じ写真を二度取り込んだことを検知する。
   imageHash      String?                 @db.VarChar(64)
   storeName      String?
+  /// 店の電話番号。0始まりの10〜11桁（区切りはハイフン。#2017）。
+  storePhone     String?                 @db.VarChar(20)
+  /// 適格請求書発行事業者の登録番号（T＋13桁。#2017）。
+  registrationNumber String?             @db.VarChar(14)
   purchasedAt    DateTime?
   /// Zaim連携（スマートレシート・Amazon）由来の取り込みをまとめるキー。
   /// `<由来口座id>:<日付>:<正規化した店舗名>`。撮影したレシートは null。
