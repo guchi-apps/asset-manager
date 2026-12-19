@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { buildMorrowMailUrl } from "@/lib/morrow-link"
+import type { StoreContactInput } from "@/lib/receipt-store-contact"
 import {
     confirmReceipt,
     analyzeStoredReceipt,
@@ -29,6 +30,7 @@ import {
     setAsideReceipt,
     linkSamePaymentReceipts,
     updateReceipt,
+    updateReceiptStoreContact,
     type BulkDeleteResult,
     type ImportedReceiptRow,
     type ReceiptDuplicatesResult,
@@ -345,6 +347,8 @@ export interface ReceiptDetail {
     analysisStalled: boolean
     source: string
     storeName: string | null
+    storePhone: string | null
+    registrationNumber: string | null
     purchasedAt: string | null
     totalAmount: number | null
     taxAmount: number | null
@@ -429,6 +433,8 @@ export async function getReceiptDetailAction(
                 analysisStalled: isAnalysisStalled(receipt.status, receipt.updatedAt, new Date()),
                 source: receipt.source,
                 storeName: receipt.storeName,
+                storePhone: receipt.storePhone,
+                registrationNumber: receipt.registrationNumber,
                 purchasedAt: toJstInputValue(receipt.purchasedAt),
                 totalAmount: receipt.totalAmount,
                 taxAmount: receipt.taxAmount,
@@ -615,6 +621,23 @@ export async function saveReceiptAction(
         return { success: true }
     } catch (error) {
         return toError(error, "レシートの保存に失敗しました")
+    }
+}
+
+/** 電話番号・登録番号だけを保存する（#2017）。家計簿に登録済みの明細でも使う。 */
+export async function saveReceiptStoreContactAction(
+    receiptId: number,
+    input: StoreContactInput
+): Promise<ActionResult> {
+    const auth = await authorize()
+    if ("error" in auth) return { success: false, error: auth.error }
+
+    try {
+        await updateReceiptStoreContact(auth.userId, receiptId, input)
+        revalidatePath("/receipts")
+        return { success: true }
+    } catch (error) {
+        return toError(error, "番号の保存に失敗しました")
     }
 }
 

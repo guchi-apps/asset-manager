@@ -108,6 +108,8 @@ describe("normalizeAnalyzedReceipt", () => {
         const result = normalizeAnalyzedReceipt(null)
         assert.deepEqual(result, {
             storeName: null,
+            storePhone: null,
+            registrationNumber: null,
             purchasedAt: null,
             totalAmount: null,
             taxAmount: null,

@@ -14,7 +14,9 @@ import {
     Loader2,
     Mail,
     NotebookPen,
+    Phone,
     Plus,
+    ReceiptText,
     RotateCcw,
     Sparkles,
     Store,
@@ -37,6 +39,12 @@ import { joinDateTime, splitDateTime } from "@/lib/date-field"
 import { CurrencyInput } from "@/components/ui/currency-input"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import {
+    normalizeRegistrationNumber,
+    normalizeStorePhone,
+    registrationNumberError,
+    storePhoneError,
+} from "@/lib/receipt-store-contact"
 import { Textarea } from "@/components/ui/textarea"
 import { FieldRow, RowGroup } from "@/components/ledger/field-row"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -68,6 +76,7 @@ import {
     pollDetailRefreshAction,
     startDetailRefreshAction,
     saveReceiptAction,
+    saveReceiptStoreContactAction,
     deleteReceiptAction,
     retryReceiptAnalysisAction,
     suggestCategoryCandidatesAction,
@@ -225,6 +234,30 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
     }
 
     const [storeName, setStoreName] = React.useState(detail.storeName ?? "")
+    // 電話番号・登録番号（#2017）。明細の中身ではないので、登録済みでも直して単独で保存できる
+    const [storePhone, setStorePhone] = React.useState(detail.storePhone ?? "")
+    const [registrationNumber, setRegistrationNumber] = React.useState(detail.registrationNumber ?? "")
+    const phoneError = storePhoneError(storePhone)
+    const numberError = registrationNumberError(registrationNumber)
+    const contactError = phoneError ?? numberError
+    const contactChanged =
+        (normalizeStorePhone(storePhone) ?? storePhone.trim()) !== (detail.storePhone ?? "") ||
+        (normalizeRegistrationNumber(registrationNumber) ?? registrationNumber.trim()) !==
+            (detail.registrationNumber ?? "")
+    const [savingContact, setSavingContact] = React.useState(false)
+    const saveContact = async () => {
+        setSavingContact(true)
+        try {
+            const result = await saveReceiptStoreContactAction(detail.id, { storePhone, registrationNumber })
+            if (!result.success) return void toast.error(result.error)
+            setStorePhone(normalizeStorePhone(storePhone) ?? "")
+            setRegistrationNumber(normalizeRegistrationNumber(registrationNumber) ?? "")
+            toast.success("番号を保存しました")
+            router.refresh()
+        } finally {
+            setSavingContact(false)
+        }
+    }
     // 日付と時刻は取引登録と同じ日時ピッカーで入力する。保存・検算には `YYYY-MM-DD[THH:mm]` の1本にして渡す（#1390）
     const [purchasedDate, setPurchasedDate] = React.useState(splitDateTime(detail.purchasedAt).date)
     const [purchasedTime, setPurchasedTime] = React.useState(splitDateTime(detail.purchasedAt).time)
@@ -445,6 +478,8 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
 
     const buildPayload = () => ({
         storeName: storeName.trim() || null,
+        storePhone: storePhone.trim() || null,
+        registrationNumber: registrationNumber.trim() || null,
         purchasedAt: purchasedAt || null,
         totalAmount: toNullableNumber(totalAmount),
         taxAmount: toNullableNumber(taxAmount),
@@ -478,7 +513,7 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
             ? "Zaimへ登録した明細（旧運用）は家計簿に登録できません"
             : !verify.matched
               ? "商品の合計が総額と合っていません。直してから登録してください"
-              : paySplit.error,
+              : (contactError ?? paySplit.error),
         // 全額をポイント・クーポンで払った（支払0円）レシートは、口座なしの0円の支出として確定で登録する（#1693）
         fullPointPayment: pointSum > 0 && paySplit.paid === 0,
         paySplit,
@@ -647,6 +682,30 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                         className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
                     />
                 </FieldRow>
+                <FieldRow icon={Phone} htmlFor="storePhone" label="電話番号">
+                    <Input
+                        id="storePhone"
+                        type="tel"
+                        value={storePhone}
+                        placeholder="任意"
+                        aria-invalid={phoneError !== null}
+                        onChange={(event) => setStorePhone(event.target.value)}
+                        className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+                    />
+                    {phoneError && <p className="text-xs text-destructive">{phoneError}</p>}
+                </FieldRow>
+                <FieldRow icon={ReceiptText} htmlFor="registrationNumber" label="登録番号">
+                    <Input
+                        id="registrationNumber"
+                        value={registrationNumber}
+                        placeholder="T＋13桁（任意）"
+                        autoCapitalize="characters"
+                        aria-invalid={numberError !== null}
+                        onChange={(event) => setRegistrationNumber(event.target.value)}
+                        className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+                    />
+                    {numberError && <p className="text-xs text-destructive">{numberError}</p>}
+                </FieldRow>
                 <FieldRow icon={NotebookPen} htmlFor="memo" label="メモ" top>
                     <Textarea
                         id="memo"
@@ -659,6 +718,21 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                     />
                 </FieldRow>
             </RowGroup>
+
+            {contactChanged && (
+                <div className="flex justify-end">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingContact || contactError !== null}
+                        onClick={() => void saveContact()}
+                    >
+                        {savingContact && <Loader2 className="animate-spin" />}
+                        番号を保存
+                    </Button>
+                </div>
+            )}
 
             <section className="space-y-0">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 pb-1 text-xs text-muted-foreground">

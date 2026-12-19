@@ -24,6 +24,7 @@ import {
     type AnalyzedReceipt,
 } from "@/lib/receipt-analysis"
 import { isLlmConfigured } from "@/lib/llm/client"
+import { toStoreContactData, type StoreContactInput } from "@/lib/receipt-store-contact"
 import { loadReceiptCategoryContext, type ReceiptCategoryContext } from "@/lib/receipt-category-service"
 import {
     applyClassificationRules,
@@ -532,6 +533,9 @@ export async function analyzeAndStore(
             data: {
                 status: decideStatus(verified),
                 storeName: analyzed.storeName,
+                // 読み取れなかったときは手入力した値を残す（読み取り直し。#2017）
+                ...(analyzed.storePhone ? { storePhone: analyzed.storePhone } : {}),
+                ...(analyzed.registrationNumber ? { registrationNumber: analyzed.registrationNumber } : {}),
                 purchasedAt: parsePurchasedAt(analyzed.purchasedAt),
                 totalAmount: analyzed.totalAmount,
                 taxAmount: analyzed.taxAmount,
@@ -580,7 +584,7 @@ export interface ReceiptItemInput {
     detailResolved?: boolean
 }
 
-export interface ReceiptUpdateInput {
+export interface ReceiptUpdateInput extends StoreContactInput {
     storeName: string | null
     /** `YYYY-MM-DDTHH:mm` または `YYYY-MM-DD`（JST）。 */
     purchasedAt: string | null
@@ -590,6 +594,28 @@ export interface ReceiptUpdateInput {
     pointPaymentAmount?: number | null
     memo: string | null
     items: ReceiptItemInput[]
+}
+
+/**
+ * 電話番号・登録番号だけを保存する（#2017）。家計簿に登録済みの明細でも使えるよう、品目行には触らない。
+ * `updatedAt` は解析の試行の印なので進めない。
+ */
+export async function updateReceiptStoreContact(
+    userId: string,
+    receiptId: number,
+    input: StoreContactInput
+): Promise<void> {
+    const data = toStoreContactData(input)
+    const existing = await prisma.receiptImport.findFirst({
+        where: { id: receiptId, userId },
+        select: { updatedAt: true },
+    })
+    if (!existing) throw new Error("レシートが見つかりません")
+    const saved = await prisma.receiptImport.updateMany({
+        where: { id: receiptId, userId, updatedAt: existing.updatedAt },
+        data: { ...data, updatedAt: existing.updatedAt },
+    })
+    if (saved.count === 0) throw new Error("レシートが更新されました。画面を開き直して保存してください")
 }
 
 /**
@@ -618,6 +644,8 @@ export async function updateReceipt(
         )
     }
 
+    // 形式に合わない番号は、何も書く前に止める（#2017）
+    const storeContact = toStoreContactData(input)
     const categories = await loadReceiptCategoryContext(userId)
     const previousById = new Map(existing.items.map((item) => [item.id, item]))
 
@@ -719,6 +747,7 @@ export async function updateReceipt(
             where: { id: receiptId },
             data: {
                 storeName: input.storeName,
+                ...storeContact,
                 purchasedAt: parsePurchasedAt(input.purchasedAt),
                 totalAmount: input.totalAmount,
                 taxAmount: input.taxAmount,
