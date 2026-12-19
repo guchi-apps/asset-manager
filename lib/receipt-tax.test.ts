@@ -10,6 +10,8 @@ function item(rawName: string, amount: number, extra: Partial<AnalyzedReceiptIte
 function receipt(overrides: Partial<AnalyzedReceipt>): AnalyzedReceipt {
     return {
         storeName: "セブン-イレブン",
+        storePhone: null,
+        registrationNumber: null,
         purchasedAt: "2026-11-09T12:48",
         totalAmount: null,
         taxAmount: null,
