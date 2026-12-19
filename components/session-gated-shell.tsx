@@ -39,7 +39,10 @@ export async function SessionGatedShell({
                 {/* レシートの連続取り込み（#1517）。撮影・取り込みトレイ・確認画面の並びがどの画面からも同じ状態を見る */}
                 <ReceiptImportProvider>
                 <SidebarInset>
-                    <header className="flex h-16 shrink-0 items-center gap-2 border-b px-2 backdrop-blur-sm bg-background/50 sticky top-0 z-10 transition-all duration-200">
+                    {/* sticky だと iOS の上端の跳ね返りで本文と一緒に下がるので fixed にする（#2015）。
+                        md以上は左端をサイドバーの幅に合わせる。right-scroll-bar-position はダイアログが
+                        背面のスクロールバーを消したときに幅がずれないための指定 */}
+                    <header className="right-scroll-bar-position fixed top-0 right-0 left-0 z-10 flex h-16 items-center gap-2 border-b px-2 backdrop-blur-sm bg-background/50 transition-[left] duration-200 ease-linear md:left-(--sidebar-width) md:group-has-data-[state=collapsed]/sidebar-wrapper:left-(--sidebar-width-icon)">
                         <SidebarTrigger className="-ml-1" />
                         <Separator orientation="vertical" className="mr-2 h-4" />
                         <div className="flex items-center gap-3">
@@ -54,7 +57,7 @@ export async function SessionGatedShell({
                         </div>
                     </header>
                     {/* スマホは下部タブ（BottomNav）の高さぶん下を空ける */}
-                    <div className="flex flex-1 flex-col gap-4 px-2 pb-[calc(var(--bottom-nav-height)+env(safe-area-inset-bottom,0px)+1rem)] pt-0 md:pb-4">
+                    <div className="flex flex-1 flex-col gap-4 px-2 pb-[calc(var(--bottom-nav-height)+env(safe-area-inset-bottom,0px)+1rem)] pt-16 md:pb-4">
                         <SectionNav />
                         {children}
                     </div>
