@@ -42,7 +42,7 @@ export async function SessionGatedShell({
                     {/* sticky だと iOS の上端の跳ね返りで本文と一緒に下がるので fixed にする（#2015）。
                         md以上は左端をサイドバーの幅に合わせる。right-scroll-bar-position はダイアログが
                         背面のスクロールバーを消したときに幅がずれないための指定 */}
-                    <header className="right-scroll-bar-position fixed top-0 right-0 left-0 z-10 flex h-16 items-center gap-2 border-b px-2 backdrop-blur-sm bg-background/50 transition-[left] duration-200 ease-linear md:left-(--sidebar-width) md:group-has-data-[state=collapsed]/sidebar-wrapper:left-(--sidebar-width-icon)">
+                    <header className="right-scroll-bar-position fixed top-0 right-0 left-0 z-10 flex h-16 items-center gap-2 border-b px-2 backdrop-blur-sm bg-background/50 transition-[left] duration-200 ease-linear md:left-(--sidebar-width) md:group-has-[[data-slot=sidebar][data-state=collapsed]]/sidebar-wrapper:left-(--sidebar-width-icon)">
                         <SidebarTrigger className="-ml-1" />
                         <Separator orientation="vertical" className="mr-2 h-4" />
                         <div className="flex items-center gap-3">
