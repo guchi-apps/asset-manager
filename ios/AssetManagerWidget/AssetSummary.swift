@@ -11,6 +11,8 @@ struct AssetSummary: Codable, Equatable {
     var dailyChange: Int
     var weeklyChange: Int
     var monthlyChange: Int
+    /// 通算損益（評価額 − 取得原価 ＋ 実現損益）。旧版のサーバー・保存済みJSONには無いので省略可（#2024）
+    var totalProfit: Int?
     /// 総資産を100%とした割合（%）。負債は総資産に対する比で、足しても100にならない
     var ratios: Ratios
     /// 評価額を最後に取得できた時刻（ISO8601）
@@ -28,7 +30,7 @@ struct AssetSummary: Codable, Equatable {
     /// ウィジェットの見た目の確認用（ダミー）
     static let sample = AssetSummary(
         netWorth: 6_311_252, totalAssets: 7_508_724, totalLiabilities: 1_197_472,
-        dailyChange: 1_989, weeklyChange: 100_583, monthlyChange: -124_420,
+        dailyChange: 1_989, weeklyChange: 100_583, monthlyChange: -124_420, totalProfit: 812_340,
         ratios: Ratios(investment: 65.0, emergency: 20.0, savings: 10.5, living: 4.4, liability: 10.7, creditCard: 5.3),
         fetchedAt: nil
     )
