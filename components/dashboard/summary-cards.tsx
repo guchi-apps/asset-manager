@@ -121,9 +121,12 @@ export function WholePictureCard({
     dailyChange,
     monthlyChange,
     weeklyChange,
+    totalProfit,
     accounts,
 }: {
     breakdown: AssetBreakdown
+    /** 通算損益（評価額 − 取得原価 ＋ 実現損益。#2024） */
+    totalProfit: number
     accounts: Record<BreakdownKey, BreakdownAccount[]>
     /** 7日前の記録との損益差（ホームだけに出す。#1283） */
     weeklyChange: number
@@ -175,7 +178,7 @@ export function WholePictureCard({
                     </div>
 
                     {/* 損益の値動きだけをホームに残す。アセット別の金額は投資資産の画面で見る（#914） */}
-                    <div className="flex gap-6 md:gap-8 md:border-l md:pl-8">
+                    <div className="flex w-full flex-wrap gap-x-3 gap-y-2 md:w-auto md:flex-nowrap md:gap-8 md:border-l md:pl-8">
                         <div className="flex flex-col leading-tight">
                             <span className="text-[10px] md:text-xs text-muted-foreground">損益 1日前比</span>
                             <span className={`text-sm md:text-lg font-semibold tabular-nums ${gainClass(dailyChange)}`}>
@@ -192,6 +195,12 @@ export function WholePictureCard({
                             <span className="text-[10px] md:text-xs text-muted-foreground">損益 30日前比</span>
                             <span className={`text-sm md:text-lg font-semibold tabular-nums ${gainClass(monthlyChange)}`}>
                                 {formatSigned(monthlyChange)}
+                            </span>
+                        </div>
+                        <div className="flex flex-col leading-tight">
+                            <span className="text-[10px] md:text-xs text-muted-foreground">通算損益</span>
+                            <span className={`text-sm md:text-lg font-semibold tabular-nums ${gainClass(totalProfit)}`}>
+                                {formatSigned(totalProfit)}
                             </span>
                         </div>
                     </div>

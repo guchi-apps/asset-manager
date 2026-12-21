@@ -23,6 +23,14 @@ describe("buildWidgetAssetSummary（#1791）", () => {
         assert.equal(s.totalAssets, 800)
         assert.equal(s.totalLiabilities, 300)
         assert.equal(s.netWorth, 500)
+        // 取得原価700に対し評価額800＝+100（実現損益なし）
+        assert.equal(s.totalProfit, 100)
+    })
+
+    it("通算損益は実現損益を足す（売却済みぶんも通算に含める。#2024）", () => {
+        const rows = [category({ id: 1, name: "投資", currentValue: 800, costBasis: 700, realizedGain: 50 })]
+        const s = buildWidgetAssetSummary({ categories: rows, history: [], fetchedAt: null })
+        assert.equal(s.totalProfit, 150)
     })
 
     it("割合は総資産を100%とし、記録が無ければ損益は0", () => {

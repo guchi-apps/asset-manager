@@ -24,6 +24,8 @@ export interface WidgetAssetSummary {
     dailyChange: number
     weeklyChange: number
     monthlyChange: number
+    /** 通算損益（評価額 − 取得原価 ＋ 実現損益）。ホームの「損益 N日前比」と同じ物差し（#2024） */
+    totalProfit: number
     /** 総資産を100%とした割合（%）。負債は総資産に対する比で、足しても100にならない */
     ratios: {
         investment: number
@@ -53,6 +55,7 @@ export function buildWidgetAssetSummary(input: {
         dailyChange: Math.round(dailyChange),
         weeklyChange: Math.round(weeklyChange),
         monthlyChange: Math.round(monthlyChange),
+        totalProfit: Math.round(breakdown.totalProfit + breakdown.totalRealizedGain),
         ratios: {
             investment: ratios.investment,
             emergency: ratios.emergency,

@@ -98,6 +98,7 @@ export function DashboardContent({ categories, history: historyData, accounts = 
                     dailyChange={totalDailyChange}
                     weeklyChange={totalWeeklyChange}
                     monthlyChange={totalMonthlyChange}
+                    totalProfit={breakdown.totalProfit + breakdown.totalRealizedGain}
                 />
             </section>
         </div>

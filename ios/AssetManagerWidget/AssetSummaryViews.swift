@@ -192,6 +192,9 @@ struct AssetSummaryWidgetView: View {
                 ChangeLabel(title: "損益 1日前比", value: s.dailyChange)
                 ChangeLabel(title: "損益 7日前比", value: s.weeklyChange)
                 ChangeLabel(title: "損益 30日前比", value: s.monthlyChange)
+                if let totalProfit = s.totalProfit {
+                    ChangeLabel(title: "通算損益", value: totalProfit)
+                }
             }
             Spacer(minLength: 0)
             BreakdownBars(ratios: s.ratios, hasLiability: s.totalLiabilities > 0)
