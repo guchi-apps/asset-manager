@@ -5,6 +5,7 @@ import {
   parseUncovered,
   type CheckRecordProposal,
   type CheckTopic,
+  parseDeduction,
   type TaxCheckItemView,
   type UncoveredKey,
 } from "./check";
@@ -24,21 +25,34 @@ export async function getCheckItems(userId: string, year: number): Promise<TaxCh
       topic: row.topic as CheckTopic,
       summary: row.summary,
       uncovered: parseUncovered(row.uncovered),
+      deduction: parseDeduction({ key: row.deductionKey, amount: row.amount }),
     }));
 }
 
+/** 追加する控除は年・種類ごとに1件（年間の合計）。同じ種類を登録し直すと置き換える */
 export async function addCheckItem(userId: string, year: number, record: CheckRecordProposal): Promise<void> {
-  const count = await prisma.taxCheckItem.count({ where: { userId, year } });
+  const { deduction } = record;
+  const replaced = deduction ? { userId, year, deductionKey: deduction.key } : null;
+  const count =
+    (await prisma.taxCheckItem.count({ where: { userId, year } })) -
+    (replaced ? await prisma.taxCheckItem.count({ where: replaced }) : 0);
   if (count >= MAX_ITEMS_PER_YEAR) throw new Error("Too many tax check items");
-  await prisma.taxCheckItem.create({
+  const create = prisma.taxCheckItem.create({
     data: {
       userId,
       year,
       topic: record.topic,
       summary: record.summary,
       uncovered: record.uncovered.join(",") || null,
+      deductionKey: deduction?.key ?? null,
+      amount: deduction?.amount ?? null,
     },
   });
+  if (replaced) {
+    await prisma.$transaction([prisma.taxCheckItem.deleteMany({ where: replaced }), create]);
+  } else {
+    await create;
+  }
 }
 
 /** 源泉徴収票の記録は1年に1件。読み込み直したら置き換える */

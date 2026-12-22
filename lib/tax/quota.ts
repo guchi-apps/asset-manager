@@ -1,14 +1,17 @@
 // ふるさと納税の残り枠の計算。残り枠カードと相談用スナップショットが「同じ値」を参照するための唯一の入口。
 // 明細ラボでは、カードは画面上の試算値・源泉徴収票の上書きを反映し、スナップショットは別に計算していたため、
 // 上書きがあると両者の上限額・寄付済額がずれ得た。ここへ寄せて、状態（試算値）を1か所から渡す。
-import { calculateAnnualResidentTax, type ResidentTaxOverrides } from "./annual-tax";
+import { calculateAnnualResidentTax, mergeDeductionInput, type ResidentTaxOverrides } from "./annual-tax";
 import type { FurusatoNozeiIncomeProjection } from "./aggregate";
 import type { DonationSummary } from "./donation";
-import type { DeductionType } from "./types";
+import type { AdditionalDeductions, DeductionType } from "./types";
 
 export type QuotaStatus = "over" | "confirmed" | "estimate";
 
 export type QuotaInput = {
+  year: number;
+  /** 年末の確認で追加した控除。渡し忘れると画面ごとに上限がずれるので必須 */
+  additional: AdditionalDeductions;
   projection: FurusatoNozeiIncomeProjection;
   /** 保存済み、または編集中の年次控除（寄付の調整額・生命保険料） */
   amounts: Partial<Record<DeductionType, number>>;
@@ -38,7 +41,7 @@ export type Quota = {
 };
 
 export function computeQuota(input: QuotaInput): Quota {
-  const { projection, amounts, overrides, donation, grossIncome, socialInsuranceTotal } = input;
+  const { year, additional, projection, amounts, overrides, donation, grossIncome, socialInsuranceTotal } = input;
 
   const baseGrossIncome = overrides.annualGrossIncome ?? projection.estimatedGrossIncome;
   const baseSocialInsuranceTotal = overrides.socialInsuranceTotal ?? projection.estimatedSocialInsuranceTotal;
@@ -58,9 +61,8 @@ export function computeQuota(input: QuotaInput): Quota {
         {
           annualGrossIncome,
           socialInsuranceTotal: insuranceTotal,
-          lifeInsuranceGeneral: amounts.lifeInsuranceGeneral ?? 0,
-          lifeInsuranceCareMedical: amounts.lifeInsuranceCareMedical ?? 0,
-          lifeInsurancePension: amounts.lifeInsurancePension ?? 0,
+          year,
+          ...mergeDeductionInput(amounts, additional),
           furusatoNozei: donated,
           incomeTaxWithheldTotal: 0,
         },

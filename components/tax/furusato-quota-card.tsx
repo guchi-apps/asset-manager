@@ -13,11 +13,11 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import type { DeductionType } from "@/lib/tax/types";
+import type { AdditionalDeductions, DeductionType } from "@/lib/tax/types";
 
 // 現行の計算が対応していない控除。該当があると実際の上限額は下がるため、
 // 上限額を確定値として扱わないことを画面上で明示する。
-const UNSUPPORTED_DEDUCTIONS = ["医療費控除", "住宅ローン控除", "扶養控除・配偶者控除"];
+const UNSUPPORTED_DEDUCTIONS = ["住宅ローン控除", "扶養控除・配偶者控除", "副収入"];
 
 function formatYen(value: number): string {
   return `${Math.round(value).toLocaleString()} 円`;
@@ -53,6 +53,7 @@ export function FurusatoQuotaCard({
   projection,
   donationSummary,
   amounts,
+  additional,
   overrides,
   grossIncome,
   socialInsuranceTotal,
@@ -65,6 +66,7 @@ export function FurusatoQuotaCard({
   projection: FurusatoNozeiIncomeProjection;
   donationSummary: DonationSummary;
   amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
   overrides: ResidentTaxOverrides;
   // 年収・社会保険料の試算欄の値。ChatGPT相談用スナップショットとも共有するため、
   // 状態は呼び出し元（TaxYearSection）が持つ
@@ -89,7 +91,16 @@ export function FurusatoQuotaCard({
     baseSocialInsuranceTotal,
     isWithholdingConfirmed,
     status,
-  } = computeQuota({ projection, amounts, overrides, donation: donationSummary, grossIncome, socialInsuranceTotal });
+  } = computeQuota({
+    year,
+    additional,
+    projection,
+    amounts,
+    overrides,
+    donation: donationSummary,
+    grossIncome,
+    socialInsuranceTotal,
+  });
 
   const usedRatio = limit > 0 ? Math.min(donatedAmount / limit, 1) : donatedAmount > 0 ? 1 : 0;
   const excessRatio = limit > 0 ? Math.min(excess / limit, 0.35) : 0;

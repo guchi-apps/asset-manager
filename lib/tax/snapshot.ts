@@ -68,6 +68,8 @@ export type TaxSnapshotInput = {
     lifeInsuranceGeneral: number;
     lifeInsuranceCareMedical: number;
     lifeInsurancePension: number;
+    earthquakeInsurance: number;
+    medicalPaid: number;
   };
   furusato: {
     /** 見込み年収ベースの上限額の目安 */
@@ -114,6 +116,8 @@ export type TaxSnapshot = {
     lifeInsuranceGeneral: number;
     lifeInsuranceCareMedical: number;
     lifeInsurancePension: number;
+    earthquakeInsurance: number;
+    medicalPaid: number;
   };
   furusatoNozei: {
     limit: number;
@@ -210,9 +214,11 @@ export function buildTaxSnapshot(input: TaxSnapshotInput): TaxSnapshot {
 
   const assumptions = [
     "扶養親族なし（配偶者控除・扶養控除は非対応）として計算しています。",
-    "対応している所得控除は、給与所得控除・社会保険料控除・生命保険料控除（一般／介護医療／個人年金）・基礎控除・寄附金控除（ふるさと納税）のみです。",
-    "住宅ローン控除・医療費控除・iDeCo（小規模企業共済等掛金控除）・障害者控除・ひとり親控除などは反映していません。",
-    "給与所得控除・基礎控除は令和7年分以降の税制の速算式を使っています。",
+    "対応している所得控除は、給与所得控除・社会保険料控除・生命保険料控除（一般／介護医療／個人年金）・地震保険料控除・医療費控除・基礎控除・寄附金控除（ふるさと納税）のみです。",
+    "住宅ローン控除・副収入・旧制度の生命保険料控除・iDeCo（小規模企業共済等掛金控除）・障害者控除・ひとり親控除などは反映していません。",
+    year >= 2026
+      ? "給与所得控除・基礎控除は令和8年度税制改正後の式を使っています。"
+      : "給与所得控除・基礎控除は令和7年分の税制の速算式を使っています。",
     "住民税の均等割・森林環境税は全国標準額で、自治体独自の上乗せ課税は反映していません。",
     "定額減税（令和6年分）は0円として計算しています。",
     "ふるさと納税の上限額は見込み年収・見込み社会保険料をもとにした目安で、実際の上限額は確定した年収で決まります。",
@@ -280,6 +286,8 @@ export function buildTaxSnapshot(input: TaxSnapshotInput): TaxSnapshot {
       lifeInsuranceGeneral: Math.round(premiums.lifeInsuranceGeneral),
       lifeInsuranceCareMedical: Math.round(premiums.lifeInsuranceCareMedical),
       lifeInsurancePension: Math.round(premiums.lifeInsurancePension),
+      earthquakeInsurance: Math.round(premiums.earthquakeInsurance),
+      medicalPaid: Math.round(premiums.medicalPaid),
     },
     furusatoNozei: {
       limit: Math.max(Math.round(furusato.limit), 0),
@@ -338,13 +346,15 @@ export function renderSnapshotMarkdown(snapshot: TaxSnapshot): string {
     "| --- | --- | --- |",
     ...incomeRows,
     "",
-    "## 生命保険料（年間支払額）",
+    "## 生命保険料などの年間支払額",
     "",
     "| 区分 | 支払額 |",
     "| --- | --- |",
     `| 一般生命保険料 | ${yen(deductions.lifeInsuranceGeneral)} |`,
     `| 介護医療保険料 | ${yen(deductions.lifeInsuranceCareMedical)} |`,
     `| 個人年金保険料 | ${yen(deductions.lifeInsurancePension)} |`,
+    `| 地震保険料 | ${yen(deductions.earthquakeInsurance)} |`,
+    `| 医療費（補てん分を引いた額） | ${yen(deductions.medicalPaid)} |`,
     "",
     "## ふるさと納税",
     "",

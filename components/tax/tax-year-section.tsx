@@ -54,6 +54,7 @@ export function TaxYearSection({ data }: { data: TaxYearData }) {
         <TaxCheckCard data={data} />
         <FurusatoQuotaCard
           uncovered={uncoveredLabels(data.checkItems)}
+          additional={data.additional}
           year={year}
           projection={projection}
           donationSummary={donationSummary}
@@ -72,6 +73,7 @@ export function TaxYearSection({ data }: { data: TaxYearData }) {
             aggregate,
             projection,
             amounts: liveAmounts,
+            additional: data.additional,
             overrides,
             donation: donationSummary,
             estimatedGrossIncome,
@@ -85,6 +87,7 @@ export function TaxYearSection({ data }: { data: TaxYearData }) {
         {/* 保存後にサーバー側の値が変わったら入力欄の状態も作り直す（古い入力で上書きを消さないため） */}
         <TaxCalculationDetail
           key={JSON.stringify([overrides, data.amounts])}
+          additional={data.additional}
           year={year}
           amounts={data.amounts}
           overrides={overrides}
