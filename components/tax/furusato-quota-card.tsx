@@ -7,6 +7,7 @@ import type { FurusatoNozeiIncomeProjection } from "@/lib/tax/aggregate";
 import type { DonationSummary } from "@/lib/tax/donation";
 import { computeQuota } from "@/lib/tax/quota";
 import { AmountInput } from "@/components/payroll/amount-input";
+import { UncoveredNotice } from "@/components/tax/uncovered-notice";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -58,6 +59,7 @@ export function FurusatoQuotaCard({
   onGrossIncomeChange,
   onSocialInsuranceTotalChange,
   onGoToWithholdingInput,
+  uncovered,
 }: {
   year: number;
   projection: FurusatoNozeiIncomeProjection;
@@ -71,6 +73,8 @@ export function FurusatoQuotaCard({
   onGrossIncomeChange: (value: number | undefined) => void;
   onSocialInsuranceTotalChange: (value: number | undefined) => void;
   onGoToWithholdingInput: () => void;
+  /** 年末の確認で記録された、計算に入らない控除 */
+  uncovered: string[];
 }) {
   // 上限額・寄付済額・残り枠は、相談用スナップショットと同じ `computeQuota` で求める
   const {
@@ -165,6 +169,8 @@ export function FurusatoQuotaCard({
           </p>
         </div>
       </div>
+
+      <UncoveredNotice labels={uncovered} />
 
       {/* 枠の消化 */}
       <div className="space-y-1.5">

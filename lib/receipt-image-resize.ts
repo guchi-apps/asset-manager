@@ -25,3 +25,27 @@ export function needsResize(file: { size: number; type: string }, size: ImageSiz
     if (fitted.width !== size.width || fitted.height !== size.height) return true
     return file.size > RECEIPT_IMAGE_KEEP_BYTES
 }
+
+/** 写真をCanvasでJPEGに縮める。読み込めない形式（HEICなど）は元のファイルのまま返す。 */
+export async function shrinkImage(file: File): Promise<File> {
+    try {
+        const bitmap = await createImageBitmap(file)
+        try {
+            if (!needsResize(file, { width: bitmap.width, height: bitmap.height })) return file
+            const { width, height } = fitWithin({ width: bitmap.width, height: bitmap.height })
+            const canvas = document.createElement("canvas")
+            canvas.width = width
+            canvas.height = height
+            const context = canvas.getContext("2d")
+            if (!context) return file
+            context.drawImage(bitmap, 0, 0, width, height)
+            const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85))
+            if (!blob) return file
+            return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" })
+        } finally {
+            bitmap.close()
+        }
+    } catch {
+        return file
+    }
+}

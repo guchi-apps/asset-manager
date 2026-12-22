@@ -66,7 +66,7 @@ export default async function FurusatoPage({
     const selectedYear = parseYearParam(yearParam) ?? currentYear
     const activeFilter = resolveStatusFilter(status)
 
-    const [{ quota, isLimitOverridden, summary, rows }, donationYears] = await Promise.all([
+    const [{ quota, isLimitOverridden, uncovered, summary, rows }, donationYears] = await Promise.all([
         loadFurusatoYear(userId, selectedYear),
         listDonationYears(userId),
     ])
@@ -96,6 +96,7 @@ export default async function FurusatoPage({
                 year={selectedYear}
                 quota={quota}
                 isLimitOverridden={isLimitOverridden}
+                uncovered={uncovered}
             />
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
