@@ -11,24 +11,33 @@ import { AmountInput } from "@/components/payroll/amount-input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import type { DonationSummary } from "@/lib/tax/donation";
-import { DEDUCTION_TYPES, type DeductionType } from "@/lib/tax/types";
+import {
+  ADDITIONAL_DEDUCTION_KEYS,
+  ADDITIONAL_DEDUCTION_LABELS,
+  DEDUCTION_TYPES,
+  type AdditionalDeductions,
+  type DeductionType,
+} from "@/lib/tax/types";
 
 const PREMIUM_ROWS: { key: DeductionType; label: string }[] = [
   { key: "lifeInsuranceGeneral", label: "一般生命保険料（年間支払額）" },
   { key: "lifeInsuranceCareMedical", label: "介護医療保険料（年間支払額）" },
   { key: "lifeInsurancePension", label: "個人年金保険料（年間支払額）" },
+  { key: "earthquakeInsurance", label: "地震保険料（年間支払額）" },
 ];
 
 /** 年次控除の入力。未保存の値は、折りたたんでも消えないよう呼び出し元が持つ */
 export function DeductionForm({
   year,
   amounts,
+  additional,
   onAmountChange,
   hasUnsaved,
   donationSummary,
 }: {
   year: number;
   amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
   onAmountChange: (key: DeductionType, value: number | undefined) => void;
   hasUnsaved: boolean;
   donationSummary: DonationSummary;
@@ -55,6 +64,17 @@ export function DeductionForm({
 
   return (
     <div className="space-y-3">
+      {ADDITIONAL_DEDUCTION_KEYS.some((key) => additional[key]) && (
+        <div className="space-y-1 rounded-md border border-dashed bg-muted px-3 py-2 text-xs">
+          <p className="font-semibold">年末の確認で追加した控除（下の金額に足して計算）</p>
+          {ADDITIONAL_DEDUCTION_KEYS.filter((key) => additional[key]).map((key) => (
+            <p key={key} className="flex flex-wrap justify-between gap-x-2">
+              <span>{ADDITIONAL_DEDUCTION_LABELS[key]}</span>
+              <span className="tabular-nums">{additional[key]!.toLocaleString()} 円</span>
+            </p>
+          ))}
+        </div>
+      )}
       {PREMIUM_ROWS.map(({ key, label }) => (
         <div key={key} className="space-y-1.5">
           <Label htmlFor={`${key}-${year}`}>{label}</Label>

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 // 現行の計算が対応していない控除。該当があると実際の上限額は下がるため、
 // 上限額を確定値として扱わないことを画面上で明示する。
-const UNSUPPORTED_DEDUCTIONS = ["医療費控除", "住宅ローン控除", "扶養控除・配偶者控除"];
+const UNSUPPORTED_DEDUCTIONS = ["住宅ローン控除", "扶養控除・配偶者控除", "副収入"];
 
 function formatYen(value: number): string {
   return `${Math.round(value).toLocaleString()} 円`;

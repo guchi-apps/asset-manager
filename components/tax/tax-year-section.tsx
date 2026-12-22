@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 
 import {
   calculateAnnualResidentTax,
+  mergeDeductionInput,
   type ResidentTaxBreakdownField,
 } from "@/lib/tax/annual-tax";
 import { uncoveredLabels } from "@/lib/tax/check";
@@ -88,19 +89,20 @@ export function TaxYearSection({
     () =>
       calculateAnnualResidentTax(
         {
+          year,
           annualGrossIncome: aggregate.grossIncome,
           socialInsuranceTotal: aggregate.socialInsuranceTotal,
-          lifeInsuranceGeneral: amounts.lifeInsuranceGeneral ?? 0,
-          lifeInsuranceCareMedical: amounts.lifeInsuranceCareMedical ?? 0,
-          lifeInsurancePension: amounts.lifeInsurancePension ?? 0,
+          ...mergeDeductionInput(amounts, data.additional),
           furusatoNozei: donationSummary.total + (amounts.furusatoNozei ?? 0),
           incomeTaxWithheldTotal: aggregate.incomeTaxWithheldTotal,
         },
         overrides
       ),
-    [aggregate, amounts, donationSummary.total, overrides]
+    [year, aggregate, amounts, data.additional, donationSummary.total, overrides]
   );
   const quota = computeQuota({
+    year,
+    additional: data.additional,
     projection,
     amounts,
     overrides,
@@ -134,6 +136,7 @@ export function TaxYearSection({
     year,
     breakdown,
     amounts,
+    additional: data.additional,
     overrides,
     isLocked,
     editingField,
@@ -173,6 +176,7 @@ export function TaxYearSection({
                 aggregate,
                 projection,
                 amounts,
+                additional: data.additional,
                 overrides,
                 donation: donationSummary,
                 estimatedGrossIncome,
@@ -216,6 +220,7 @@ export function TaxYearSection({
             <DeductionForm
               year={year}
               amounts={amounts}
+              additional={data.additional}
               onAmountChange={(key, value) => setDraft((prev) => ({ ...prev, [key]: value }))}
               hasUnsaved={hasUnsavedDeductions}
               donationSummary={donationSummary}

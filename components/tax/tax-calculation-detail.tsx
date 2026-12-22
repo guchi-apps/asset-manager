@@ -5,10 +5,12 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ChevronRight } from "lucide-react";
 
-import type {
-  AnnualResidentTaxBreakdown,
-  ResidentTaxBreakdownField,
-  ResidentTaxOverrides,
+import {
+  basicDeductionTiers,
+  mergeDeductionInput,
+  type AnnualResidentTaxBreakdown,
+  type ResidentTaxBreakdownField,
+  type ResidentTaxOverrides,
 } from "@/lib/tax/annual-tax";
 import { cn } from "@/lib/utils";
 import { AmountInput } from "@/components/payroll/amount-input";
@@ -17,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AutoCalcHint } from "@/components/payroll/auto-calc-hint";
 import { saveOverrides } from "@/app/actions/tax";
-import type { DeductionType } from "@/lib/tax/types";
+import type { AdditionalDeductions, DeductionType } from "@/lib/tax/types";
 
 type FieldMeta = {
   field: ResidentTaxBreakdownField;
@@ -26,7 +28,8 @@ type FieldMeta = {
   isRate?: boolean;
   renderExtra?: (
     breakdown: AnnualResidentTaxBreakdown,
-    amounts: Partial<Record<DeductionType, number>>
+    amounts: Partial<Record<DeductionType, number>>,
+    year: number
   ) => React.ReactNode;
 };
 
@@ -134,18 +137,16 @@ function LifeInsuranceDeductionTable({
   );
 }
 
-// 給与所得額に応じた所得税の基礎控除額(令和7年分以降)
-const BASIC_DEDUCTION_INCOME_TAX_BRACKETS = buildBracketRows([
-  { max: 1320000, value: "950,000円" },
-  { max: 3360000, value: "880,000円" },
-  { max: 4890000, value: "680,000円" },
-  { max: 6550000, value: "630,000円" },
-  { max: 23500000, value: "580,000円" },
-  { max: 24000000, value: "480,000円" },
-  { max: 24500000, value: "320,000円" },
-  { max: 25000000, value: "160,000円" },
-  { max: null, value: "0円" },
-]);
+// 給与所得額に応じた所得税の基礎控除額。2,350万円までの区分は対象年で変わる
+function basicDeductionIncomeTaxBrackets(year: number): BracketRow[] {
+  return buildBracketRows([
+    ...basicDeductionTiers(year).map(({ max, amount }) => ({ max, value: `${amount.toLocaleString()}円` })),
+    { max: 24000000, value: "480,000円" },
+    { max: 24500000, value: "320,000円" },
+    { max: 25000000, value: "160,000円" },
+    { max: null, value: "0円" },
+  ]);
+}
 
 // 給与所得額に応じた住民税の基礎控除額
 const BASIC_DEDUCTION_RESIDENT_TAX_BRACKETS = buildBracketRows([
@@ -296,14 +297,14 @@ const INCOME_TAX_FIELDS: FieldMeta[] = [
   {
     field: "lifeInsuranceForIncomeTax",
     label: "生命保険料控除",
-    formula: "一般 + 介護医療 + 個人年金の各控除額(所得税用)の合計",
+    formula: "一般 + 介護医療 + 個人年金の各控除額(所得税用)の合計（上限12万円）",
   },
   {
     field: "basicDeductionForIncomeTax",
     label: "基礎控除",
-    formula: "給与所得額に応じた所得税の基礎控除額(令和7年分以降の税制の速算表)",
-    renderExtra: (breakdown) => (
-      <BracketTable rows={BASIC_DEDUCTION_INCOME_TAX_BRACKETS} activeValue={breakdown.employmentIncome.auto} />
+    formula: "給与所得額に応じた所得税の基礎控除額(対象年の税制の速算表)",
+    renderExtra: (breakdown, _amounts, year) => (
+      <BracketTable rows={basicDeductionIncomeTaxBrackets(year)} activeValue={breakdown.employmentIncome.auto} />
     ),
   },
   {
@@ -314,7 +315,8 @@ const INCOME_TAX_FIELDS: FieldMeta[] = [
   {
     field: "incomeDeductionTotalForIncomeTax",
     label: "所得控除額合計",
-    formula: "社会保険料控除 + 生命保険料控除(所得税) + 基礎控除(所得税) + 寄付金控除(ふるさと納税分)",
+    formula:
+      "社会保険料控除 + 生命保険料控除(所得税) + 基礎控除(所得税) + 寄付金控除(ふるさと納税分) + 地震保険料控除 + 医療費控除",
   },
   {
     field: "taxableIncomeForIncomeTax",
@@ -407,7 +409,7 @@ const RESIDENT_TAX_FIELDS: FieldMeta[] = [
   {
     field: "lifeInsuranceForResidentTax",
     label: "生命保険料控除",
-    formula: "一般 + 介護医療 + 個人年金の各控除額(住民税用)の合計",
+    formula: "一般 + 介護医療 + 個人年金の各控除額(住民税用)の合計（上限7万円）",
   },
   {
     field: "basicDeductionForResidentTax",
@@ -423,7 +425,7 @@ const RESIDENT_TAX_FIELDS: FieldMeta[] = [
   {
     field: "incomeDeductionTotalForResidentTax",
     label: "所得控除合計",
-    formula: "社会保険料控除 + 生命保険料控除(住民税) + 基礎控除(住民税)",
+    formula: "社会保険料控除 + 生命保険料控除(住民税) + 基礎控除(住民税) + 地震保険料控除 + 医療費控除",
   },
   {
     field: "taxableIncomeForResidentTax",
@@ -486,7 +488,7 @@ const RESIDENT_TAX_FIELDS: FieldMeta[] = [
     field: "furusatoNozeiLimit",
     label: "(参考)ふるさと納税上限",
     formula:
-      "調整控除後の所得割額×0.2 ÷ (1 − 10% − 所得税率×1.021) + 2,000円。参考値のため他の項目には影響しません",
+      "調整控除後の所得割額×0.2 ÷ (1 − 10% − 税率×1.021) + 2,000円。税率は、住民税の課税所得金額 − 5万円 − (所得税の基礎控除 − 48万円) を所得税の速算表に当てた値（令和6年分以前は所得税率）。参考値のため他の項目には影響しません",
   },
   {
     field: "donationBase",
@@ -501,7 +503,7 @@ const RESIDENT_TAX_FIELDS: FieldMeta[] = [
   {
     field: "donationCreditSpecial",
     label: "寄付金税額控除(特例分)",
-    formula: "MIN(調整控除後の所得割額×0.2, 寄付金-2000円 × (1 − 10% − 所得税率×1.021))",
+    formula: "MIN(調整控除後の所得割額×0.2, 寄付金-2000円 × (1 − 10% − 税率×1.021))。税率はふるさと納税上限と同じ",
   },
   {
     field: "donationCreditCity",
@@ -609,6 +611,7 @@ function OverrideEditor({
   year,
   breakdown,
   amounts,
+  additional,
   override,
   isLocked,
   onClose,
@@ -617,6 +620,7 @@ function OverrideEditor({
   year: number;
   breakdown: AnnualResidentTaxBreakdown;
   amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
   override: number | undefined;
   isLocked: boolean;
   onClose: () => void;
@@ -651,7 +655,7 @@ function OverrideEditor({
       }}
     >
       <p className="text-xs leading-relaxed text-muted-foreground">{formula}</p>
-      {renderExtra?.(breakdown, amounts)}
+      {renderExtra?.(breakdown, { ...amounts, ...mergeDeductionInput(amounts, additional) }, year)}
       <Label htmlFor={inputId}>{isRate ? "率を直す（%）" : "金額を直す"}</Label>
       <AmountInput
         id={inputId}
@@ -683,6 +687,7 @@ export function TaxCalculationDetail({
   year,
   breakdown,
   amounts,
+  additional,
   overrides,
   isLocked,
   showAll,
@@ -694,6 +699,7 @@ export function TaxCalculationDetail({
   year: number;
   breakdown: AnnualResidentTaxBreakdown;
   amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
   overrides: ResidentTaxOverrides;
   isLocked: boolean;
   showAll: boolean;
@@ -749,6 +755,7 @@ export function TaxCalculationDetail({
                   year={year}
                   breakdown={breakdown}
                   amounts={amounts}
+                  additional={additional}
                   override={overrides[field]}
                   isLocked={isLocked}
                   onClose={() => onEditingFieldChange(null)}

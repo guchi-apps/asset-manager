@@ -1272,6 +1272,9 @@ model TaxCheckItem {
   summary   String   @db.VarChar(255)
   /// 計算に入らない控除（`UNCOVERED_KEYS` をカンマ区切り）。無ければ null
   uncovered String?  @db.VarChar(191)
+  /// 確定申告で追加する控除の種類（`ADDITIONAL_DEDUCTION_KEYS`）と年間の支払額。無い記録は null（#2043）
+  deductionKey String? @db.VarChar(32)
+  amount       Int?
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

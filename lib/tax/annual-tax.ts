@@ -1,13 +1,18 @@
 // 年次データ（前年の給与・賞与合計、生命保険料支払額、ふるさと納税額）から所得税の確定申告額・住民税の月割額を推定する。
 // ユーザーの Excel シート（資産管理.xlsx「税金計算」シート）の数式を再現したもので、以下を前提とした簡略化：
 // - 扶養親族等の数=0人（配偶者控除・扶養控除は考慮しない）
-// - 生命保険料控除は各保険種別ごとの上限のみ考慮し、3種合計の上限（実務上は住民税7万円・所得税12万円）は課さない
+// - 生命保険料控除は各保険種別の上限と、3種合計の上限（所得税12万円・住民税7万円）を適用する
 // - 均等割・森林環境税は全国標準額（市区町村独自の上乗せは非対応）
-// - 給与所得控除・基礎控除は令和7年分以降の税制（スライド式改正後）の数式を固定で使用する
-//   （年度によって税制が異なる場合は、下記の `overrides` で該当項目を実際の金額に上書きする）
+// - 給与所得控除・基礎控除は対象年で切り替える。令和7年分以前は令和7年分の式、令和8年分以降は
+//   令和8年度税制改正の式（令和8・9年分は特例の上乗せあり）。違う場合は `overrides` で上書きする
+//
+// 出典（令和8年分）: 財務省「令和8年度税制改正の大綱」https://www.mof.go.jp/tax_policy/tax_reform/outline/fy2026/08taikou_01.htm
+// ふるさと納税の特例控除の割合: 横浜市「税額控除（令和8年度課税以降）」
 //
 // 計算過程の各ステップは実際の申告書・課税決定通知書の金額で上書きできるようにしており（`overrides`）、
 // 上書きした値は下流のステップにも反映される（例: 給与所得を上書きすると基礎控除以降も再計算される）。
+
+import type { AdditionalDeductions, DeductionType } from "./types";
 
 // 年末調整・賞与の所得税(差額)項目は、他の控除項目と異なり追加徴収・還付の
 // どちらもあり得るため、フォーム入力・保存時に符号を保持する必要がある特別な項目として扱う。
@@ -20,9 +25,13 @@ export function getResidentTaxAssessmentYear(salaryDate: Date): number {
   return month <= 5 ? year - 2 : year - 1;
 }
 
-export function calculateAnnualEmploymentIncome(annualGrossIncome: number): number {
+/** 対象年を省くと令和7年分の式 */
+export function calculateAnnualEmploymentIncome(annualGrossIncome: number, year = 2025): number {
   const x = annualGrossIncome;
-  if (x < 1900000) return x - 650000;
+  // 最低保障額: 令和8・9年分は74万円（収入220万円まで）、令和10年分以後は69万円
+  if (year >= 2028 && x < 2034000) return x - 690000;
+  if (year >= 2026 && year <= 2027 && x < 2200000) return x - 740000;
+  if (year <= 2025 && x < 1900000) return x - 650000;
   if (x < 3600000) return Math.floor(x / 4000) * 4000 * 0.7 - 80000;
   if (x < 6600000) return Math.floor(x / 4000) * 4000 * 0.8 - 440000;
   if (x < 8500000) return Math.floor(x / 4000) * 4000 * 0.9 - 1100000;
@@ -44,13 +53,35 @@ function calculateLifeInsuranceDeduction(
 const LIFE_INSURANCE_THRESHOLDS_INCOME_TAX = { first: 20000, second: 40000, third: 80000 };
 const LIFE_INSURANCE_THRESHOLDS_RESIDENT_TAX = { first: 12000, second: 32000, third: 56000 };
 
-export function calculateBasicDeductionForIncomeTax(employmentIncome: number): number {
+/** 合計所得金額の上限（以下）と基礎控除額。2,350万円までの区分で、超える分は年によらず共通 */
+export function basicDeductionTiers(year: number): { max: number; amount: number }[] {
+  if (year >= 2028) {
+    return [
+      { max: 1320000, amount: 990000 },
+      { max: 23500000, amount: 620000 },
+    ];
+  }
+  if (year >= 2026) {
+    return [
+      { max: 4890000, amount: 1040000 },
+      { max: 6550000, amount: 670000 },
+      { max: 23500000, amount: 620000 },
+    ];
+  }
+  return [
+    { max: 1320000, amount: 950000 },
+    { max: 3360000, amount: 880000 },
+    { max: 4890000, amount: 680000 },
+    { max: 6550000, amount: 630000 },
+    { max: 23500000, amount: 580000 },
+  ];
+}
+
+/** 対象年を省くと令和7年分の表 */
+export function calculateBasicDeductionForIncomeTax(employmentIncome: number, year = 2025): number {
   const x = employmentIncome;
-  if (x <= 1320000) return 950000;
-  if (x <= 3360000) return 880000;
-  if (x <= 4890000) return 680000;
-  if (x <= 6550000) return 630000;
-  if (x <= 23500000) return 580000;
+  const tier = basicDeductionTiers(year).find((t) => x <= t.max);
+  if (tier) return tier.amount;
   if (x <= 24000000) return 480000;
   if (x <= 24500000) return 320000;
   if (x <= 25000000) return 160000;
@@ -165,8 +196,54 @@ export type BreakdownValue = { auto: number; value: number };
 
 export type AnnualResidentTaxBreakdown = Record<ResidentTaxBreakdownField, BreakdownValue>;
 
+const LIFE_INSURANCE_TOTAL_CAP_INCOME_TAX = 120000;
+const LIFE_INSURANCE_TOTAL_CAP_RESIDENT_TAX = 70000;
+
+/** 地震保険料控除。所得税は支払額（上限5万円）、住民税はその半額（上限2.5万円） */
+export function calculateEarthquakeDeduction(premium: number) {
+  return {
+    incomeTax: Math.min(Math.max(premium, 0), 50000),
+    residentTax: Math.min(Math.ceil(Math.max(premium, 0) / 2), 25000),
+  };
+}
+
+/** 医療費控除。支払額から10万円（所得が200万円未満なら所得の5%）を引く。上限200万円 */
+export function calculateMedicalDeduction(paid: number, employmentIncome: number): number {
+  const floor = Math.min(100000, Math.floor(Math.max(employmentIncome, 0) * 0.05));
+  return Math.min(Math.max(paid - floor, 0), 2000000);
+}
+
+/**
+ * ふるさと納税の特例控除の割合を決める税率。令和7年分からは所得税の税率区分ではなく、
+ * 住民税の課税所得 − 人的控除の差（扶養なしは基礎控除の5万円） − (所得税の基礎控除 − 48万円) で区分を引く。
+ */
+function calculateDonationRate(taxableIncomeForResidentTax: number, basicDeductionForIncomeTax: number): number {
+  const base = taxableIncomeForResidentTax - 50000 - Math.max(basicDeductionForIncomeTax - 480000, 0);
+  return base < 0 ? 0 : calculateIncomeTaxRate(base);
+}
+
+/** 票・手入力の控除（`Deduction`）と、年末の確認で追加した控除を合わせた計算の入力 */
+export function mergeDeductionInput(
+  amounts: Partial<Record<DeductionType, number>>,
+  additional: AdditionalDeductions
+) {
+  const sum = (key: "lifeInsuranceGeneral" | "lifeInsuranceCareMedical" | "lifeInsurancePension" | "earthquakeInsurance") =>
+    (amounts[key] ?? 0) + (additional[key] ?? 0);
+  return {
+    lifeInsuranceGeneral: sum("lifeInsuranceGeneral"),
+    lifeInsuranceCareMedical: sum("lifeInsuranceCareMedical"),
+    lifeInsurancePension: sum("lifeInsurancePension"),
+    earthquakeInsurance: sum("earthquakeInsurance"),
+    medicalPaid: additional.medical ?? 0,
+  };
+}
+
 export function calculateAnnualResidentTax(
   input: {
+    /** 所得の年 */
+    year: number;
+    earthquakeInsurance?: number;
+    medicalPaid?: number;
     annualGrossIncome: number;
     socialInsuranceTotal: number;
     lifeInsuranceGeneral: number;
@@ -187,7 +264,7 @@ export function calculateAnnualResidentTax(
   const annualGrossIncome = resolve("annualGrossIncome", input.annualGrossIncome);
   const employmentIncome = resolve(
     "employmentIncome",
-    calculateAnnualEmploymentIncome(annualGrossIncome.value)
+    calculateAnnualEmploymentIncome(annualGrossIncome.value, input.year)
   );
   const socialInsuranceTotal = resolve("socialInsuranceTotal", input.socialInsuranceTotal);
   const furusatoNozeiEffective = resolve("furusatoNozeiEffective", input.furusatoNozei);
@@ -207,24 +284,32 @@ export function calculateAnnualResidentTax(
   );
   const lifeInsuranceForIncomeTax = resolve(
     "lifeInsuranceForIncomeTax",
-    lifeInsuranceGeneralDeductionIncomeTax.value +
-      lifeInsuranceCareMedicalDeductionIncomeTax.value +
-      lifeInsurancePensionDeductionIncomeTax.value
+    Math.min(
+      lifeInsuranceGeneralDeductionIncomeTax.value +
+        lifeInsuranceCareMedicalDeductionIncomeTax.value +
+        lifeInsurancePensionDeductionIncomeTax.value,
+      LIFE_INSURANCE_TOTAL_CAP_INCOME_TAX
+    )
   );
   const basicDeductionForIncomeTax = resolve(
     "basicDeductionForIncomeTax",
-    calculateBasicDeductionForIncomeTax(employmentIncome.value)
+    calculateBasicDeductionForIncomeTax(employmentIncome.value, input.year)
   );
   const furusatoDeductionForIncomeTax = resolve(
     "furusatoDeductionForIncomeTax",
     Math.max(furusatoNozeiEffective.value - 2000, 0)
   );
+  // 地震保険料・医療費の控除は、項目を増やすと確定済みの年が未確定に戻るため、所得控除合計へ含める
+  const earthquake = calculateEarthquakeDeduction(input.earthquakeInsurance ?? 0);
+  const medicalDeduction = calculateMedicalDeduction(input.medicalPaid ?? 0, employmentIncome.value);
   const incomeDeductionTotalForIncomeTax = resolve(
     "incomeDeductionTotalForIncomeTax",
     socialInsuranceTotal.value +
       lifeInsuranceForIncomeTax.value +
       basicDeductionForIncomeTax.value +
-      furusatoDeductionForIncomeTax.value
+      furusatoDeductionForIncomeTax.value +
+      earthquake.incomeTax +
+      medicalDeduction
   );
   const taxableIncomeForIncomeTax = resolve(
     "taxableIncomeForIncomeTax",
@@ -275,9 +360,12 @@ export function calculateAnnualResidentTax(
   );
   const lifeInsuranceForResidentTax = resolve(
     "lifeInsuranceForResidentTax",
-    lifeInsuranceGeneralDeductionResidentTax.value +
-      lifeInsuranceCareMedicalDeductionResidentTax.value +
-      lifeInsurancePensionDeductionResidentTax.value
+    Math.min(
+      lifeInsuranceGeneralDeductionResidentTax.value +
+        lifeInsuranceCareMedicalDeductionResidentTax.value +
+        lifeInsurancePensionDeductionResidentTax.value,
+      LIFE_INSURANCE_TOTAL_CAP_RESIDENT_TAX
+    )
   );
   const basicDeductionForResidentTax = resolve(
     "basicDeductionForResidentTax",
@@ -285,7 +373,11 @@ export function calculateAnnualResidentTax(
   );
   const incomeDeductionTotalForResidentTax = resolve(
     "incomeDeductionTotalForResidentTax",
-    socialInsuranceTotal.value + lifeInsuranceForResidentTax.value + basicDeductionForResidentTax.value
+    socialInsuranceTotal.value +
+      lifeInsuranceForResidentTax.value +
+      basicDeductionForResidentTax.value +
+      earthquake.residentTax +
+      medicalDeduction
   );
   const taxableIncomeForResidentTax = resolve(
     "taxableIncomeForResidentTax",
@@ -325,10 +417,14 @@ export function calculateAnnualResidentTax(
     "incomeLeviedAfterAdjustmentTimes02",
     incomeLeviedAfterAdjustment.value * 0.2
   );
+  const donationRate =
+    input.year >= 2025
+      ? calculateDonationRate(taxableIncomeForResidentTax.value, basicDeductionForIncomeTax.value)
+      : incomeTaxRate.value;
   const furusatoNozeiLimit = resolve(
     "furusatoNozeiLimit",
     Math.round(
-      incomeLeviedAfterAdjustmentTimes02.value / (1 - 0.1 - incomeTaxRate.value * 1.021) + 2000
+      incomeLeviedAfterAdjustmentTimes02.value / (1 - 0.1 - donationRate * 1.021) + 2000
     )
   );
 
@@ -338,7 +434,7 @@ export function calculateAnnualResidentTax(
     "donationCreditSpecial",
     Math.min(
       incomeLeviedAfterAdjustmentTimes02.value,
-      donationBase.value * (1 - 0.1 - incomeTaxRate.value * 1.021)
+      donationBase.value * (1 - 0.1 - donationRate * 1.021)
     )
   );
   const donationCreditTotal = donationCreditBasic.value + donationCreditSpecial.value;

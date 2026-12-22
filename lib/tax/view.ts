@@ -1,12 +1,12 @@
 // 1つの年の画面状態（試算値・控除・上書き・寄付）から、相談用スナップショットを組み立てる。
 // 残り枠は `computeQuota`、所得税・住民税の試算は計算過程の表と同じ `calculateAnnualResidentTax` を使い、
 // 画面とスナップショットが同じ値を指すようにする。
-import { calculateAnnualResidentTax, type ResidentTaxOverrides } from "./annual-tax";
+import { calculateAnnualResidentTax, mergeDeductionInput, type ResidentTaxOverrides } from "./annual-tax";
 import type { AnnualAggregate, FurusatoNozeiIncomeProjection } from "./aggregate";
 import { withAdjustment, type DonationSummary } from "./donation";
 import { computeQuota } from "./quota";
 import { buildTaxSnapshot, type TaxSnapshot } from "./snapshot";
-import type { DeductionType } from "./types";
+import type { AdditionalDeductions, DeductionType } from "./types";
 
 export type TaxViewState = {
   year: number;
@@ -14,6 +14,7 @@ export type TaxViewState = {
   aggregate: AnnualAggregate;
   projection: FurusatoNozeiIncomeProjection;
   amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
   overrides: ResidentTaxOverrides;
   donation: DonationSummary;
   /** 試算欄の値（残り枠カードと共有する） */
@@ -23,7 +24,10 @@ export type TaxViewState = {
 
 export function buildSnapshotFromState(state: TaxViewState, generatedAt: Date, appVersion: string): TaxSnapshot {
   const { aggregate, projection, amounts, overrides, donation } = state;
+  const deductionInput = mergeDeductionInput(amounts, state.additional);
   const quota = computeQuota({
+    year: state.year,
+    additional: state.additional,
     projection,
     amounts,
     overrides,
@@ -36,9 +40,8 @@ export function buildSnapshotFromState(state: TaxViewState, generatedAt: Date, a
     {
       annualGrossIncome: aggregate.grossIncome,
       socialInsuranceTotal: aggregate.socialInsuranceTotal,
-      lifeInsuranceGeneral: amounts.lifeInsuranceGeneral ?? 0,
-      lifeInsuranceCareMedical: amounts.lifeInsuranceCareMedical ?? 0,
-      lifeInsurancePension: amounts.lifeInsurancePension ?? 0,
+      year: state.year,
+      ...deductionInput,
       furusatoNozei: donation.total + quota.adjustment,
       incomeTaxWithheldTotal: aggregate.incomeTaxWithheldTotal,
     },
@@ -63,11 +66,7 @@ export function buildSnapshotFromState(state: TaxViewState, generatedAt: Date, a
     },
     registeredSalaryCount: aggregate.salaryCount,
     registeredBonusCount: aggregate.bonusCount,
-    premiums: {
-      lifeInsuranceGeneral: amounts.lifeInsuranceGeneral ?? 0,
-      lifeInsuranceCareMedical: amounts.lifeInsuranceCareMedical ?? 0,
-      lifeInsurancePension: amounts.lifeInsurancePension ?? 0,
-    },
+    premiums: deductionInput,
     furusato: { limit: quota.limit, donated: quota.donated, status: quota.status },
     donations: withAdjustment(donation, quota.adjustment),
     tax: {

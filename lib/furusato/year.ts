@@ -12,6 +12,8 @@ export async function loadFurusatoYear(userId: string, year: number) {
     const adjustment = taxData.amounts.furusatoNozei ?? 0
     // 試算欄は保存されないため、税務確認を開いた直後と同じく実績＋見込み（上書きがあればそれ）で求める
     const quota = computeQuota({
+        year,
+        additional: taxData.additional,
         projection: taxData.projection,
         amounts: taxData.amounts,
         overrides: taxData.overrides,

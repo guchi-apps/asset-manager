@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import type { AnnualResidentTaxBreakdown } from "@/lib/tax/annual-tax";
 import type { TaxYearData } from "@/lib/tax/data";
+import { estimateFiling } from "@/lib/tax/estimate";
 import type { Quota } from "@/lib/tax/quota";
 import { UncoveredNotice } from "@/components/tax/uncovered-notice";
 import { Badge } from "@/components/ui/badge";
@@ -49,7 +50,7 @@ function AssumptionsPopover() {
       <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] space-y-2 text-xs leading-relaxed">
         <p>扶養親族なしとして計算しています（配偶者控除・扶養控除は非対応）。</p>
         <p>
-          反映する所得控除は、給与所得控除・社会保険料控除・生命保険料控除（一般・介護医療・個人年金）・基礎控除・ふるさと納税（寄附金控除）だけです。住宅ローン控除や医療費控除などは反映しません。
+          反映する所得控除は、給与所得控除・社会保険料控除・生命保険料控除（一般・介護医療・個人年金）・地震保険料控除・医療費控除・基礎控除・ふるさと納税（寄附金控除）だけです。住宅ローン控除などは反映しません。
         </p>
         <p>住民税の均等割・森林環境税は全国標準額です。自治体独自の上乗せには対応していません。</p>
       </PopoverContent>
@@ -75,7 +76,8 @@ export function TaxSummaryCard({
   const isTaxUnavailable = !isLocked && breakdown.annualGrossIncome.value === 0;
   const isQuotaUnavailable = overrides.furusatoNozeiLimit === undefined && quota.baseGrossIncome === 0;
 
-  const payment = Math.round(breakdown.taxReturnPayment.value);
+  // 源泉徴収票の値がそろい、計算に入らない控除が無い年だけ出す（実際には無い納付を見せないため）
+  const filing = estimateFiling(data);
   const excess = Math.max(quota.donated - quota.baseLimit, 0);
   const salaryMonths = projection.registeredSalaryMonths.length;
   const usesRegisteredIncome = overrides.annualGrossIncome === undefined;
@@ -108,12 +110,12 @@ export function TaxSummaryCard({
           <dl className="grid grid-cols-1 md:grid-cols-3">
             <Figure
               label="所得税（年末調整・確定申告）"
-              value={isTaxUnavailable ? null : Math.abs(payment)}
-              unit={payment < 0 ? "円 還付" : payment > 0 ? "円 納付" : "円"}
+              value={filing.kind === "unavailable" ? null : filing.amount}
+              unit={filing.kind === "refund" ? "円 還付" : filing.kind === "payment" ? "円 納付" : "円"}
               note={
-                isTaxUnavailable
-                  ? "給与・賞与の記録がありません"
-                  : `税額 ${formatNumber(breakdown.incomeTaxAndSurtaxTotal.value)}円・源泉徴収 ${formatNumber(breakdown.incomeTaxWithheldTotal.value)}円`
+                filing.kind === "unavailable"
+                  ? filing.reason
+                  : `ふるさと納税の寄付も申告した場合の目安。税額${formatNumber(breakdown.incomeTaxAndSurtaxTotal.value)}円・源泉徴収 ${formatNumber(breakdown.incomeTaxWithheldTotal.value)}円`
               }
             />
             <Figure
@@ -148,7 +150,7 @@ export function TaxSummaryCard({
 
           {isPartialYear && (
             <p className="text-xs text-amber-700 dark:text-amber-400">
-              所得税と住民税は、登録済みの給与{salaryMonths}か月分までの計算です。1年分がそろうまでは、還付が実際より大きく、住民税が小さく出ます。
+              住民税は、登録済みの給与{salaryMonths}か月分までの計算です。1年分がそろうまでは、実際より小さく出ます。
             </p>
           )}
           <UncoveredNotice labels={uncovered} />

@@ -65,6 +65,7 @@ function state(overrides: Partial<TaxViewState>): TaxViewState {
     aggregate,
     projection: projectionWithGaps,
     amounts: {},
+    additional: {},
     overrides: {},
     donation: withAdjustment(donationDetail, 0),
     estimatedGrossIncome: projectionWithGaps.estimatedGrossIncome,
@@ -75,6 +76,8 @@ function state(overrides: Partial<TaxViewState>): TaxViewState {
 
 function quotaOf(s: TaxViewState) {
   return computeQuota({
+    year: s.year,
+    additional: s.additional,
     projection: s.projection,
     amounts: s.amounts,
     overrides: s.overrides,
@@ -105,6 +108,8 @@ const CASES: { name: string; s: TaxViewState; limitState: string }[] = [
   {
     name: "源泉徴収票の値で入力済み",
     s: state({
+      // 令和8年分の式では上限が寄付済額を下回るため、確認済みの状態は令和7年分で確かめる
+      year: 2025,
       isLocked: true,
       projection: completeProjection,
       overrides: { annualGrossIncome: 4_980_000, socialInsuranceTotal: 738_120, incomeTaxWithheldTotal: 118_000 },
@@ -158,6 +163,8 @@ describe("寄付済額の二重計上", () => {
   it("編集中の調整額（保存前）が残り枠に即座に反映される", () => {
     const saved = withAdjustment(donationDetail, 0);
     const q = computeQuota({
+      year: 2026,
+      additional: {},
       projection: projectionWithGaps,
       amounts: { furusatoNozei: 5_000 },
       overrides: {},
