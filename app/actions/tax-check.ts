@@ -91,6 +91,8 @@ export async function chatTaxCheck(input: {
             getCheckItems(user.userId, year.data - 1),
         ])
         const { isWithholdingConfirmed } = computeQuota({
+            year: year.data,
+            additional: data.additional,
             projection: data.projection,
             amounts: data.amounts,
             overrides: data.overrides,
@@ -155,6 +157,9 @@ export async function addTaxCheckRecord(input: { year: number; record: unknown }
         const year = YearSchema.safeParse(input?.year)
         const record = normalizeRecord(input?.record)
         if (!year.success || !record) return "入力値が正しくありません"
+        if (record.deduction && (await getTaxYearData(userId, year.data)).isLocked) {
+            return "この年は確定済みです。控除を追加するには確定を解除してください。"
+        }
         await addCheckItem(userId, year.data, record)
         return null
     }, "登録に失敗しました")

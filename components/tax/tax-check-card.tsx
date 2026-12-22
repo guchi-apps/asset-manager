@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CHECK_TOPICS, CHECK_TOPIC_LABELS, type CheckTopic } from "@/lib/tax/check";
 import type { TaxYearData } from "@/lib/tax/data";
+import { estimateFiling } from "@/lib/tax/estimate";
 import { TaxCheckChat } from "./tax-check-chat";
 
 const EMPTY_HINTS: Record<CheckTopic, string> = {
@@ -53,6 +54,7 @@ export function TaxCheckCard({ data }: { data: TaxYearData }) {
     return { topic, items, done, badge, note };
   });
   const doneCount = topics.filter((t) => t.done).length;
+  const estimate = estimateFiling(data);
 
   function remove(id: string) {
     startDelete(async () => {
@@ -112,6 +114,22 @@ export function TaxCheckCard({ data }: { data: TaxYearData }) {
           </li>
         ))}
       </ul>
+
+      <div className="rounded-md bg-muted px-3 py-2">
+        <p className="text-xs text-muted-foreground">確定申告の見込み（所得税）</p>
+        {estimate.kind === "unavailable" ? (
+          <p className="text-xs text-muted-foreground">{estimate.reason}</p>
+        ) : (
+          <>
+            <p className="text-lg font-bold tabular-nums">
+              {estimate.kind === "refund" ? "還付" : "納付"} {estimate.amount.toLocaleString("ja-JP")} 円
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              ふるさと納税の寄付も申告した場合の目安です。住民税は含みません。
+            </p>
+          </>
+        )}
+      </div>
 
       <Button type="button" className="w-full" onClick={() => setOpen(true)}>
         <MessageCircle className="size-4" />

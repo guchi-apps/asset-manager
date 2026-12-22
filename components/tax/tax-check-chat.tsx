@@ -26,6 +26,7 @@ import {
   type WithholdingSlip,
 } from "@/lib/tax/check";
 import type { TaxYearData } from "@/lib/tax/data";
+import { ADDITIONAL_DEDUCTION_LABELS } from "@/lib/tax/types";
 
 type ProposalState = "open" | "saved" | "dismissed";
 
@@ -51,6 +52,7 @@ function buildSlipRows(slip: WithholdingSlip, data: TaxYearData): SlipRow[] {
     ["新生命保険料（支払額）", amounts.lifeInsuranceGeneral ?? 0, slip.newLifeInsurance],
     ["介護医療保険料（支払額）", amounts.lifeInsuranceCareMedical ?? 0, slip.careMedicalInsurance],
     ["新個人年金保険料（支払額）", amounts.lifeInsurancePension ?? 0, slip.newPensionInsurance],
+    ["地震保険料（控除額の欄）", amounts.earthquakeInsurance ?? 0, slip.earthquakeInsurance],
   ];
   return rows.flatMap(([label, current, next]) => (next === null ? [] : [{ label, current, next }]));
 }
@@ -239,6 +241,21 @@ export function TaxCheckChat({
                 <div key={entry.id} className="space-y-2 rounded-xl border border-primary/50 bg-primary/5 p-3">
                   <p className="text-xs font-semibold">記録する内容（{CHECK_TOPIC_LABELS[record.topic]}）</p>
                   <p className="break-words text-sm">{record.summary}</p>
+                  {record.deduction && (
+                    <div className="rounded-md border bg-background px-2 py-1.5 text-xs">
+                      <p className="flex flex-wrap justify-between gap-x-2">
+                        <span>申告で追加する {ADDITIONAL_DEDUCTION_LABELS[record.deduction.key]}</span>
+                        <span className="font-semibold tabular-nums">
+                          {record.deduction.amount.toLocaleString("ja-JP")} 円
+                        </span>
+                      </p>
+                      {state === "open" && data.additional[record.deduction.key] !== undefined && (
+                        <p className="text-muted-foreground">
+                          登録済みの {data.additional[record.deduction.key]!.toLocaleString("ja-JP")} 円を置き換えます。
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {record.uncovered.length > 0 && (
                     <p className="text-xs text-muted-foreground">
                       {record.uncovered.map((key) => UNCOVERED_LABELS[key]).join("、")}
@@ -248,7 +265,7 @@ export function TaxCheckChat({
                   <ProposalActions
                     state={state}
                     saveLabel="登録する"
-                    disabled={isSaving}
+                    disabled={isSaving || (isLocked && record.deduction !== null)}
                     onSave={() =>
                       void save(entry.id, () => addTaxCheckRecord({ year, record }), "記録しました")
                     }
@@ -265,6 +282,16 @@ export function TaxCheckChat({
               slip.newLifeInsurance === null &&
               slip.careMedicalInsurance === null &&
               slip.newPensionInsurance === null;
+            const duplicated = (
+              [
+                ["lifeInsuranceGeneral", slip.newLifeInsurance],
+                ["lifeInsuranceCareMedical", slip.careMedicalInsurance],
+                ["lifeInsurancePension", slip.newPensionInsurance],
+                ["earthquakeInsurance", slip.earthquakeInsurance],
+              ] as const
+            ).flatMap(([key, value]) =>
+              value !== null && data.additional[key] ? [ADDITIONAL_DEDUCTION_LABELS[key]] : []
+            );
             return (
               <div key={entry.id} className="space-y-2 rounded-xl border border-primary/50 bg-primary/5 p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -299,6 +326,11 @@ export function TaxCheckChat({
                     <p>{slip.uncovered.map((key) => UNCOVERED_LABELS[key]).join("、")}は、この画面の計算に反映されません。</p>
                   )}
                 </div>
+                {rows.length > 0 && duplicated.length > 0 && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    申告で追加する控除に{duplicated.join("・")}が登録されています。この票に含まれている場合は、記録を削除してください。
+                  </p>
+                )}
                 {manualCount > 0 && (
                   <p className="text-xs text-amber-700 dark:text-amber-400">
                     計算過程に手入力の値が{manualCount}項目残っています。解除するまで、その項目には票の値が反映されません。

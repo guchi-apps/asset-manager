@@ -7,7 +7,9 @@ import { toast } from "sonner";
 import { Info, TriangleAlert } from "lucide-react";
 
 import {
+  basicDeductionTiers,
   calculateAnnualResidentTax,
+  mergeDeductionInput,
   RESIDENT_TAX_BREAKDOWN_FIELDS,
   type AnnualResidentTaxBreakdown,
   type ResidentTaxBreakdownField,
@@ -22,7 +24,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { AutoCalcHint } from "@/components/payroll/auto-calc-hint";
 import { lockYear, saveDeductions, saveOverrides, unlockYear } from "@/app/actions/tax";
 import type { DonationSummary } from "@/lib/tax/donation";
-import type { DeductionType } from "@/lib/tax/types";
+import {
+  ADDITIONAL_DEDUCTION_KEYS,
+  ADDITIONAL_DEDUCTION_LABELS,
+  type AdditionalDeductions,
+  type DeductionType,
+} from "@/lib/tax/types";
 
 type FieldMeta = {
   field: ResidentTaxBreakdownField;
@@ -31,7 +38,8 @@ type FieldMeta = {
   isRate?: boolean;
   renderExtra?: (
     breakdown: AnnualResidentTaxBreakdown,
-    amounts: Partial<Record<DeductionType, number>>
+    amounts: Partial<Record<DeductionType, number>>,
+    year: number
   ) => React.ReactNode;
 };
 
@@ -139,18 +147,16 @@ function LifeInsuranceDeductionTable({
   );
 }
 
-// 給与所得額に応じた所得税の基礎控除額(令和7年分以降)
-const BASIC_DEDUCTION_INCOME_TAX_BRACKETS = buildBracketRows([
-  { max: 1320000, value: "950,000円" },
-  { max: 3360000, value: "880,000円" },
-  { max: 4890000, value: "680,000円" },
-  { max: 6550000, value: "630,000円" },
-  { max: 23500000, value: "580,000円" },
-  { max: 24000000, value: "480,000円" },
-  { max: 24500000, value: "320,000円" },
-  { max: 25000000, value: "160,000円" },
-  { max: null, value: "0円" },
-]);
+// 給与所得額に応じた所得税の基礎控除額。2,350万円までの区分は対象年で変わる
+function basicDeductionIncomeTaxBrackets(year: number): BracketRow[] {
+  return buildBracketRows([
+    ...basicDeductionTiers(year).map(({ max, amount }) => ({ max, value: `${amount.toLocaleString()}円` })),
+    { max: 24000000, value: "480,000円" },
+    { max: 24500000, value: "320,000円" },
+    { max: 25000000, value: "160,000円" },
+    { max: null, value: "0円" },
+  ]);
+}
 
 // 給与所得額に応じた住民税の基礎控除額
 const BASIC_DEDUCTION_RESIDENT_TAX_BRACKETS = buildBracketRows([
@@ -306,14 +312,14 @@ const SECTIONS: { title: string; fields: FieldMeta[] }[] = [
       {
         field: "lifeInsuranceForIncomeTax",
         label: "生命保険料控除",
-        formula: "一般 + 介護医療 + 個人年金の各控除額(所得税用)の合計",
+        formula: "一般 + 介護医療 + 個人年金の各控除額(所得税用)の合計（上限12万円）",
       },
       {
         field: "basicDeductionForIncomeTax",
         label: "基礎控除",
-        formula: "給与所得額に応じた所得税の基礎控除額(令和7年分以降の税制の速算表)",
-        renderExtra: (breakdown) => (
-          <BracketTable rows={BASIC_DEDUCTION_INCOME_TAX_BRACKETS} activeValue={breakdown.employmentIncome.auto} />
+        formula: "給与所得額に応じた所得税の基礎控除額(対象年の税制の速算表)",
+        renderExtra: (breakdown, _amounts, year) => (
+          <BracketTable rows={basicDeductionIncomeTaxBrackets(year)} activeValue={breakdown.employmentIncome.auto} />
         ),
       },
       {
@@ -324,7 +330,8 @@ const SECTIONS: { title: string; fields: FieldMeta[] }[] = [
       {
         field: "incomeDeductionTotalForIncomeTax",
         label: "所得控除額合計",
-        formula: "社会保険料控除 + 生命保険料控除(所得税) + 基礎控除(所得税) + 寄付金控除(ふるさと納税分)",
+        formula:
+          "社会保険料控除 + 生命保険料控除(所得税) + 基礎控除(所得税) + 寄付金控除(ふるさと納税分) + 地震保険料控除 + 医療費控除",
       },
       {
         field: "taxableIncomeForIncomeTax",
@@ -419,7 +426,7 @@ const SECTIONS: { title: string; fields: FieldMeta[] }[] = [
       {
         field: "lifeInsuranceForResidentTax",
         label: "生命保険料控除",
-        formula: "一般 + 介護医療 + 個人年金の各控除額(住民税用)の合計",
+        formula: "一般 + 介護医療 + 個人年金の各控除額(住民税用)の合計（上限7万円）",
       },
       {
         field: "basicDeductionForResidentTax",
@@ -435,7 +442,7 @@ const SECTIONS: { title: string; fields: FieldMeta[] }[] = [
       {
         field: "incomeDeductionTotalForResidentTax",
         label: "所得控除合計",
-        formula: "社会保険料控除 + 生命保険料控除(住民税) + 基礎控除(住民税)",
+        formula: "社会保険料控除 + 生命保険料控除(住民税) + 基礎控除(住民税) + 地震保険料控除 + 医療費控除",
       },
       {
         field: "taxableIncomeForResidentTax",
@@ -498,7 +505,7 @@ const SECTIONS: { title: string; fields: FieldMeta[] }[] = [
         field: "furusatoNozeiLimit",
         label: "(参考)ふるさと納税上限",
         formula:
-          "調整控除後の所得割額×0.2 ÷ (1 − 10% − 所得税率×1.021) + 2,000円。参考値のため他の項目には影響しません",
+          "調整控除後の所得割額×0.2 ÷ (1 − 10% − 税率×1.021) + 2,000円。税率は、住民税の課税所得金額 − 5万円 − (所得税の基礎控除 − 48万円) を所得税の速算表に当てた値（令和6年分以前は所得税率）。参考値のため他の項目には影響しません",
       },
       {
         field: "donationBase",
@@ -513,7 +520,7 @@ const SECTIONS: { title: string; fields: FieldMeta[] }[] = [
       {
         field: "donationCreditSpecial",
         label: "寄付金税額控除(特例分)",
-        formula: "MIN(調整控除後の所得割額×0.2, 寄付金-2000円 × (1 − 10% − 所得税率×1.021))",
+        formula: "MIN(調整控除後の所得割額×0.2, 寄付金-2000円 × (1 − 10% − 税率×1.021))。税率はふるさと納税上限と同じ",
       },
       {
         field: "donationCreditCity",
@@ -585,6 +592,11 @@ const AMOUNT_INPUT_ROWS: { key: DeductionType; label: string; formula?: string }
   { key: "lifeInsuranceGeneral", label: "一般生命保険料（年間支払額）" },
   { key: "lifeInsuranceCareMedical", label: "介護医療保険料（年間支払額）" },
   { key: "lifeInsurancePension", label: "個人年金保険料（年間支払額）" },
+  {
+    key: "earthquakeInsurance",
+    label: "地震保険料（年間支払額）",
+    formula: "所得税の控除額は支払額(上限5万円)、住民税はその半額(上限2.5万円)。源泉徴収票の控除額の欄はそのまま入れられます",
+  },
 ];
 
 // 「実績データを保存する」で /api/deductions へ送る控除の種類。
@@ -629,6 +641,7 @@ function FormulaInfo({ formula, extra }: { formula: string; extra?: React.ReactN
 export function TaxCalculationDetail({
   year,
   amounts,
+  additional,
   overrides,
   isLocked,
   grossIncome,
@@ -639,6 +652,7 @@ export function TaxCalculationDetail({
 }: {
   year: number;
   amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
   overrides: ResidentTaxOverrides;
   isLocked: boolean;
   grossIncome: number;
@@ -670,9 +684,8 @@ export function TaxCalculationDetail({
         {
           annualGrossIncome: grossIncome,
           socialInsuranceTotal,
-          lifeInsuranceGeneral: amountValues.lifeInsuranceGeneral ?? 0,
-          lifeInsuranceCareMedical: amountValues.lifeInsuranceCareMedical ?? 0,
-          lifeInsurancePension: amountValues.lifeInsurancePension ?? 0,
+          year,
+          ...mergeDeductionInput(amountValues, additional),
           furusatoNozei: furusatoEffectiveTotal,
           incomeTaxWithheldTotal,
         },
@@ -682,9 +695,9 @@ export function TaxCalculationDetail({
       grossIncome,
       socialInsuranceTotal,
       incomeTaxWithheldTotal,
-      amountValues.lifeInsuranceGeneral,
-      amountValues.lifeInsuranceCareMedical,
-      amountValues.lifeInsurancePension,
+      year,
+      amountValues,
+      additional,
       furusatoEffectiveTotal,
       values,
     ]
@@ -810,6 +823,17 @@ export function TaxCalculationDetail({
         <p className="text-xs text-muted-foreground">
           住民税の自動計算に使用します。給与明細の支給月に応じて、この年のデータから翌年6月〜翌々年5月分の住民税を推定します。
         </p>
+        {ADDITIONAL_DEDUCTION_KEYS.some((key) => additional[key]) && (
+          <div className="space-y-1 rounded-md border border-dashed bg-muted px-3 py-2 text-xs">
+            <p className="font-semibold">年末の確認で追加した控除（下の金額に足して計算）</p>
+            {ADDITIONAL_DEDUCTION_KEYS.filter((key) => additional[key]).map((key) => (
+              <p key={key} className="flex flex-wrap justify-between gap-x-2">
+                <span>{ADDITIONAL_DEDUCTION_LABELS[key]}</span>
+                <span className="tabular-nums">{additional[key]!.toLocaleString()} 円</span>
+              </p>
+            ))}
+          </div>
+        )}
         {AMOUNT_INPUT_ROWS.map(({ key, label, formula }) => (
           <div key={key} className="space-y-1.5">
             <div className="flex items-center gap-1">
@@ -893,7 +917,7 @@ export function TaxCalculationDetail({
                     {label}
                     {isRate ? "（%）" : ""}
                   </Label>
-                  <FormulaInfo formula={formula} extra={renderExtra?.(breakdown, amountValues)} />
+                  <FormulaInfo formula={formula} extra={renderExtra?.(breakdown, { ...amountValues, ...mergeDeductionInput(amountValues, additional) }, year)} />
                 </div>
                 <AmountInput
                   id={`${field}-${year}`}
