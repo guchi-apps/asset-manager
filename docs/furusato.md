@@ -73,6 +73,7 @@ AIDE（guchi-apps/aide#987）のMCPから、残り枠の確認と寄付の登録
 | `GET /api/furusato?year=YYYY` | 残り枠（`quota`）・年間集計（`summary`・調整額込み）・寄付一覧（`donations`）。`year` 省略時は東京時間の今年。4桁の西暦以外は400 |
 | `POST /api/furusato/donations` | 寄付を登録。本文は登録フォームと同じ項目（`createDonation` と同じ検証）。成功は201で `{ status: "ok", result: "created", donation }`、検証エラーは400で `{ status: "error", reason }`（日本語）。登録後は `/furusato` を再検証する |
 
+- `quota.uncovered` は年末の確認（#2035）で記録された、計算に入らない控除の表示名の配列（無ければ空）。空でないときは、実際の上限額が `limit` より下がり得る
 - 401（シークレット不一致）・404（対象ユーザー無し）の返し方は `/api/subscriptions` と同じ。明細ラボからの切替が終わるまでは503
 - `quota.available` は残り枠カードの `isUnavailable` の否定。上限額の上書きが無く、見込み年収（年収の上書きがあればその値）が0の年は `false` で、金額項目（`limit`・`donated`・`remaining`・`excess`）は0、`status` は `estimate`。見込み年収は前年の賞与からも作るため、その年の記録が無くても `true` になる場合がある
 - `POST` は保存できたら必ず成功を返す。保存後の読み直しに失敗した場合の `donation` は入力から組み立てる（失敗を返すと送り直しで二重登録になる）

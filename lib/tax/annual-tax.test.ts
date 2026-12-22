@@ -13,6 +13,7 @@ import {
   calculateIncomeTaxAmount,
   calculateIncomeTaxRate,
   getResidentTaxAssessmentYear,
+  mergeDeductionInput,
   type ResidentTaxBreakdownField,
 } from "./annual-tax";
 
@@ -209,6 +210,7 @@ describe("calculateIncomeTaxAmount（所得税額、国税庁の速算表）", (
 
 describe("calculateAnnualResidentTax", () => {
   const baseInput = {
+    year: 2025,
     annualGrossIncome: 5000000,
     socialInsuranceTotal: 750000,
     lifeInsuranceGeneral: 0,
@@ -330,7 +332,7 @@ describe("calculateAnnualResidentTax", () => {
     assert.equal(r.incomeTaxAmount.value, 0);
   });
 
-  describe("生命保険料控除（各種別ごと。3種合計の上限は課さない）", () => {
+  describe("生命保険料控除（各種別ごとの上限と、3種合計の上限）", () => {
     // 所得税: 〜2万円 全額 / 〜4万円 1/2+1万円 / 〜8万円 1/4+2万円 / 8万円超 4万円
     // 住民税: 〜1.2万円 全額 / 〜3.2万円 1/2+0.6万円 / 〜5.6万円 1/4+1.4万円 / 5.6万円超 2.8万円
     const cases: [number, number, number][] = [
@@ -363,7 +365,8 @@ describe("calculateAnnualResidentTax", () => {
         lifeInsurancePension: 100000,
       });
       assert.equal(r.lifeInsuranceForIncomeTax.value, 25000 + 35000 + 40000);
-      assert.equal(r.lifeInsuranceForResidentTax.value, 21000 + 28000 + 28000);
+      // 住民税は3種合計7万円が上限
+      assert.equal(r.lifeInsuranceForResidentTax.value, 70000);
     });
   });
 
@@ -401,5 +404,53 @@ describe("calculateAnnualResidentTax", () => {
       assert.equal(r.reconstructionSurtax.value, 1795);
       assert.equal(r.incomeTaxAndSurtaxTotal.value, 87295);
     });
+  });
+});
+
+describe("令和8年分（対象年で控除を切り替える）", () => {
+  const input = {
+    year: 2026,
+    annualGrossIncome: 5000000,
+    socialInsuranceTotal: 750000,
+    lifeInsuranceGeneral: 0,
+    lifeInsuranceCareMedical: 0,
+    lifeInsurancePension: 0,
+    furusatoNozei: 0,
+    incomeTaxWithheldTotal: 100000,
+  };
+
+  it("給与所得控除の最低額は74万円（収入220万円まで）", () => {
+    assert.equal(calculateAnnualEmploymentIncome(2000000, 2026), 1260000);
+    assert.equal(calculateAnnualEmploymentIncome(2200000, 2026), 1460000);
+    assert.equal(calculateAnnualEmploymentIncome(2199999, 2026), 1459999);
+  });
+
+  it("基礎控除の区分", () => {
+    assert.equal(calculateBasicDeductionForIncomeTax(4890000, 2026), 1040000);
+    assert.equal(calculateBasicDeductionForIncomeTax(4890001, 2026), 670000);
+    assert.equal(calculateBasicDeductionForIncomeTax(6550001, 2027), 620000);
+  });
+
+  // 給与所得356万 − (75万+104万) = 177万 → 所得税5%。住民税の課税所得238万は変わらない。
+  // 特例分の税率は 238万 − 5万 − (104万−48万) = 177万 → 5% → 47,100 ÷ (0.9 − 0.05105) + 2,000
+  it("税額とふるさと納税の上限", () => {
+    const r = calculateAnnualResidentTax(input);
+    assert.equal(r.taxableIncomeForIncomeTax.value, 1770000);
+    assert.equal(r.incomeTaxRate.value, 0.05);
+    assert.equal(r.furusatoNozeiLimit.value, 57480);
+  });
+
+  it("地震保険料と医療費の控除は所得控除合計に入る", () => {
+    const base = calculateAnnualResidentTax(input);
+    const r = calculateAnnualResidentTax({ ...input, earthquakeInsurance: 60000, medicalPaid: 150000 });
+    assert.equal(r.incomeDeductionTotalForIncomeTax.value - base.incomeDeductionTotalForIncomeTax.value, 100000);
+    assert.equal(r.incomeDeductionTotalForResidentTax.value - base.incomeDeductionTotalForResidentTax.value, 75000);
+  });
+
+  it("追加した控除は票の値に足して計算する", () => {
+    assert.equal(
+      mergeDeductionInput({ lifeInsuranceGeneral: 30000 }, { lifeInsuranceGeneral: 20000 }).lifeInsuranceGeneral,
+      50000
+    );
   });
 });

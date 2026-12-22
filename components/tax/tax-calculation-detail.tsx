@@ -1,14 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Info, TriangleAlert } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 
 import {
-  calculateAnnualResidentTax,
-  RESIDENT_TAX_BREAKDOWN_FIELDS,
+  basicDeductionTiers,
+  mergeDeductionInput,
   type AnnualResidentTaxBreakdown,
   type ResidentTaxBreakdownField,
   type ResidentTaxOverrides,
@@ -18,11 +17,9 @@ import { AmountInput } from "@/components/payroll/amount-input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AutoCalcHint } from "@/components/payroll/auto-calc-hint";
-import { lockYear, saveDeductions, saveOverrides, unlockYear } from "@/app/actions/tax";
-import type { DonationSummary } from "@/lib/tax/donation";
-import type { DeductionType } from "@/lib/tax/types";
+import { saveOverrides } from "@/app/actions/tax";
+import type { AdditionalDeductions, DeductionType } from "@/lib/tax/types";
 
 type FieldMeta = {
   field: ResidentTaxBreakdownField;
@@ -31,7 +28,8 @@ type FieldMeta = {
   isRate?: boolean;
   renderExtra?: (
     breakdown: AnnualResidentTaxBreakdown,
-    amounts: Partial<Record<DeductionType, number>>
+    amounts: Partial<Record<DeductionType, number>>,
+    year: number
   ) => React.ReactNode;
 };
 
@@ -139,18 +137,16 @@ function LifeInsuranceDeductionTable({
   );
 }
 
-// 給与所得額に応じた所得税の基礎控除額(令和7年分以降)
-const BASIC_DEDUCTION_INCOME_TAX_BRACKETS = buildBracketRows([
-  { max: 1320000, value: "950,000円" },
-  { max: 3360000, value: "880,000円" },
-  { max: 4890000, value: "680,000円" },
-  { max: 6550000, value: "630,000円" },
-  { max: 23500000, value: "580,000円" },
-  { max: 24000000, value: "480,000円" },
-  { max: 24500000, value: "320,000円" },
-  { max: 25000000, value: "160,000円" },
-  { max: null, value: "0円" },
-]);
+// 給与所得額に応じた所得税の基礎控除額。2,350万円までの区分は対象年で変わる
+function basicDeductionIncomeTaxBrackets(year: number): BracketRow[] {
+  return buildBracketRows([
+    ...basicDeductionTiers(year).map(({ max, amount }) => ({ max, value: `${amount.toLocaleString()}円` })),
+    { max: 24000000, value: "480,000円" },
+    { max: 24500000, value: "320,000円" },
+    { max: 25000000, value: "160,000円" },
+    { max: null, value: "0円" },
+  ]);
+}
 
 // 給与所得額に応じた住民税の基礎控除額
 const BASIC_DEDUCTION_RESIDENT_TAX_BRACKETS = buildBracketRows([
@@ -241,678 +237,546 @@ function IncomeTaxAmountBreakdown({ taxableIncome }: { taxableIncome: number }) 
 }
 
 // 資産管理.xlsx「税金計算」シートB列の項目・並び順に合わせている
-const SECTIONS: { title: string; fields: FieldMeta[] }[] = [
+const COMMON_FIELDS: FieldMeta[] = [
   {
-    title: "共通",
-    fields: [
-      {
-        field: "annualGrossIncome",
-        label: "給与",
-        formula: "その年に登録された給与・賞与の支給額の合計から、通勤手当等の非課税支給額を除いたもの(自動集計)",
-      },
-      {
-        field: "employmentIncome",
-        label: "給与所得額",
-        formula: "給与収入の額に応じた給与所得控除後の金額(所得税法の速算式)",
-      },
-      {
-        field: "socialInsuranceTotal",
-        label: "社会保険料控除",
-        formula: "その年の給与・賞与に登録された健康保険料・厚生年金保険料・雇用保険料の合計(自動集計)",
-      },
-      {
-        field: "furusatoNozeiEffective",
-        label: "ふるさと納税 計算値",
-        formula: "「ふるさと納税」の年間合計額をそのまま使用",
-      },
-    ],
+    field: "annualGrossIncome",
+    label: "給与収入",
+    formula: "その年に登録された給与・賞与の支給額の合計から、通勤手当等の非課税支給額を除いたもの(自動集計)",
   },
   {
-    title: "所得税",
-    fields: [
-      {
-        field: "lifeInsuranceGeneralDeductionIncomeTax",
-        label: "一般生命保険料(控除額)",
-        formula: "一般生命保険料(支払額)から算出した所得税の控除額(新制度の速算表)",
-        renderExtra: (_breakdown, amounts) => (
-          <LifeInsuranceDeductionTable
-            rows={LIFE_INSURANCE_INCOME_TAX_ROWS}
-            premium={amounts.lifeInsuranceGeneral ?? 0}
-          />
-        ),
-      },
-      {
-        field: "lifeInsuranceCareMedicalDeductionIncomeTax",
-        label: "介護医療保険料(控除額)",
-        formula: "介護医療保険料(支払額)から算出した所得税の控除額(一般生命保険料と同じ速算表)",
-        renderExtra: (_breakdown, amounts) => (
-          <LifeInsuranceDeductionTable
-            rows={LIFE_INSURANCE_INCOME_TAX_ROWS}
-            premium={amounts.lifeInsuranceCareMedical ?? 0}
-          />
-        ),
-      },
-      {
-        field: "lifeInsurancePensionDeductionIncomeTax",
-        label: "個人年金保険料(控除額)",
-        formula: "個人年金保険料(支払額)から算出した所得税の控除額(一般生命保険料と同じ速算表)",
-        renderExtra: (_breakdown, amounts) => (
-          <LifeInsuranceDeductionTable
-            rows={LIFE_INSURANCE_INCOME_TAX_ROWS}
-            premium={amounts.lifeInsurancePension ?? 0}
-          />
-        ),
-      },
-      {
-        field: "lifeInsuranceForIncomeTax",
-        label: "生命保険料控除",
-        formula: "一般 + 介護医療 + 個人年金の各控除額(所得税用)の合計",
-      },
-      {
-        field: "basicDeductionForIncomeTax",
-        label: "基礎控除",
-        formula: "給与所得額に応じた所得税の基礎控除額(令和7年分以降の税制の速算表)",
-        renderExtra: (breakdown) => (
-          <BracketTable rows={BASIC_DEDUCTION_INCOME_TAX_BRACKETS} activeValue={breakdown.employmentIncome.auto} />
-        ),
-      },
-      {
-        field: "furusatoDeductionForIncomeTax",
-        label: "寄付金控除(ふるさと納税分)",
-        formula: "MAX(ふるさと納税 計算値 − 2,000円, 0)",
-      },
-      {
-        field: "incomeDeductionTotalForIncomeTax",
-        label: "所得控除額合計",
-        formula: "社会保険料控除 + 生命保険料控除(所得税) + 基礎控除(所得税) + 寄付金控除(ふるさと納税分)",
-      },
-      {
-        field: "taxableIncomeForIncomeTax",
-        label: "課税される所得金額",
-        formula: "給与所得額 − 所得控除額合計（1,000円未満切り捨て）",
-      },
-      {
-        field: "incomeTaxRate",
-        label: "所得税率",
-        formula: "課税される所得金額に応じた所得税の速算表の税率",
-        isRate: true,
-        renderExtra: (breakdown) => (
-          <BracketTable rows={INCOME_TAX_RATE_BRACKETS} activeValue={breakdown.taxableIncomeForIncomeTax.auto} />
-        ),
-      },
-      {
-        field: "incomeTaxAmount",
-        label: "所得税額",
-        formula: "課税される所得金額に所得税の累進税率を適用した金額(速算式)。下表は税率ごとの内訳",
-        renderExtra: (breakdown) => (
-          <IncomeTaxAmountBreakdown taxableIncome={breakdown.taxableIncomeForIncomeTax.auto} />
-        ),
-      },
-      {
-        field: "flatTaxReduction2024",
-        label: "定額減税(2024年)",
-        formula: "令和6年分のみ実施された定額減税(所得税分)。既定値は0円のため、対象年度のみ手入力してください",
-      },
-      {
-        field: "baseIncomeTaxAmount",
-        label: "基準所得税額",
-        formula: "所得税額 − 定額減税(2024年)",
-      },
-      {
-        field: "reconstructionSurtax",
-        label: "復興特別所得税額",
-        formula: "基準所得税額 × 2.1%（1円未満切り捨て）",
-      },
-      {
-        field: "incomeTaxAndSurtaxTotal",
-        label: "所得税及び復興特別所得税の額",
-        formula: "基準所得税額 + 復興特別所得税額",
-      },
-      {
-        field: "incomeTaxWithheldTotal",
-        label: "源泉徴収税額",
-        formula: "その年の給与・賞与から天引きされた所得税の合計(自動集計)",
-      },
-      {
-        field: "taxReturnPayment",
-        label: "申告納税額",
-        formula: "所得税及び復興特別所得税の額 − 源泉徴収税額（マイナスの場合は還付）",
-      },
-    ],
+    field: "employmentIncome",
+    label: "給与所得額",
+    formula: "給与収入の額に応じた給与所得控除後の金額(所得税法の速算式)",
   },
   {
-    title: "住民税",
-    fields: [
-      {
-        field: "lifeInsuranceGeneralDeductionResidentTax",
-        label: "一般生命保険料(控除額)",
-        formula: "一般生命保険料(支払額)から算出した住民税の控除額(速算表)",
-        renderExtra: (_breakdown, amounts) => (
-          <LifeInsuranceDeductionTable
-            rows={LIFE_INSURANCE_RESIDENT_TAX_ROWS}
-            premium={amounts.lifeInsuranceGeneral ?? 0}
-          />
-        ),
-      },
-      {
-        field: "lifeInsuranceCareMedicalDeductionResidentTax",
-        label: "介護医療保険料(控除額)",
-        formula: "介護医療保険料(支払額)から算出した住民税の控除額(一般生命保険料と同じ速算表)",
-        renderExtra: (_breakdown, amounts) => (
-          <LifeInsuranceDeductionTable
-            rows={LIFE_INSURANCE_RESIDENT_TAX_ROWS}
-            premium={amounts.lifeInsuranceCareMedical ?? 0}
-          />
-        ),
-      },
-      {
-        field: "lifeInsurancePensionDeductionResidentTax",
-        label: "個人年金保険料(控除額)",
-        formula: "個人年金保険料(支払額)から算出した住民税の控除額(一般生命保険料と同じ速算表)",
-        renderExtra: (_breakdown, amounts) => (
-          <LifeInsuranceDeductionTable
-            rows={LIFE_INSURANCE_RESIDENT_TAX_ROWS}
-            premium={amounts.lifeInsurancePension ?? 0}
-          />
-        ),
-      },
-      {
-        field: "lifeInsuranceForResidentTax",
-        label: "生命保険料控除",
-        formula: "一般 + 介護医療 + 個人年金の各控除額(住民税用)の合計",
-      },
-      {
-        field: "basicDeductionForResidentTax",
-        label: "基礎控除",
-        formula: "給与所得額に応じた住民税の基礎控除額の速算表",
-        renderExtra: (breakdown) => (
-          <BracketTable
-            rows={BASIC_DEDUCTION_RESIDENT_TAX_BRACKETS}
-            activeValue={breakdown.employmentIncome.auto}
-          />
-        ),
-      },
-      {
-        field: "incomeDeductionTotalForResidentTax",
-        label: "所得控除合計",
-        formula: "社会保険料控除 + 生命保険料控除(住民税) + 基礎控除(住民税)",
-      },
-      {
-        field: "taxableIncomeForResidentTax",
-        label: "課税所得金額",
-        formula: "給与所得額 − 所得控除合計（1,000円未満切り捨て）",
-      },
-      {
-        field: "residentTaxRateCity",
-        label: "市民税所得割率",
-        formula: "市民税の所得割率(標準税率6%)",
-        isRate: true,
-      },
-      {
-        field: "residentTaxRatePrefecture",
-        label: "県民税所得割率",
-        formula: "県民税の所得割率(標準税率4%)",
-        isRate: true,
-      },
-      {
-        field: "incomeLeviedCity",
-        label: "(市民)税額控除前所得割額",
-        formula: "課税所得金額 × 市民税所得割率",
-      },
-      {
-        field: "incomeLeviedPrefecture",
-        label: "(県民)税額控除前所得割額",
-        formula: "課税所得金額 × 県民税所得割率",
-      },
-      {
-        field: "totalIncomeLevied",
-        label: "税額控除前所得割額",
-        formula: "(市民)+(県民)税額控除前所得割額の合計",
-      },
-      {
-        field: "adjustmentDeductionCity",
-        label: "(市民)調整控除",
-        formula: "市民税の調整控除(定額1,500円)",
-      },
-      {
-        field: "adjustmentDeductionPrefecture",
-        label: "(県民)調整控除",
-        formula: "県民税の調整控除(定額1,000円)",
-      },
-      {
-        field: "adjustmentDeductionTotal",
-        label: "調整控除",
-        formula: "(市民)+(県民)調整控除の合計",
-      },
-      {
-        field: "incomeLeviedAfterAdjustment",
-        label: "調整控除後の所得割額",
-        formula: "税額控除前所得割額 − 調整控除",
-      },
-      {
-        field: "incomeLeviedAfterAdjustmentTimes02",
-        label: "調整控除後の所得割額×0.2",
-        formula: "調整控除後の所得割額 × 20%（ふるさと納税の特例控除の上限計算に使用）",
-      },
-      {
-        field: "furusatoNozeiLimit",
-        label: "(参考)ふるさと納税上限",
-        formula:
-          "調整控除後の所得割額×0.2 ÷ (1 − 10% − 所得税率×1.021) + 2,000円。参考値のため他の項目には影響しません",
-      },
-      {
-        field: "donationBase",
-        label: "寄付金-2000円",
-        formula: "MAX(ふるさと納税 計算値 − 2,000円, 0)",
-      },
-      {
-        field: "donationCreditBasic",
-        label: "寄付金税額控除(基本分)",
-        formula: "寄付金-2000円 × 10%",
-      },
-      {
-        field: "donationCreditSpecial",
-        label: "寄付金税額控除(特例分)",
-        formula: "MIN(調整控除後の所得割額×0.2, 寄付金-2000円 × (1 − 10% − 所得税率×1.021))",
-      },
-      {
-        field: "donationCreditCity",
-        label: "(市民)寄付金税額控除",
-        formula: "(基本分+特例分) × 市民税率 ÷ (市民税率+県民税率)（1円未満切り上げ）",
-      },
-      {
-        field: "donationCreditPrefecture",
-        label: "(県民)寄付金税額控除",
-        formula: "(基本分+特例分) × 県民税率 ÷ (市民税率+県民税率)（1円未満切り上げ）",
-      },
-      {
-        field: "taxCreditCity",
-        label: "(市民)税額控除額",
-        formula: "(市民)調整控除 + (市民)寄付金税額控除",
-      },
-      {
-        field: "taxCreditPrefecture",
-        label: "(県民)税額控除額",
-        formula: "(県民)調整控除 + (県民)寄付金税額控除",
-      },
-      {
-        field: "incomeLeviedCityFinal",
-        label: "(市民)所得割額",
-        formula: "MAX((市民)税額控除前所得割額 − (市民)税額控除額, 0)（100円未満切り捨て）",
-      },
-      {
-        field: "incomeLeviedPrefectureFinal",
-        label: "(県民)所得割額",
-        formula: "MAX((県民)税額控除前所得割額 − (県民)税額控除額, 0)（100円未満切り捨て）",
-      },
-      {
-        field: "perCapitaLevyCity",
-        label: "(市民)均等割額",
-        formula: "市民税の均等割(全国標準額 3,000円)",
-      },
-      {
-        field: "perCapitaLevyPrefecture",
-        label: "(県民)均等割額",
-        formula: "県民税の均等割(全国標準額 1,000円。自治体独自の上乗せがある場合は上書きしてください)",
-      },
-      {
-        field: "forestEnvironmentTax",
-        label: "森林環境税",
-        formula: "森林環境税(全国一律 1,000円)",
-      },
-      {
-        field: "annualTotal",
-        label: "特別徴収税額",
-        formula: "(市民)+(県民)所得割額 + (市民)+(県民)均等割額 + 森林環境税",
-      },
-      {
-        field: "juneAmount",
-        label: "特別徴収税額(6月分・端数調整)",
-        formula: "特別徴収税額 − (7月〜翌年5月分 × 11か月)。端数を6月分にまとめて調整します",
-      },
-      {
-        field: "elevenMonthAmount",
-        label: "特別徴収税額(7月〜翌年5月分・各月)",
-        formula: "特別徴収税額 ÷ 12（100円未満切り捨て）を7月〜翌年5月の各月分として使用",
-      },
-    ],
+    field: "socialInsuranceTotal",
+    label: "社会保険料控除",
+    formula: "その年の給与・賞与に登録された健康保険料・厚生年金保険料・雇用保険料の合計(自動集計)",
+  },
+  {
+    field: "furusatoNozeiEffective",
+    label: "ふるさと納税 計算値",
+    formula: "「ふるさと納税」の年間合計額をそのまま使用",
   },
 ];
 
-// ふるさと納税は寄付明細からの自動集計に置き換わったため、ここには並べない。
-// 調整額（Deduction.furusatoNozei）だけを専用の欄で入力する（#174）。
-const AMOUNT_INPUT_ROWS: { key: DeductionType; label: string; formula?: string }[] = [
-  { key: "lifeInsuranceGeneral", label: "一般生命保険料（年間支払額）" },
-  { key: "lifeInsuranceCareMedical", label: "介護医療保険料（年間支払額）" },
-  { key: "lifeInsurancePension", label: "個人年金保険料（年間支払額）" },
+const INCOME_TAX_FIELDS: FieldMeta[] = [
+  {
+    field: "lifeInsuranceGeneralDeductionIncomeTax",
+    label: "一般生命保険料(控除額)",
+    formula: "一般生命保険料(支払額)から算出した所得税の控除額(新制度の速算表)",
+    renderExtra: (_breakdown, amounts) => (
+      <LifeInsuranceDeductionTable
+        rows={LIFE_INSURANCE_INCOME_TAX_ROWS}
+        premium={amounts.lifeInsuranceGeneral ?? 0}
+      />
+    ),
+  },
+  {
+    field: "lifeInsuranceCareMedicalDeductionIncomeTax",
+    label: "介護医療保険料(控除額)",
+    formula: "介護医療保険料(支払額)から算出した所得税の控除額(一般生命保険料と同じ速算表)",
+    renderExtra: (_breakdown, amounts) => (
+      <LifeInsuranceDeductionTable
+        rows={LIFE_INSURANCE_INCOME_TAX_ROWS}
+        premium={amounts.lifeInsuranceCareMedical ?? 0}
+      />
+    ),
+  },
+  {
+    field: "lifeInsurancePensionDeductionIncomeTax",
+    label: "個人年金保険料(控除額)",
+    formula: "個人年金保険料(支払額)から算出した所得税の控除額(一般生命保険料と同じ速算表)",
+    renderExtra: (_breakdown, amounts) => (
+      <LifeInsuranceDeductionTable
+        rows={LIFE_INSURANCE_INCOME_TAX_ROWS}
+        premium={amounts.lifeInsurancePension ?? 0}
+      />
+    ),
+  },
+  {
+    field: "lifeInsuranceForIncomeTax",
+    label: "生命保険料控除",
+    formula: "一般 + 介護医療 + 個人年金の各控除額(所得税用)の合計（上限12万円）",
+  },
+  {
+    field: "basicDeductionForIncomeTax",
+    label: "基礎控除",
+    formula: "給与所得額に応じた所得税の基礎控除額(対象年の税制の速算表)",
+    renderExtra: (breakdown, _amounts, year) => (
+      <BracketTable rows={basicDeductionIncomeTaxBrackets(year)} activeValue={breakdown.employmentIncome.auto} />
+    ),
+  },
+  {
+    field: "furusatoDeductionForIncomeTax",
+    label: "寄付金控除(ふるさと納税分)",
+    formula: "MAX(ふるさと納税 計算値 − 2,000円, 0)",
+  },
+  {
+    field: "incomeDeductionTotalForIncomeTax",
+    label: "所得控除額合計",
+    formula:
+      "社会保険料控除 + 生命保険料控除(所得税) + 基礎控除(所得税) + 寄付金控除(ふるさと納税分) + 地震保険料控除 + 医療費控除",
+  },
+  {
+    field: "taxableIncomeForIncomeTax",
+    label: "課税される所得金額",
+    formula: "給与所得額 − 所得控除額合計（1,000円未満切り捨て）",
+  },
+  {
+    field: "incomeTaxRate",
+    label: "所得税率",
+    formula: "課税される所得金額に応じた所得税の速算表の税率",
+    isRate: true,
+    renderExtra: (breakdown) => (
+      <BracketTable rows={INCOME_TAX_RATE_BRACKETS} activeValue={breakdown.taxableIncomeForIncomeTax.auto} />
+    ),
+  },
+  {
+    field: "incomeTaxAmount",
+    label: "所得税額",
+    formula: "課税される所得金額に所得税の累進税率を適用した金額(速算式)。下表は税率ごとの内訳",
+    renderExtra: (breakdown) => (
+      <IncomeTaxAmountBreakdown taxableIncome={breakdown.taxableIncomeForIncomeTax.auto} />
+    ),
+  },
+  {
+    field: "flatTaxReduction2024",
+    label: "定額減税(2024年)",
+    formula: "令和6年分のみ実施された定額減税(所得税分)。既定値は0円のため、対象年度のみ手入力してください",
+  },
+  {
+    field: "baseIncomeTaxAmount",
+    label: "基準所得税額",
+    formula: "所得税額 − 定額減税(2024年)",
+  },
+  {
+    field: "reconstructionSurtax",
+    label: "復興特別所得税額",
+    formula: "基準所得税額 × 2.1%（1円未満切り捨て）",
+  },
+  {
+    field: "incomeTaxAndSurtaxTotal",
+    label: "所得税及び復興特別所得税の額",
+    formula: "基準所得税額 + 復興特別所得税額",
+  },
+  {
+    field: "incomeTaxWithheldTotal",
+    label: "源泉徴収税額",
+    formula: "その年の給与・賞与から天引きされた所得税の合計(自動集計)",
+  },
+  {
+    field: "taxReturnPayment",
+    label: "申告納税額",
+    formula: "所得税及び復興特別所得税の額 − 源泉徴収税額（マイナスの場合は還付）",
+  },
 ];
 
-// 「実績データを保存する」で /api/deductions へ送る控除の種類。
-// furusatoNozei は明細に載せていない調整額として保存する
-const SAVED_DEDUCTION_TYPES: DeductionType[] = [
-  ...AMOUNT_INPUT_ROWS.map(({ key }) => key),
-  "furusatoNozei",
+const RESIDENT_TAX_FIELDS: FieldMeta[] = [
+  {
+    field: "lifeInsuranceGeneralDeductionResidentTax",
+    label: "一般生命保険料(控除額)",
+    formula: "一般生命保険料(支払額)から算出した住民税の控除額(速算表)",
+    renderExtra: (_breakdown, amounts) => (
+      <LifeInsuranceDeductionTable
+        rows={LIFE_INSURANCE_RESIDENT_TAX_ROWS}
+        premium={amounts.lifeInsuranceGeneral ?? 0}
+      />
+    ),
+  },
+  {
+    field: "lifeInsuranceCareMedicalDeductionResidentTax",
+    label: "介護医療保険料(控除額)",
+    formula: "介護医療保険料(支払額)から算出した住民税の控除額(一般生命保険料と同じ速算表)",
+    renderExtra: (_breakdown, amounts) => (
+      <LifeInsuranceDeductionTable
+        rows={LIFE_INSURANCE_RESIDENT_TAX_ROWS}
+        premium={amounts.lifeInsuranceCareMedical ?? 0}
+      />
+    ),
+  },
+  {
+    field: "lifeInsurancePensionDeductionResidentTax",
+    label: "個人年金保険料(控除額)",
+    formula: "個人年金保険料(支払額)から算出した住民税の控除額(一般生命保険料と同じ速算表)",
+    renderExtra: (_breakdown, amounts) => (
+      <LifeInsuranceDeductionTable
+        rows={LIFE_INSURANCE_RESIDENT_TAX_ROWS}
+        premium={amounts.lifeInsurancePension ?? 0}
+      />
+    ),
+  },
+  {
+    field: "lifeInsuranceForResidentTax",
+    label: "生命保険料控除",
+    formula: "一般 + 介護医療 + 個人年金の各控除額(住民税用)の合計（上限7万円）",
+  },
+  {
+    field: "basicDeductionForResidentTax",
+    label: "基礎控除",
+    formula: "給与所得額に応じた住民税の基礎控除額の速算表",
+    renderExtra: (breakdown) => (
+      <BracketTable
+        rows={BASIC_DEDUCTION_RESIDENT_TAX_BRACKETS}
+        activeValue={breakdown.employmentIncome.auto}
+      />
+    ),
+  },
+  {
+    field: "incomeDeductionTotalForResidentTax",
+    label: "所得控除合計",
+    formula: "社会保険料控除 + 生命保険料控除(住民税) + 基礎控除(住民税) + 地震保険料控除 + 医療費控除",
+  },
+  {
+    field: "taxableIncomeForResidentTax",
+    label: "課税所得金額",
+    formula: "給与所得額 − 所得控除合計（1,000円未満切り捨て）",
+  },
+  {
+    field: "residentTaxRateCity",
+    label: "市民税所得割率",
+    formula: "市民税の所得割率(標準税率6%)",
+    isRate: true,
+  },
+  {
+    field: "residentTaxRatePrefecture",
+    label: "県民税所得割率",
+    formula: "県民税の所得割率(標準税率4%)",
+    isRate: true,
+  },
+  {
+    field: "incomeLeviedCity",
+    label: "(市民)税額控除前所得割額",
+    formula: "課税所得金額 × 市民税所得割率",
+  },
+  {
+    field: "incomeLeviedPrefecture",
+    label: "(県民)税額控除前所得割額",
+    formula: "課税所得金額 × 県民税所得割率",
+  },
+  {
+    field: "totalIncomeLevied",
+    label: "税額控除前所得割額",
+    formula: "(市民)+(県民)税額控除前所得割額の合計",
+  },
+  {
+    field: "adjustmentDeductionCity",
+    label: "(市民)調整控除",
+    formula: "市民税の調整控除(定額1,500円)",
+  },
+  {
+    field: "adjustmentDeductionPrefecture",
+    label: "(県民)調整控除",
+    formula: "県民税の調整控除(定額1,000円)",
+  },
+  {
+    field: "adjustmentDeductionTotal",
+    label: "調整控除",
+    formula: "(市民)+(県民)調整控除の合計",
+  },
+  {
+    field: "incomeLeviedAfterAdjustment",
+    label: "調整控除後の所得割額",
+    formula: "税額控除前所得割額 − 調整控除",
+  },
+  {
+    field: "incomeLeviedAfterAdjustmentTimes02",
+    label: "調整控除後の所得割額×0.2",
+    formula: "調整控除後の所得割額 × 20%（ふるさと納税の特例控除の上限計算に使用）",
+  },
+  {
+    field: "furusatoNozeiLimit",
+    label: "(参考)ふるさと納税上限",
+    formula:
+      "調整控除後の所得割額×0.2 ÷ (1 − 10% − 税率×1.021) + 2,000円。税率は、住民税の課税所得金額 − 5万円 − (所得税の基礎控除 − 48万円) を所得税の速算表に当てた値（令和6年分以前は所得税率）。参考値のため他の項目には影響しません",
+  },
+  {
+    field: "donationBase",
+    label: "寄付金-2000円",
+    formula: "MAX(ふるさと納税 計算値 − 2,000円, 0)",
+  },
+  {
+    field: "donationCreditBasic",
+    label: "寄付金税額控除(基本分)",
+    formula: "寄付金-2000円 × 10%",
+  },
+  {
+    field: "donationCreditSpecial",
+    label: "寄付金税額控除(特例分)",
+    formula: "MIN(調整控除後の所得割額×0.2, 寄付金-2000円 × (1 − 10% − 税率×1.021))。税率はふるさと納税上限と同じ",
+  },
+  {
+    field: "donationCreditCity",
+    label: "(市民)寄付金税額控除",
+    formula: "(基本分+特例分) × 市民税率 ÷ (市民税率+県民税率)（1円未満切り上げ）",
+  },
+  {
+    field: "donationCreditPrefecture",
+    label: "(県民)寄付金税額控除",
+    formula: "(基本分+特例分) × 県民税率 ÷ (市民税率+県民税率)（1円未満切り上げ）",
+  },
+  {
+    field: "taxCreditCity",
+    label: "(市民)税額控除額",
+    formula: "(市民)調整控除 + (市民)寄付金税額控除",
+  },
+  {
+    field: "taxCreditPrefecture",
+    label: "(県民)税額控除額",
+    formula: "(県民)調整控除 + (県民)寄付金税額控除",
+  },
+  {
+    field: "incomeLeviedCityFinal",
+    label: "(市民)所得割額",
+    formula: "MAX((市民)税額控除前所得割額 − (市民)税額控除額, 0)（100円未満切り捨て）",
+  },
+  {
+    field: "incomeLeviedPrefectureFinal",
+    label: "(県民)所得割額",
+    formula: "MAX((県民)税額控除前所得割額 − (県民)税額控除額, 0)（100円未満切り捨て）",
+  },
+  {
+    field: "perCapitaLevyCity",
+    label: "(市民)均等割額",
+    formula: "市民税の均等割(全国標準額 3,000円)",
+  },
+  {
+    field: "perCapitaLevyPrefecture",
+    label: "(県民)均等割額",
+    formula: "県民税の均等割(全国標準額 1,000円。自治体独自の上乗せがある場合は上書きしてください)",
+  },
+  {
+    field: "forestEnvironmentTax",
+    label: "森林環境税",
+    formula: "森林環境税(全国一律 1,000円)",
+  },
+  {
+    field: "annualTotal",
+    label: "特別徴収税額",
+    formula: "(市民)+(県民)所得割額 + (市民)+(県民)均等割額 + 森林環境税",
+  },
+  {
+    field: "juneAmount",
+    label: "特別徴収税額(6月分・端数調整)",
+    formula: "特別徴収税額 − (7月〜翌年5月分 × 11か月)。端数を6月分にまとめて調整します",
+  },
+  {
+    field: "elevenMonthAmount",
+    label: "特別徴収税額(7月〜翌年5月分・各月)",
+    formula: "特別徴収税額 ÷ 12（100円未満切り捨て）を7月〜翌年5月の各月分として使用",
+  },
 ];
 
-function initialOverrideValues(
-  overrides: ResidentTaxOverrides
-): Partial<Record<ResidentTaxBreakdownField, number>> {
-  const values: Partial<Record<ResidentTaxBreakdownField, number>> = {};
-  for (const { fields } of SECTIONS) {
-    for (const { field } of fields) {
-      if (overrides[field] !== undefined) values[field] = overrides[field];
-    }
-  }
-  return values;
+export type TaxCalculationSection = "incomeTax" | "residentTax";
+
+const FIELDS_BY_SECTION: Record<TaxCalculationSection, FieldMeta[]> = {
+  incomeTax: [...COMMON_FIELDS, ...INCOME_TAX_FIELDS],
+  residentTax: RESIDENT_TAX_FIELDS,
+};
+
+/** 最初から出す主な項目。残りは「途中の計算もすべて表示」で出す */
+const MAIN_FIELDS: ReadonlySet<ResidentTaxBreakdownField> = new Set<ResidentTaxBreakdownField>([
+  "annualGrossIncome",
+  "employmentIncome",
+  "socialInsuranceTotal",
+  "incomeDeductionTotalForIncomeTax",
+  "taxableIncomeForIncomeTax",
+  "incomeTaxAndSurtaxTotal",
+  "incomeTaxWithheldTotal",
+  "taxReturnPayment",
+  "incomeDeductionTotalForResidentTax",
+  "taxableIncomeForResidentTax",
+  "incomeLeviedCityFinal",
+  "incomeLeviedPrefectureFinal",
+  "annualTotal",
+  "juneAmount",
+  "elevenMonthAmount",
+]);
+
+export function overrideInputId(field: ResidentTaxBreakdownField, year: number): string {
+  return `${field}-${year}`;
 }
 
-function FormulaInfo({ formula, extra }: { formula: string; extra?: React.ReactNode }) {
+/** 率は割合（0.06）で持ち、画面では％（6）で扱う。掛け算の端数（7.000000000000001）は落とす */
+function toDisplayValue(value: number, isRate: boolean | undefined): number {
+  return isRate ? Math.round(value * 100 * 1e6) / 1e6 : value;
+}
+
+function formatFieldValue(value: number, isRate: boolean | undefined): string {
+  return isRate ? `${toDisplayValue(value, isRate)}%` : `${Math.round(value).toLocaleString()}円`;
+}
+
+function OverrideEditor({
+  meta,
+  year,
+  breakdown,
+  amounts,
+  additional,
+  override,
+  isLocked,
+  onClose,
+}: {
+  meta: FieldMeta;
+  year: number;
+  breakdown: AnnualResidentTaxBreakdown;
+  amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
+  override: number | undefined;
+  isLocked: boolean;
+  onClose: () => void;
+}) {
+  const { field, label, formula, isRate, renderExtra } = meta;
+  const router = useRouter();
+  const [isSaving, startSave] = useTransition();
+  const [value, setValue] = useState(override === undefined ? undefined : toDisplayValue(override, isRate));
+  const auto = toDisplayValue(breakdown[field].auto, isRate);
+  const inputId = overrideInputId(field, year);
+
+  // null は手入力の解除（自動計算に戻す）
+  function save(next: number | null) {
+    startSave(async () => {
+      const result = await saveOverrides({ year, values: { [field]: next } });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(next === null ? `${label}を自動計算に戻しました` : `${label}を保存しました`);
+      router.refresh();
+      onClose();
+    });
+  }
+
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="計算式を表示"
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <Info className="size-3.5" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className={extra ? "w-auto max-w-sm" : undefined}>
-        <p className="text-xs leading-relaxed">{formula}</p>
-        {extra}
-      </PopoverContent>
-    </Popover>
+    <form
+      className="mb-3 space-y-2 rounded-md bg-muted p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (value !== undefined) save(isRate ? value / 100 : value);
+      }}
+    >
+      <p className="text-xs leading-relaxed text-muted-foreground">{formula}</p>
+      {renderExtra?.(breakdown, { ...amounts, ...mergeDeductionInput(amounts, additional) }, year)}
+      <Label htmlFor={inputId}>{isRate ? "率を直す（%）" : "金額を直す"}</Label>
+      <AmountInput
+        id={inputId}
+        placeholder={auto.toLocaleString()}
+        value={value}
+        onChange={setValue}
+        allowDecimal={isRate}
+        allowNegative={field === "taxReturnPayment"}
+      />
+      <AutoCalcHint manualValue={value} autoValue={auto} unit={isRate ? "%" : "円"} />
+      <div className="flex flex-wrap gap-2">
+        {/* 空欄の保存は手入力の解除と区別が付かず、確定済みの年では確定も外れるため受け付けない */}
+        <Button type="submit" size="sm" disabled={isSaving || value === undefined}>
+          保存
+        </Button>
+        {override !== undefined && !isLocked && (
+          <Button type="button" size="sm" variant="outline" disabled={isSaving} onClick={() => save(null)}>
+            自動計算に戻す
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }
 
+/** 計算過程の一覧。行を押すと計算式と入力欄が開き、1項目ずつ手入力で直せる */
 export function TaxCalculationDetail({
+  section,
   year,
+  breakdown,
   amounts,
+  additional,
   overrides,
   isLocked,
-  grossIncome,
-  socialInsuranceTotal,
-  incomeTaxWithheldTotal,
-  donationSummary,
-  onAmountsChange,
+  showAll,
+  onShowAllChange,
+  editingField,
+  onEditingFieldChange,
 }: {
+  section: TaxCalculationSection;
   year: number;
+  breakdown: AnnualResidentTaxBreakdown;
   amounts: Partial<Record<DeductionType, number>>;
+  additional: AdditionalDeductions;
   overrides: ResidentTaxOverrides;
   isLocked: boolean;
-  grossIncome: number;
-  socialInsuranceTotal: number;
-  incomeTaxWithheldTotal: number;
-  donationSummary: DonationSummary;
-  onAmountsChange?: (amounts: Partial<Record<DeductionType, number>>) => void;
+  showAll: boolean;
+  onShowAllChange: (showAll: boolean) => void;
+  editingField: ResidentTaxBreakdownField | null;
+  onEditingFieldChange: (field: ResidentTaxBreakdownField | null) => void;
 }) {
-  const router = useRouter();
-  const [values, setValues] = useState(() => initialOverrideValues(overrides));
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [amountValues, setAmountValues] = useState(amounts);
-  const [isSavingAmounts, setIsSavingAmounts] = useState(false);
-  const [isLocking, setIsLocking] = useState(false);
-
-  // 寄付明細が正本。住民税計算に使う額は 明細合計 + 調整額（#174）
-  const furusatoAdjustment = amountValues.furusatoNozei ?? 0;
-  const furusatoEffectiveTotal = donationSummary.total + furusatoAdjustment;
-  const hasDoubleCountRisk = donationSummary.total > 0 && furusatoAdjustment > 0;
-
-  useEffect(() => {
-    onAmountsChange?.(amountValues);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amountValues]);
-
-  const breakdown = useMemo(
-    () =>
-      calculateAnnualResidentTax(
-        {
-          annualGrossIncome: grossIncome,
-          socialInsuranceTotal,
-          lifeInsuranceGeneral: amountValues.lifeInsuranceGeneral ?? 0,
-          lifeInsuranceCareMedical: amountValues.lifeInsuranceCareMedical ?? 0,
-          lifeInsurancePension: amountValues.lifeInsurancePension ?? 0,
-          furusatoNozei: furusatoEffectiveTotal,
-          incomeTaxWithheldTotal,
-        },
-        values
-      ),
-    [
-      grossIncome,
-      socialInsuranceTotal,
-      incomeTaxWithheldTotal,
-      amountValues.lifeInsuranceGeneral,
-      amountValues.lifeInsuranceCareMedical,
-      amountValues.lifeInsurancePension,
-      furusatoEffectiveTotal,
-      values,
-    ]
-  );
-
-  function handleChange(field: ResidentTaxBreakdownField, value: number | undefined) {
-    setValues((prev) => ({ ...prev, [field]: value }));
-  }
-
-  function handleAmountChange(key: DeductionType, value: number | undefined) {
-    setAmountValues((prev) => ({ ...prev, [key]: value }));
-  }
-
-  async function handleSaveAmounts() {
-    setIsSavingAmounts(true);
-    try {
-      const result = await saveDeductions({
-        year,
-        amounts: Object.fromEntries(SAVED_DEDUCTION_TYPES.map((key) => [key, amountValues[key] ?? 0])),
-      });
-      if (!result.success) {
-        toast.error(result.error);
-        return;
-      }
-      toast.success("実績データを保存しました");
-      router.refresh();
-    } finally {
-      setIsSavingAmounts(false);
-    }
-  }
-
-  async function handleLock() {
-    setIsLocking(true);
-    try {
-      const result = await lockYear({
-        year,
-        values: Object.fromEntries(
-          RESIDENT_TAX_BREAKDOWN_FIELDS.map((field) => [field, breakdown[field].value])
-        ),
-      });
-      if (!result.success) {
-        toast.error(result.error);
-        return;
-      }
-      toast.success("この年の計算結果を確定しました");
-      router.refresh();
-    } finally {
-      setIsLocking(false);
-    }
-  }
-
-  async function handleUnlock() {
-    setIsLocking(true);
-    try {
-      const result = await unlockYear(year);
-      if (!result.success) {
-        toast.error(result.error);
-        return;
-      }
-      toast.success("確定を解除しました");
-      router.refresh();
-    } finally {
-      setIsLocking(false);
-    }
-  }
-
-  async function handleSave() {
-    setIsSubmitting(true);
-    try {
-      // 値のある項目は保存し、空にした項目は null で上書きを解除する（保存済みの項目だけが対象）
-      const changes: Partial<Record<ResidentTaxBreakdownField, number | null>> = {};
-      for (const { fields } of SECTIONS) {
-        for (const { field } of fields) {
-          const value = values[field];
-          if (value !== undefined) changes[field] = value;
-          else if (overrides[field] !== undefined) changes[field] = null;
-        }
-      }
-      const result = await saveOverrides({ year, values: changes });
-      if (!result.success) {
-        toast.error(result.error);
-        return;
-      }
-      toast.success("計算過程の上書きを保存しました");
-      router.refresh();
-    } finally {
-      setIsSubmitting(false);
-    }
-  }
+  const fields = FIELDS_BY_SECTION[section];
+  // 確定済みの年は全項目が上書きになるため、手入力の印は付けない
+  const isManual = (field: ResidentTaxBreakdownField) => !isLocked && overrides[field] !== undefined;
+  // 手入力した項目は、途中の計算でも隠さない（どこを直したか分からなくなるため）
+  const mainFields = fields.filter(({ field }) => MAIN_FIELDS.has(field) || isManual(field));
+  const hiddenCount = fields.length - mainFields.length;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
-        各項目は今年の給与・賞与実績から自動計算した推定値です。実際の申告書・課税決定通知書などで異なる金額が判明した場合は、直接入力して上書きできます（下流の項目にも反映されます）。
-        扶養親族等の数は0人として計算しています。項目名の隣の <Info className="inline size-3.5 align-text-bottom" /> アイコンをクリックすると計算式を確認できます。
+        行を押すと計算式を確認でき、実際の書類と違う金額を直せます。
       </p>
-
-      <div className="flex items-center justify-between gap-3 rounded-md border p-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-semibold">確定申告の内容が確定したら</p>
-            {isLocked && <Badge variant="secondary">確定済み</Badge>}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {isLocked
-              ? "この年の計算結果は現在の値で固定されています。将来、計算式を変更しても表示金額は変わりません。"
-              : "この年の全項目を今の自動計算値で固定します。将来、計算式を変更しても、この年の表示金額は変わらなくなります。"}
-          </p>
-        </div>
-        {isLocked ? (
-          <Button type="button" variant="outline" onClick={handleUnlock} disabled={isLocking}>
-            確定を解除する
-          </Button>
-        ) : (
-          <Button type="button" onClick={handleLock} disabled={isLocking}>
-            この年を確定する
-          </Button>
-        )}
-      </div>
-
-      <div className="max-w-sm space-y-3 rounded-md border p-3">
-        <p className="text-sm font-semibold">共通（入力データ）</p>
-        <p className="text-xs text-muted-foreground">
-          住民税の自動計算に使用します。給与明細の支給月に応じて、この年のデータから翌年6月〜翌々年5月分の住民税を推定します。
-        </p>
-        {AMOUNT_INPUT_ROWS.map(({ key, label, formula }) => (
-          <div key={key} className="space-y-1.5">
-            <div className="flex items-center gap-1">
-              <Label htmlFor={`${key}-${year}`}>{label}</Label>
-              {formula && <FormulaInfo formula={formula} />}
-            </div>
-            <AmountInput
-              id={`${key}-${year}`}
-              value={amountValues[key]}
-              onChange={(value) => handleAmountChange(key, value)}
-            />
-          </div>
-        ))}
-        <div className="space-y-1.5">
-          <Label>ふるさと納税額（年間合計）</Label>
-          <div className="flex items-center justify-between gap-2 rounded-md border border-dashed bg-muted px-3 py-2">
-            <span className="text-base font-semibold tabular-nums">
-              {donationSummary.total.toLocaleString()} 円
-            </span>
-            <span className="text-xs text-muted-foreground">寄付明細 {donationSummary.donationCount}件</span>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            寄付明細から自動集計しています。金額を直すには<Link href={`/furusato?year=${year}`} className="text-primary underline">ふるさと納税の寄付明細</Link>を編集してください。
-          </p>
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor={`furusatoNozei-${year}`}>明細に載せていない調整額</Label>
-          <AmountInput
-            id={`furusatoNozei-${year}`}
-            value={amountValues.furusatoNozei}
-            onChange={(value) => handleAmountChange("furusatoNozei", value)}
-          />
-          <p className="text-xs text-muted-foreground">
-            移行前に年間合計だけを登録していた分です。明細を登録した年は0にしてください。
-          </p>
-        </div>
-
-        {hasDoubleCountRisk && (
-          <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
-            <div className="space-y-1">
-              <p className="text-sm font-semibold text-destructive">
-                二重計上になっていないか確認してください
-              </p>
-              <p className="text-xs">
-                {year}年は寄付明細の合計 {donationSummary.total.toLocaleString()}円 と、調整額{" "}
-                {furusatoAdjustment.toLocaleString()}円 の両方に金額があります。
-                明細に載せた寄付が調整額にも含まれている場合は、調整額から差し引いてください。
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className="flex items-baseline justify-between border-t pt-3">
-          <span className="text-sm">住民税計算に使う額</span>
-          <span className="text-lg font-semibold tabular-nums">
-            {furusatoEffectiveTotal.toLocaleString()} 円
-          </span>
-        </div>
-
-        <Button type="button" onClick={handleSaveAmounts} disabled={isSavingAmounts}>
-          実績データを保存する
-        </Button>
-      </div>
-
-      {SECTIONS.map(({ title, fields }) => (
-        <div key={title} className="space-y-3 rounded-md border p-3">
-          <p className="text-sm font-semibold">{title}</p>
-          {fields.map(({ field, label, formula, isRate, renderExtra }) => {
-            const auto = isRate ? breakdown[field].auto * 100 : breakdown[field].auto;
-            const manualValue = isRate
-              ? values[field] !== undefined
-                ? values[field]! * 100
-                : undefined
-              : values[field];
-            return (
-              <div key={field} className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor={`${field}-${year}`}>
-                    {label}
-                    {isRate ? "（%）" : ""}
-                  </Label>
-                  <FormulaInfo formula={formula} extra={renderExtra?.(breakdown, amountValues)} />
-                </div>
-                <AmountInput
-                  id={`${field}-${year}`}
-                  placeholder={auto.toLocaleString()}
-                  value={manualValue}
-                  onChange={(value) =>
-                    handleChange(field, value === undefined ? undefined : isRate ? value / 100 : value)
-                  }
+      <ul className="divide-y">
+        {(showAll ? fields : mainFields).map((meta) => {
+          const { field, label, isRate } = meta;
+          const isEditing = editingField === field;
+          return (
+            <li key={field}>
+              <button
+                type="button"
+                aria-expanded={isEditing}
+                className="flex min-h-11 w-full items-center gap-2 py-2 text-left text-sm hover:bg-accent/50"
+                onClick={() => onEditingFieldChange(isEditing ? null : field)}
+              >
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+                  {label}
+                  {isManual(field) && (
+                    <Badge variant="outline" className="border-primary/40 text-primary">
+                      手入力
+                    </Badge>
+                  )}
+                </span>
+                <span className="shrink-0 font-medium tabular-nums">
+                  {formatFieldValue(breakdown[field].value, isRate)}
+                </span>
+                <ChevronRight
+                  className={cn(
+                    "size-4 shrink-0 text-muted-foreground transition-transform",
+                    isEditing && "rotate-90"
+                  )}
                 />
-                <AutoCalcHint manualValue={manualValue} autoValue={auto} unit={isRate ? "%" : "円"} />
-              </div>
-            );
-          })}
-        </div>
-      ))}
-
-      <Button type="button" onClick={handleSave} disabled={isSubmitting}>
-        計算過程の上書きを保存する
-      </Button>
+              </button>
+              {isEditing && (
+                <OverrideEditor
+                  meta={meta}
+                  year={year}
+                  breakdown={breakdown}
+                  amounts={amounts}
+                  additional={additional}
+                  override={overrides[field]}
+                  isLocked={isLocked}
+                  onClose={() => onEditingFieldChange(null)}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {hiddenCount > 0 && (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto p-0"
+          aria-expanded={showAll}
+          onClick={() => onShowAllChange(!showAll)}
+        >
+          {showAll ? "主な項目だけ表示" : `途中の計算もすべて表示（残り${hiddenCount}項目）`}
+        </Button>
+      )}
     </div>
   );
 }

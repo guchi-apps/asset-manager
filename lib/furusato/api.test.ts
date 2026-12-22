@@ -56,7 +56,7 @@ function makeDeps(overrides: Partial<FurusatoApiDeps> = {}): FurusatoApiDeps & {
         findUser: async () => ({ id: "u1" }),
         loadYear: async (_userId, year) => {
             state.years.push(year)
-            return { quota, isLimitOverridden: false, summary, rows: [row] }
+            return { quota, isLimitOverridden: false, summary, uncovered: [], rows: [row] }
         },
         createDonation: async (_userId, input) => {
             state.created.push(input)
@@ -109,6 +109,7 @@ describe("GET /api/furusato", () => {
                 status: "estimate",
                 isWithholdingConfirmed: false,
                 isLimitOverridden: false,
+                uncovered: [],
             },
             summary: {
                 total: 50000,
@@ -149,15 +150,15 @@ describe("GET /api/furusato", () => {
     })
 
     it("年収の根拠が無く上限額の上書きも無い年は available:false で金額を0にする", () => {
-        const unavailable = toQuotaJson({ ...quota, baseGrossIncome: 0, limit: 0, excess: 50000 }, false)
+        const unavailable = toQuotaJson({ ...quota, baseGrossIncome: 0, limit: 0, excess: 50000 }, false, [])
         assert.equal(unavailable.available, false)
         assert.equal(unavailable.donated, 0)
         assert.equal(unavailable.excess, 0)
         // 上限0円に対する寄付を「超過」とは伝えない
-        assert.equal(toQuotaJson({ ...quota, baseGrossIncome: 0, status: "over" }, false).status, "estimate")
-        assert.equal(toQuotaJson({ ...quota, status: "over" }, false).status, "over")
+        assert.equal(toQuotaJson({ ...quota, baseGrossIncome: 0, status: "over" }, false, []).status, "estimate")
+        assert.equal(toQuotaJson({ ...quota, status: "over" }, false, []).status, "over")
         // 上限額の上書きがあれば年収が無くても使える
-        assert.equal(toQuotaJson({ ...quota, baseGrossIncome: 0 }, true).available, true)
+        assert.equal(toQuotaJson({ ...quota, baseGrossIncome: 0 }, true, []).available, true)
     })
 })
 

@@ -1098,7 +1098,8 @@ model Salary {
 }
 
 /// AIDEなどから代理登録した給与明細と、取り込み元のメールの対応（Issue #791）。
-/// 同じメールの再送・再試行で二重に登録しないために使う。金額・氏名・メールの識別子そのものは持たない。
+/// 同じメールの再送・再試行で二重に登録しないために使う。氏名・メールの識別子そのものは持たない。
+/// 金額は statement（明細の各行の金額と、保存した総支給・手取り）にだけ持つ（#2034）。
 /// Salaryを物理削除すると一緒に消える（createSalaryは同じ支給日の論理削除済みの行を物理削除してから作る）
 model SalaryAgentImport {
   id          String   @id @default(cuid())
@@ -1271,6 +1272,9 @@ model TaxCheckItem {
   summary   String   @db.VarChar(255)
   /// 計算に入らない控除（`UNCOVERED_KEYS` をカンマ区切り）。無ければ null
   uncovered String?  @db.VarChar(191)
+  /// 確定申告で追加する控除の種類（`ADDITIONAL_DEDUCTION_KEYS`）と年間の支払額。無い記録は null（#2043）
+  deductionKey String? @db.VarChar(32)
+  amount       Int?
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

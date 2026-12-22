@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  normalizeRecord,
   normalizeReply,
   normalizeSlip,
+  recentTurns,
   remainingManualFields,
   slipReflection,
   slipYearError,
@@ -18,6 +20,7 @@ const slip = {
   newLifeInsurance: 60000,
   careMedicalInsurance: null,
   newPensionInsurance: null,
+  earthquakeInsurance: null,
   hasOldLifeInsurance: false,
   uncovered: [],
 };
@@ -61,10 +64,28 @@ test("AIの応答から、空の記録と壊れたJSONを除く", () => {
       quickReplies: ["はい", ""],
     })
   )!;
-  assert.deepEqual(reply.records, [{ topic: "household", summary: "変更なし", uncovered: [] }]);
+  assert.deepEqual(reply.records, [{ topic: "household", summary: "変更なし", uncovered: [], deduction: null }]);
   assert.deepEqual(reply.quickReplies, ["はい"]);
 });
 
 test("票の入力値以外の手入力を数える", () => {
   assert.deepEqual(remainingManualFields({ annualGrossIncome: 1, employmentIncome: 2 }), ["employmentIncome"]);
+});
+
+test("会話は直近だけを残し、AIの返事から始める", () => {
+  const turns = Array.from({ length: 31 }, (_, i) => ({ role: i % 2 === 0 ? "assistant" : "user", content: String(i) }));
+  const recent = recentTurns(turns);
+  assert.equal(recent.length, 29);
+  assert.equal(recent[0].content, "2");
+  assert.equal(recent.at(-1)!.content, "30");
+  assert.equal(recentTurns(turns.slice(0, 30)).length, 30);
+});
+
+test("追加する控除は種類と正の金額がそろったときだけ残し、金額がある控除は「反映されません」から外す", () => {
+  const record = { topic: "other", summary: "医療費", uncovered: ["medical", "housingLoan"] };
+  const withAmount = normalizeRecord({ ...record, deduction: { key: "medical", amount: 150000 } })!;
+  assert.deepEqual(withAmount.deduction, { key: "medical", amount: 150000 });
+  assert.deepEqual(withAmount.uncovered, ["housingLoan"]);
+  assert.equal(normalizeRecord({ ...record, deduction: { key: "medical", amount: 0 } })!.deduction, null);
+  assert.equal(normalizeRecord({ ...record, deduction: { key: "unknown", amount: 1 } })!.deduction, null);
 });

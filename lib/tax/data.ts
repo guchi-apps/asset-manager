@@ -17,8 +17,8 @@ import {
 } from "./aggregate";
 import { withAdjustment, type DonationSummary } from "./donation";
 import { getDonationDetails, getDonationYears } from "./donation-source";
-import type { DeductionType } from "./types";
-import type { TaxCheckItemView } from "./check";
+import type { AdditionalDeductions, DeductionType } from "./types";
+import { sumAdditional, withoutCovered, type TaxCheckItemView } from "./check";
 import { getCheckItems } from "./check-store";
 
 async function getCurrentItems(userId: string): Promise<CurrentItems> {
@@ -89,6 +89,8 @@ export type TaxYearData = {
   aggregate: AnnualAggregate;
   projection: FurusatoNozeiIncomeProjection;
   donationSummary: DonationSummary;
+  /** 年末の確認で追加した控除（#2043）。`amounts` には含まない */
+  additional: AdditionalDeductions;
   /** 年末の確認で登録した事項（#2035） */
   checkItems: TaxCheckItemView[];
 };
@@ -135,8 +137,11 @@ export async function getTaxYearData(userId: string, year: number): Promise<TaxY
     overrideIds[field] = o.id;
   }
 
+  const additional = sumAdditional(checkItems);
+
   return {
     year,
+    additional,
     amounts,
     overrides,
     isLocked: isYearLocked(overrideIds),
@@ -144,7 +149,7 @@ export async function getTaxYearData(userId: string, year: number): Promise<TaxY
     projection,
     // 寄付済額は 明細合計 + 調整額。調整額は Deduction.furusatoNozei だけを見る
     donationSummary: withAdjustment(donationDetails[year]!, amounts.furusatoNozei ?? 0),
-    checkItems,
+    checkItems: withoutCovered(checkItems, amounts, additional),
   };
 }
 

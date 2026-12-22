@@ -38,6 +38,8 @@ export type FurusatoYearData = {
     /** 上限額の手動上書きがあるか */
     isLimitOverridden: boolean
     summary: FurusatoSummary
+    /** 年末の確認で記録された、計算に入らない控除の表示名 */
+    uncovered: string[]
     rows: DonationRow[]
 }
 
@@ -83,7 +85,7 @@ export function toDonationJson(row: DonationRow) {
     }
 }
 
-export function toQuotaJson(quota: Quota, isLimitOverridden: boolean) {
+export function toQuotaJson(quota: Quota, isLimitOverridden: boolean, uncovered: string[]) {
     // 画面の `isUnavailable`（残り枠カード）と同じ条件。年収の根拠が無いと上限額が0円になり、
     // 寄付があると「超過」に見えてしまうため、金額は0で返して `available: false` で伝える
     const available = isLimitOverridden || quota.baseGrossIncome !== 0
@@ -98,6 +100,8 @@ export function toQuotaJson(quota: Quota, isLimitOverridden: boolean) {
         status: available ? quota.status : "estimate",
         isWithholdingConfirmed: quota.isWithholdingConfirmed,
         isLimitOverridden,
+        // 空でないときは、実際の上限額が limit より下がり得る
+        uncovered,
     }
 }
 
@@ -137,7 +141,7 @@ export async function handleGetFurusato(yearParam: string | null, deps: Furusato
             body: {
                 status: "ok",
                 year,
-                quota: toQuotaJson(data.quota, data.isLimitOverridden),
+                quota: toQuotaJson(data.quota, data.isLimitOverridden, data.uncovered),
                 summary: toSummaryJson(data.summary),
                 donations: data.rows.map(toDonationJson),
             },

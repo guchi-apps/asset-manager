@@ -12,6 +12,7 @@ import {
     MAX_FILE_BYTES,
     normalizeRecord,
     normalizeSlip,
+    recentTurns,
     slipReflection,
     slipSummary,
     slipYearError,
@@ -31,7 +32,6 @@ import { SaveDeductionsSchema, SaveOverridesSchema, YearSchema } from "@/lib/tax
  * AIは提案するだけで、保存は利用者がボタンを押した `applyWithholding` / `addTaxCheckRecord` だけが行う。
  */
 
-const MAX_TURNS = 30
 const MAX_TURN_LENGTH = 10_000
 const MAX_MESSAGE_LENGTH = 2_000
 
@@ -46,9 +46,9 @@ async function requireUser(): Promise<{ userId: string } | { error: string }> {
 }
 
 function sanitizeTurns(turns: unknown): TaxCheckTurn[] | null {
-    if (!Array.isArray(turns) || turns.length > MAX_TURNS) return null
+    if (!Array.isArray(turns)) return null
     const result: TaxCheckTurn[] = []
-    for (const turn of turns) {
+    for (const turn of recentTurns(turns)) {
         const raw = (turn ?? {}) as Record<string, unknown>
         if ((raw.role !== "user" && raw.role !== "assistant") || typeof raw.content !== "string") return null
         if (raw.content.length > MAX_TURN_LENGTH) return null
@@ -76,7 +76,7 @@ export async function chatTaxCheck(input: {
     const year = YearSchema.safeParse(input?.year)
     if (!year.success) return { success: false, error: "年が正しくありません" }
     const turns = sanitizeTurns(input.turns)
-    if (!turns) return { success: false, error: "会話が長くなりました。閉じて開き直してください。" }
+    if (!turns) return { success: false, error: "会話を送れませんでした。画面を再読み込みしてください。" }
     const message = typeof input.message === "string" ? input.message.trim() : ""
     if (message.length > MAX_MESSAGE_LENGTH) return { success: false, error: "メッセージが長すぎます" }
     const file = input.file === undefined ? undefined : sanitizeFile(input.file)
@@ -91,6 +91,8 @@ export async function chatTaxCheck(input: {
             getCheckItems(user.userId, year.data - 1),
         ])
         const { isWithholdingConfirmed } = computeQuota({
+            year: year.data,
+            additional: data.additional,
             projection: data.projection,
             amounts: data.amounts,
             overrides: data.overrides,
@@ -155,6 +157,9 @@ export async function addTaxCheckRecord(input: { year: number; record: unknown }
         const year = YearSchema.safeParse(input?.year)
         const record = normalizeRecord(input?.record)
         if (!year.success || !record) return "入力値が正しくありません"
+        if (record.deduction && (await getTaxYearData(userId, year.data)).isLocked) {
+            return "この年は確定済みです。控除を追加するには確定を解除してください。"
+        }
         await addCheckItem(userId, year.data, record)
         return null
     }, "登録に失敗しました")
