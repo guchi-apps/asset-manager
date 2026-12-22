@@ -9,7 +9,7 @@ import { ReceiptCamera, type ReceiptCaptureMode } from "@/components/receipts/re
 import { ReceiptImportTray } from "@/components/receipts/receipt-import-tray"
 import { formatYen } from "@/components/receipts/receipt-status"
 import { useShellPathname } from "@/components/shell-pathname-provider"
-import { fitWithin, needsResize } from "@/lib/receipt-image-resize"
+import { shrinkImage } from "@/lib/receipt-image-resize"
 import {
     batchPhase,
     isBatchFinished,
@@ -28,30 +28,6 @@ import { buildReceiptDetailPath, pickReturnFrom, RECEIPT_LIST_PATH, resolveRetur
 async function waitForRouterIdle(): Promise<void> {
     await getReceiptBatchAction([]).catch(() => null)
     await new Promise((resolve) => window.setTimeout(resolve, 0))
-}
-
-/** 写真をCanvasでJPEGに縮める。読み込めない形式（HEICなど）は元のファイルのまま返す。 */
-async function shrinkImage(file: File): Promise<File> {
-    try {
-        const bitmap = await createImageBitmap(file)
-        try {
-            if (!needsResize(file, { width: bitmap.width, height: bitmap.height })) return file
-            const { width, height } = fitWithin({ width: bitmap.width, height: bitmap.height })
-            const canvas = document.createElement("canvas")
-            canvas.width = width
-            canvas.height = height
-            const context = canvas.getContext("2d")
-            if (!context) return file
-            context.drawImage(bitmap, 0, 0, width, height)
-            const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85))
-            if (!blob) return file
-            return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" })
-        } finally {
-            bitmap.close()
-        }
-    } catch {
-        return file
-    }
 }
 
 /** 今回撮ったまとまり。撮影を始めた画面（`from`）へ、全件を確認し終えたら戻す（#1297）。 */

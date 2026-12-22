@@ -34,6 +34,8 @@ function toContentBlock(part: LlmContentPart): Record<string, unknown> {
             return { type: "text", text: part.text }
         case "image":
             return { type: "image", source: { type: "base64", media_type: part.mimeType, data: part.base64 } }
+        case "pdf":
+            return { type: "document", source: { type: "base64", media_type: "application/pdf", data: part.base64 } }
         default: {
             const unknownPart: never = part
             throw new Error("Unknown content part: " + JSON.stringify(unknownPart))

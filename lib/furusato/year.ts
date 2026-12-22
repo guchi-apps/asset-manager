@@ -4,6 +4,7 @@
 import { getFurusatoSummaries, listDonations } from "@/lib/furusato/service"
 import { getTaxYearData } from "@/lib/tax/data"
 import { computeQuota } from "@/lib/tax/quota"
+import { uncoveredLabels } from "@/lib/tax/check"
 
 export async function loadFurusatoYear(userId: string, year: number) {
     // 税務確認（#716）の値。年次控除の調整額（寄付明細に載せていない額）と残り枠を税務確認とそろえる
@@ -29,6 +30,8 @@ export async function loadFurusatoYear(userId: string, year: number) {
         /** 上限額の手動上書きがあるか */
         isLimitOverridden: taxData.overrides.furusatoNozeiLimit !== undefined,
         summary: summaries[year],
+        /** 年末の確認で記録された、計算に入らない控除の表示名（#2035） */
+        uncovered: uncoveredLabels(taxData.checkItems),
         rows,
     }
 }

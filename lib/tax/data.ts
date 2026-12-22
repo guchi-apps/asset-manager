@@ -18,6 +18,8 @@ import {
 import { withAdjustment, type DonationSummary } from "./donation";
 import { getDonationDetails, getDonationYears } from "./donation-source";
 import type { DeductionType } from "./types";
+import type { TaxCheckItemView } from "./check";
+import { getCheckItems } from "./check-store";
 
 async function getCurrentItems(userId: string): Promise<CurrentItems> {
   const items = await prisma.payItem.findMany({
@@ -87,6 +89,8 @@ export type TaxYearData = {
   aggregate: AnnualAggregate;
   projection: FurusatoNozeiIncomeProjection;
   donationSummary: DonationSummary;
+  /** 年末の確認で登録した事項（#2035） */
+  checkItems: TaxCheckItemView[];
 };
 
 /** 年チップに出す年。データのある年に、いま開いている年を足して新しい順に並べる */
@@ -111,12 +115,13 @@ export async function getTaxYears(userId: string, requestedYear: number): Promis
 }
 
 export async function getTaxYearData(userId: string, year: number): Promise<TaxYearData> {
-  const [deductions, overrideRows, aggregate, projection, donationDetails] = await Promise.all([
+  const [deductions, overrideRows, aggregate, projection, donationDetails, checkItems] = await Promise.all([
     prisma.deduction.findMany({ where: { userId, year } }),
     prisma.taxCalculationOverride.findMany({ where: { userId, year } }),
     getAnnualAggregate(userId, year),
     getFurusatoNozeiIncomeProjection(userId, year),
     getDonationDetails(userId, [year]),
+    getCheckItems(userId, year),
   ]);
 
   const amounts: Partial<Record<DeductionType, number>> = {};
@@ -139,6 +144,7 @@ export async function getTaxYearData(userId: string, year: number): Promise<TaxY
     projection,
     // 寄付済額は 明細合計 + 調整額。調整額は Deduction.furusatoNozei だけを見る
     donationSummary: withAdjustment(donationDetails[year]!, amounts.furusatoNozei ?? 0),
+    checkItems,
   };
 }
 

@@ -1,5 +1,6 @@
 import Link from "next/link"
 
+import { UncoveredNotice } from "@/components/tax/uncovered-notice"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import type { Quota } from "@/lib/tax/quota"
@@ -24,11 +25,14 @@ export function FurusatoQuotaSummaryCard({
     year,
     quota,
     isLimitOverridden,
+    uncovered,
 }: {
     year: number
     quota: Quota
     /** 上限額を計算過程の上書きで固定している */
     isLimitOverridden: boolean
+    /** 年末の確認で記録された、計算に入らない控除 */
+    uncovered: string[]
 }) {
     const { limit, donated, remaining, excess, baseGrossIncome, isWithholdingConfirmed, status } = quota
     // 年収が無いと上限額は0円になる。寄付があると「超過」に見えるため、金額を出さずに理由を示す
@@ -85,6 +89,8 @@ export function FurusatoQuotaSummaryCard({
                                 </p>
                             </div>
                         </div>
+
+                        <UncoveredNotice labels={uncovered} />
 
                         <div className="space-y-1.5">
                             <div className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground tabular-nums">

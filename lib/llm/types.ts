@@ -7,6 +7,7 @@ import type { AiUsageTokens } from "@/lib/ai-usage"
 export type LlmContentPart =
     | { type: "text"; text: string }
     | { type: "image"; mimeType: string; base64: string }
+    | { type: "pdf"; base64: string }
 
 export interface LlmMessage {
     role: "user" | "assistant"

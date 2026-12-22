@@ -76,6 +76,7 @@ model User {
   /// 年次税務（Issue #716。明細ラボの確定申告データから移管）
   deductions           Deduction[]
   taxCalculationOverrides TaxCalculationOverride[]
+  taxCheckItems        TaxCheckItem[]
   /// 家計簿（Issue #815）
   ledgerAccounts               LedgerAccount[]
   ledgerPointOrders            LedgerPointOrder[]
@@ -1255,6 +1256,23 @@ model TaxCalculationOverride {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, year, field])
+  @@index([userId, year])
+}
+
+/// 税務確認の「年末の確認」で利用者が登録した事項（Issue #2035）。AIの提案を画面で確かめたものだけが入る。
+model TaxCheckItem {
+  id        String   @id @default(cuid())
+  userId    String
+  year      Int
+  /// "withholding" / "household" / "other"（`lib/tax/check.ts` の `CHECK_TOPICS`）
+  topic     String   @db.VarChar(16)
+  summary   String   @db.VarChar(255)
+  /// 計算に入らない控除（`UNCOVERED_KEYS` をカンマ区切り）。無ければ null
+  uncovered String?  @db.VarChar(191)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, year])
 }
 
