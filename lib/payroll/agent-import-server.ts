@@ -288,18 +288,15 @@ export async function commitSalaryImport(
         return fail(400, "approval_required", "previewId に、本人が承認画面で承認したプレビューのIDを指定してください")
     }
     const token = verifyPreviewToken(body.previewToken, secret, now)
-    if (!token.ok) {
-        return token.reason === "expired"
-            ? fail(409, "preview_expired", "プレビューの有効期限が切れました。プレビューからやり直してください")
-            : fail(400, "preview_invalid", "previewToken が正しくありません")
-    }
+    if (!token.ok && token.reason === "invalid") return fail(400, "preview_invalid", "previewToken が正しくありません")
     if (token.claims.uid !== userId) return fail(403, "forbidden", "このプレビューは別のユーザーのものです")
     if (token.claims.pid !== body.previewId) {
         return fail(400, "preview_invalid", "previewId が previewToken と一致しません")
     }
-    // 登録済みは承認の状態より先に返す（画面の承認で登録すると、承認は使用済みになっている）
+    // 登録済みは承認の状態・期限より先に返す（画面の承認で登録すると承認は使用済みになり、AIの保存はその後に来る）
     const registered = await findActiveImport(userId, token.claims.src, false)
     if (registered) return alreadyImported(registered.salaryId)
+    if (!token.ok) return fail(409, "preview_expired", "プレビューの有効期限が切れました。プレビューからやり直してください")
     const approval = await prisma.salaryAgentApproval.findUnique({
         where: { id: body.previewId },
         select: { userId: true, contentHash: true, status: true, salaryDate: true, expiresAt: true },
