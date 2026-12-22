@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   normalizeReply,
   normalizeSlip,
+  recentTurns,
   remainingManualFields,
   slipReflection,
   slipYearError,
@@ -67,4 +68,13 @@ test("AIの応答から、空の記録と壊れたJSONを除く", () => {
 
 test("票の入力値以外の手入力を数える", () => {
   assert.deepEqual(remainingManualFields({ annualGrossIncome: 1, employmentIncome: 2 }), ["employmentIncome"]);
+});
+
+test("会話は直近だけを残し、AIの返事から始める", () => {
+  const turns = Array.from({ length: 31 }, (_, i) => ({ role: i % 2 === 0 ? "assistant" : "user", content: String(i) }));
+  const recent = recentTurns(turns);
+  assert.equal(recent.length, 29);
+  assert.equal(recent[0].content, "2");
+  assert.equal(recent.at(-1)!.content, "30");
+  assert.equal(recentTurns(turns.slice(0, 30)).length, 30);
 });
