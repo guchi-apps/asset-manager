@@ -10,7 +10,7 @@ import { CategoryDetailBody } from "@/components/ledger/category-detail"
 import { SpendingReview } from "@/components/ledger/spending-review"
 import { formatYen } from "@/components/ledger/format"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { buildCategoryTrend, findUnusualCategories, heatLevel, type CategoryTrendRow, type UnusualCategory } from "@/lib/ledger-category-trend"
+import { buildCategoryTrend, findUnusualCategories, heatLevel, selectTrendRow, type CategoryTrendRow, type UnusualCategory } from "@/lib/ledger-category-trend"
 import { cn } from "@/lib/utils"
 
 type Kind = "expense" | "income"
@@ -62,6 +62,8 @@ export function CategoryTrend({
     const [failed, setFailed] = React.useState(false)
     const [kind, setKind] = React.useState<Kind>("expense")
     const [selected, setSelected] = React.useState<string | null>(null)
+    /** 見直しから選んだカテゴリ。推移の行に無くても詳細を出すために名前を持つ */
+    const [picked, setPicked] = React.useState<{ key: string; name: string } | null>(null)
     const [sheetOpen, setSheetOpen] = React.useState(false)
     const isMobile = useIsMobile()
     const gridRef = React.useRef<HTMLDivElement>(null)
@@ -100,7 +102,7 @@ export function CategoryTrend({
     const labels = points.map((p) => p.label)
     const completed = partialLast ? labels.length - 1 : labels.length
     const averageNote = completed > 0 ? `${labels[0]}〜${labels[completed - 1]}` : ""
-    const selectedRow = rows.find((r) => r.key === selected) ?? rows[0] ?? null
+    const selectedRow = selectTrendRow(rows, selected, kind === "expense" ? picked : null, labels.length)
     const range = points.length > 0 ? { start: points[0].start, end: points[points.length - 1].end } : null
 
     const select = (key: string) => {
@@ -109,7 +111,8 @@ export function CategoryTrend({
     }
 
     /** 見直し候補・比較の行から、そのカテゴリの詳細を開く。PC・iPadは詳細が下にあるので移動する */
-    const openFromReview = (key: string) => {
+    const openFromReview = (key: string, name: string) => {
+        setPicked({ key, name })
         select(key)
         if (!isMobile) gridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
     }
@@ -134,9 +137,9 @@ export function CategoryTrend({
             <SpendingReview
                 active={active}
                 refreshKey={refreshKey}
-                onSelectCategory={(key) => {
+                onSelectCategory={(key, name) => {
                     setKind("expense")
-                    openFromReview(key)
+                    openFromReview(key, name)
                 }}
             />
             {kind === "expense" && rows.length > 0 && unusual.index >= 1 && (

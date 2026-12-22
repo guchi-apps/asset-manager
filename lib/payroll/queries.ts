@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma"
 import { calculatePreviousMonthTaxableSalary } from "@/lib/payroll/calculations"
 import { resolveEditableItems, savedItemIds } from "@/lib/payroll/editable-items"
 import { buildEffectiveFrom, findApplicableTaxSetting } from "@/lib/payroll/service"
+import { parseStatement } from "@/lib/payroll/statement"
 import {
     toDto,
     type BonusDTO,
@@ -155,5 +156,34 @@ export async function getPayrollSettingsData(userId: string, year: number, month
         taxSetting: taxSetting ? toDto<TaxSettingDTO>(taxSetting) : null,
         applicableTaxSetting: applicableTaxSetting ? toDto<TaxSettingDTO>(applicableTaxSetting) : null,
         taxSettings: toDto<TaxSettingDTO[]>(allTaxSettings),
+    }
+}
+
+/** メールから取り込んだ（代理登録の記録がある）給与の一覧（Issue #2034） */
+export async function getAgentImportedSalaries(userId: string) {
+    const salaries = await prisma.salary.findMany({
+        where: { userId, deletedAt: null, agentImport: { isNot: null } },
+        orderBy: { salaryDate: "desc" },
+    })
+    return toDto<SalaryDTO[]>(salaries)
+}
+
+export async function getAgentImportedSalary(userId: string, id: string) {
+    const [row, items] = await Promise.all([
+        prisma.salary.findFirst({
+            where: { id, userId, deletedAt: null, agentImport: { isNot: null } },
+            include: { agentImport: { select: { statement: true } } },
+        }),
+        prisma.payItem.findMany({
+            where: { userId, scope: { in: ["salary", "both"] } },
+            orderBy: { displayOrder: "asc" },
+        }),
+    ])
+    if (!row) return null
+    const { agentImport, ...salary } = row
+    return {
+        salary: toDto<SalaryDTO>(salary),
+        statement: parseStatement(agentImport?.statement),
+        items: toDto<ItemDTO[]>(items),
     }
 }

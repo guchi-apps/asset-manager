@@ -1,6 +1,7 @@
 // 給与明細の代理登録（Issue #798）で、プレビューに紐付く本人承認の判定。DBに依存しない純粋な関数だけを置く。
 // 承認の記録そのもの（SalaryAgentApproval）の読み書きは agent-import-server.ts。
-import { isConfirmedSalaryDateValid, type AgentImportBlocker, type AgentImportLine } from "./agent-import";
+import { isConfirmedSalaryDateValid, type AgentImportBlocker, type AgentImportLine, type AgentImportPlan } from "./agent-import";
+import type { AgentStatement, ItemDefinition } from "./statement";
 
 /** DBに持つ状態。`consumed` は commit で保存に使った承認（再利用できない） */
 export type ApprovalRecordStatus = "pending" | "approved" | "rejected" | "consumed";
@@ -22,7 +23,13 @@ export type ApprovalSummary = {
   month: number | null;
   /** PDFの年月と前回の支給日の「日」から推測した支給日（yyyy-MM-dd）。本人が画面で確定する */
   salaryDateCandidate: string | null;
-  lines: Pick<AgentImportLine, "label" | "amount" | "kind" | "destinationLabel">[];
+  lines: (Pick<AgentImportLine, "label" | "amount" | "kind" | "destinationLabel"> &
+    Partial<Pick<AgentImportLine, "destination">>)[];
+  /** 承認と同時に保存する内容（Issue #2034）。これが無い古いプレビューは、画面から登録できない */
+  payload?: AgentImportPlan["payload"];
+  statement?: AgentStatement;
+  /** プレビュー時点の反映先の項目定義。承認時に変わっていないかを確かめる */
+  itemDefinitions?: ItemDefinition[];
   unassignedLabels: string[];
   totals: {
     computed: { grossSalary: number; netSalary: number };

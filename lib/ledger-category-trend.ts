@@ -19,6 +19,8 @@ export interface CategoryTrendRow {
     /** 期間の数で割った平均（金額の無い期間も0として数える）。途中の期間を除く指定なら、それを除いた平均 */
     average: number
     children: CategoryTrendRow[]
+    /** 推移の期間に記録が無いカテゴリを詳細に出すための行（#2032） */
+    outOfRange?: boolean
 }
 
 function averageOf(values: number[]): number {
@@ -60,6 +62,25 @@ export function buildCategoryTrend(series: readonly TrendSeriesPoint[], kind: "e
         })
         return { key: topKey, name: top.name, values, average: average(values), children: children.length > 1 || (children.length === 1 && !children[0].key.endsWith("/direct")) ? children : [] }
     })
+}
+
+/**
+ * 詳細に出す行。見直しは推移より古い期間も集計するため、そこから選んだカテゴリ（`picked`）が
+ * 行に無いことがある。そのときは別のカテゴリに置き換えず、金額の無い行を返す（#2032）。
+ * それ以外で行に無いとき（支出・収入の切り替えなど）は先頭の行。
+ */
+export function selectTrendRow(
+    rows: readonly CategoryTrendRow[],
+    selected: string | null,
+    picked: { key: string; name: string } | null,
+    periodCount: number
+): CategoryTrendRow | null {
+    const found = rows.find((r) => r.key === selected)
+    if (found) return found
+    if (picked && picked.key === selected && periodCount > 0) {
+        return { key: picked.key, name: picked.name, values: Array<number>(periodCount).fill(0), average: 0, children: [], outOfRange: true }
+    }
+    return rows[0] ?? null
 }
 
 /** ヒートマップの色の段階（#1757）。0 は金額なし、1〜5 はそのカテゴリの平均と比べた多さ */

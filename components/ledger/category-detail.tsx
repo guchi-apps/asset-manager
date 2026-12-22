@@ -44,6 +44,7 @@ export function CategoryDetailBody({
     React.useEffect(() => {
         let cancelled = false
         setFailed(false)
+        if (row.outOfRange) return
         getCategoryDetail(row.key, kind)
             .then((result) => {
                 if (cancelled) return
@@ -54,7 +55,7 @@ export function CategoryDetailBody({
         return () => {
             cancelled = true
         }
-    }, [row.key, kind, refreshKey])
+    }, [row.key, row.outOfRange, kind, refreshKey])
 
     const index = Math.max(0, Math.min(latestIndex, row.values.length - 1))
     const latest = row.values[index] ?? 0
@@ -74,6 +75,22 @@ export function CategoryDetailBody({
               to: range.end,
           })}`
         : null
+
+    if (row.outOfRange) {
+        // 期間を絞らずに検索する（支出は表より前の月にある）
+        const allHref = `/ledger/search?${searchQueryString({ ...EMPTY_SEARCH_FILTERS, category: row.key === "none" ? "none" : Number(row.key), kinds: [kind] })}`
+        return (
+            <>
+                <h3 className="truncate text-base font-bold">{row.name}</h3>
+                <p className="text-sm text-muted-foreground">
+                    直近{labels.length}か月（{labels[0]}〜{labels[labels.length - 1]}）の支出はありません。見直しの月平均には、それより前の締まった月の支出が入っています。
+                </p>
+                <Link href={allHref} className="self-end text-sm font-semibold text-orange-700 hover:underline dark:text-orange-300">
+                    {row.name}の取引を検索で見る ›
+                </Link>
+            </>
+        )
+    }
 
     return (
         <>

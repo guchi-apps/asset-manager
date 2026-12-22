@@ -95,7 +95,7 @@ describe("内容ハッシュとプレビュートークン", () => {
     const token = signPreviewToken(claims, "secret");
     assert.deepEqual(verifyPreviewToken(token, "secret", 1_000), { ok: true, claims });
     assert.deepEqual(verifyPreviewToken(token, "other", 1_000), { ok: false, reason: "invalid" });
-    assert.deepEqual(verifyPreviewToken(token, "secret", 2_000), { ok: false, reason: "expired" });
+    assert.deepEqual(verifyPreviewToken(token, "secret", 2_000), { ok: false, reason: "expired", claims });
     const [, signature] = token.split(".");
     const forged = `${Buffer.from(JSON.stringify({ ...claims, uid: "other" })).toString("base64url")}.${signature}`;
     assert.deepEqual(verifyPreviewToken(forged, "secret", 1_000), { ok: false, reason: "invalid" });

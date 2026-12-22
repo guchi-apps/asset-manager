@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { buildCategoryTrend, findUnusualCategories, heatLevel, type CategoryTrendRow, type TrendSeriesPoint } from "./ledger-category-trend"
+import { buildCategoryTrend, findUnusualCategories, heatLevel, selectTrendRow, type CategoryTrendRow, type TrendSeriesPoint } from "./ledger-category-trend"
 
 const total = (id: number | null, name: string, amount: number, order: number, children: { id: number | null; name: string; amount: number }[] = []) => ({
     id,
@@ -70,4 +70,15 @@ test("締まった最新の期間を、それより前の平均と比べる。�
 test("途中の期間が無ければ最後の期間を比べる。比べる前の期間が無ければ何も出さない", () => {
     assert.equal(findUnusualCategories([row("a", [10000, 20000])]).ups[0]?.key, "a")
     assert.deepEqual(findUnusualCategories([row("a", [10000, 20000])], { partialLast: true }), { index: 0, ups: [], downs: [] })
+})
+
+test("見直しから選んだカテゴリが行に無くても、別のカテゴリに置き換えない（#2032）", () => {
+    const rows: CategoryTrendRow[] = [{ key: "1", name: "食費", values: [100, 200], average: 150, children: [] }]
+    const picked = { key: "2", name: "医療" }
+    assert.deepEqual(selectTrendRow(rows, "2", picked, 2), { key: "2", name: "医療", values: [0, 0], average: 0, children: [], outOfRange: true })
+    assert.equal(selectTrendRow(rows, "1", picked, 2), rows[0])
+    // 見直しから選んだものでなければ先頭の行
+    assert.equal(selectTrendRow(rows, "3", picked, 2), rows[0])
+    // 推移を読み込む前は何も出さない
+    assert.equal(selectTrendRow([], "2", picked, 0), null)
 })

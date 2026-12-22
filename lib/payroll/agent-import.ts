@@ -267,7 +267,9 @@ export function signPreviewToken(claims: PreviewTokenClaims, secret: string): st
 
 export type PreviewTokenResult =
   | { ok: true; claims: PreviewTokenClaims }
-  | { ok: false; reason: "invalid" | "expired" };
+  | { ok: false; reason: "invalid" }
+  /** 署名は正しいが期限切れ。登録済みの確認にだけ claims を使う */
+  | { ok: false; reason: "expired"; claims: PreviewTokenClaims };
 
 export function verifyPreviewToken(token: unknown, secret: string, now: number = Date.now()): PreviewTokenResult {
   if (typeof token !== "string" || token.length > 2000) return { ok: false, reason: "invalid" };
@@ -295,8 +297,9 @@ export function verifyPreviewToken(token: unknown, secret: string, now: number =
   ) {
     return { ok: false, reason: "invalid" };
   }
-  if (exp <= now) return { ok: false, reason: "expired" };
-  return { ok: true, claims: { uid, hash, src, pid, exp } };
+  const verified = { uid, hash, src, pid, exp };
+  if (exp <= now) return { ok: false, reason: "expired", claims: verified };
+  return { ok: true, claims: verified };
 }
 
 // --- 本人が確かめた支給日 ---

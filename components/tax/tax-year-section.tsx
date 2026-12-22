@@ -7,6 +7,8 @@ import type { DeductionType } from "@/lib/tax/types";
 import { TaxCalculationDetail } from "./tax-calculation-detail";
 import { FurusatoQuotaCard } from "./furusato-quota-card";
 import { ChatGptSnapshotDialog } from "./chatgpt-snapshot-dialog";
+import { TaxCheckCard } from "./tax-check-card";
+import { uncoveredLabels } from "@/lib/tax/check";
 
 export function TaxYearSection({ data }: { data: TaxYearData }) {
   const { year, overrides, isLocked, aggregate, projection, donationSummary } = data;
@@ -49,7 +51,9 @@ export function TaxYearSection({ data }: { data: TaxYearData }) {
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:items-start">
       <div className="min-w-0 space-y-6">
+        <TaxCheckCard data={data} />
         <FurusatoQuotaCard
+          uncovered={uncoveredLabels(data.checkItems)}
           year={year}
           projection={projection}
           donationSummary={donationSummary}

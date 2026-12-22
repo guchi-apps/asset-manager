@@ -89,6 +89,7 @@ export const TABLE_EXPOSURE: Record<string, TableExposure> = {
     TaxSetting: { hidden: PAYROLL },
     Deduction: { hidden: PAYROLL },
     TaxCalculationOverride: { hidden: PAYROLL },
+    TaxCheckItem: { hidden: PAYROLL },
     FurusatoDonation: { hidden: "ふるさと納税はAIDEの専用のAPIで扱う" },
     LifePlan: { hidden: "生涯収支の前提は利用者のプロフィールに当たる" },
 }
