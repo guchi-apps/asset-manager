@@ -66,7 +66,7 @@ export const LONG_PRESS_MENUS: Partial<Record<MainMenuKey, SectionTab[]>> = {
     ledger: [
         { title: "口座", url: "/ledger?tab=accounts" },
         { title: "取引明細", url: "/ledger?tab=entries" },
-        { title: "カテゴリ", url: "/ledger?tab=categories" },
+        { title: "見直し", url: "/ledger?tab=categories" },
     ],
     assets: ASSETS_TABS.slice(1),
 }

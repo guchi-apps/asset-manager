@@ -104,7 +104,7 @@ test("長押しメニューは家計簿と投資資産のサマリー以外の�
     assert.deepEqual(Object.keys(LONG_PRESS_MENUS).sort(), ["assets", "ledger"])
     assert.deepEqual(
         LONG_PRESS_MENUS.ledger?.map((item) => [item.title, item.url]),
-        [["口座", "/ledger?tab=accounts"], ["取引明細", "/ledger?tab=entries"], ["カテゴリ", "/ledger?tab=categories"]]
+        [["口座", "/ledger?tab=accounts"], ["取引明細", "/ledger?tab=entries"], ["見直し", "/ledger?tab=categories"]]
     )
     assert.deepEqual(
         LONG_PRESS_MENUS.assets?.map((item) => [item.title, item.url]),

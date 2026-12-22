@@ -89,7 +89,9 @@ import {
     renameAccountGroup,
     saveAccountGroup,
     setCategoryHidden,
+    setCategoryStatGroup,
     setCategoryWorkRelated,
+    setHouseholdProfile,
     getPeriodMode,
     setPeriodMode,
     suggestOpeningBalance,
@@ -125,6 +127,7 @@ import {
 import { normalizePeriodMode, type LedgerPeriodMode } from "@/lib/ledger-period"
 import { loadLedgerSummary, type LedgerSummaryPageData } from "@/lib/ledger-summary-service"
 import { loadCategoryDetail, type CategoryDetail } from "@/lib/ledger-category-detail-service"
+import { loadSpendingReview, type SpendingReviewData } from "@/lib/spending-review-service"
 import { loadHouseholdAnalysis,type AnalysisUnit, type HouseholdAnalysis } from "@/lib/ledger-analysis-service"
 import {
     deleteOffsettingAdjustmentPairs,
@@ -606,6 +609,14 @@ export async function setCategoryHiddenAction(id: number, hidden: boolean): Prom
 
 export async function setCategoryWorkRelatedAction(id: number, workRelated: boolean): Promise<LedgerActionResult> {
     return run("setCategoryWorkRelated", (userId) => setCategoryWorkRelated(userId, id, workRelated === true))
+}
+
+export async function setCategoryStatGroupAction(id: number, statGroup: string | null): Promise<LedgerActionResult> {
+    return run("setCategoryStatGroup", (userId) => setCategoryStatGroup(userId, id, statGroup))
+}
+
+export async function setHouseholdProfileAction(profile: string): Promise<LedgerActionResult> {
+    return run("setHouseholdProfile", (userId) => setHouseholdProfile(userId, profile))
 }
 
 export async function reorderLedgerCategoriesAction(
@@ -1096,7 +1107,14 @@ export async function getHouseholdAnalysis(
     return loadHouseholdAnalysis(userId, offset, excludeWork === true, unit)
 }
 
-/** 家計簿「カテゴリ」タブの詳細（#1757）。`topKey` は大分類の id か未分類の "none" */
+/** 家計簿「見直し」タブの支出の見直し（#2028） */
+export async function getSpendingReview(): Promise<SpendingReviewData | null> {
+    const userId = await getCurrentUserId()
+    if (!userId) return null
+    return loadSpendingReview(userId)
+}
+
+/** 家計簿「見直し」タブの詳細（#1757）。`topKey` は大分類の id か未分類の "none" */
 export async function getCategoryDetail(topKey: string, kind: "expense" | "income"): Promise<CategoryDetail | null> {
     const userId = await getCurrentUserId()
     if (!userId) return null
