@@ -28,8 +28,13 @@ export function AgentApprovalForm({ previewId, initialSalaryDate, month, canAppr
     const decide = (decision: "approve" | "reject") => {
         startTransition(async () => {
             const result = await decideSalaryAgentApproval(previewId, decision, salaryDate)
+            if (result.success && result.status === "approved") {
+                toast.success("登録しました")
+                router.push(`/salaries/agent/${result.salaryId}`)
+                return
+            }
             if (result.success) {
-                toast.success(decision === "approve" ? "承認しました" : "却下しました")
+                toast.success("却下しました")
             } else {
                 toast.error(result.error)
             }
@@ -52,7 +57,7 @@ export function AgentApprovalForm({ previewId, initialSalaryDate, month, canAppr
             </div>
             <div className="flex flex-wrap gap-2">
                 <Button onClick={() => decide("approve")} disabled={!canApprove || isPending || salaryDate === ""}>
-                    承認する
+                    承認して登録する
                 </Button>
                 <Button variant="outline" onClick={() => decide("reject")} disabled={isPending}>
                     却下する

@@ -75,6 +75,7 @@ export const LONG_PRESS_MENUS: Partial<Record<MainMenuKey, SectionTab[]>> = {
 export const PAYROLL_TABS: SectionTab[] = [
     { title: "給与・賞与", url: "/salaries" },
     { title: "項目・料率", url: "/salaries/settings" },
+    { title: "取込明細", url: "/salaries/agent" },
 ]
 
 /** 税金の共通タブ（Issue #993。給与から移した）。先頭が初期表示 */

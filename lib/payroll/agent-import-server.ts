@@ -13,6 +13,7 @@ import { isAutomationAuthorized } from "@/lib/automation-auth"
 import { meisaiClosedMessage } from "@/lib/meisai-cutover"
 import { prisma } from "@/lib/prisma"
 import { getSharedTokenOrEnv } from "@/lib/shared-token"
+import { findActiveImport, findSameDateSalary } from "@/lib/payroll/agent-approval-server"
 import {
     AGENT_IMPORT_BLOCKER_MESSAGES,
     PREVIEW_TOKEN_TTL_MS,
@@ -36,6 +37,7 @@ import {
 import { readPayslipPdf } from "@/lib/payroll/payslip-pdf-server"
 import { getSalaryFormData } from "@/lib/payroll/queries"
 import { createSalary } from "@/lib/payroll/service"
+import { buildStatement, pickItemDefinitions, type StatementItem } from "@/lib/payroll/statement"
 import { CreateSalarySchema } from "@/lib/payroll/validators"
 
 export const SALARY_AGENT_SHARED_TOKEN_NAME = "ASSET_MANAGER_SALARY_AGENT_SECRET"
@@ -92,7 +94,7 @@ export function decodePdf(raw: unknown): { ok: true; bytes: Uint8Array } | { ok:
 }
 
 type Analysis =
-    | { ok: true; plan: AgentImportPlan; contentHash: string; sourceKey: string }
+    | { ok: true; plan: AgentImportPlan; items: StatementItem[]; contentHash: string; sourceKey: string }
     | { ok: false; response: AgentResponse }
 
 /** PDFを読み、画面の取り込みと同じ割り当て・計算で保存内容を組み立てる。DBには書かない */
@@ -127,19 +129,7 @@ async function analyze(userId: string, body: Record<string, unknown>): Promise<A
     const plan = planAgentSalaryImport(read.parsed, context.items, context.pdfImportPayday ?? 25)
     const sourceKey = agentImportSourceKey(source)
     const contentHash = agentImportContentHash({ pdfSha256, sourceKey, plan })
-    return { ok: true, plan, contentHash, sourceKey }
-}
-
-/** 同じメールから登録済みの、削除されていない明細。削除済みを指す記録は取り直せるように消す */
-async function findActiveImport(userId: string, sourceKey: string, cleanupStale: boolean) {
-    const record = await prisma.salaryAgentImport.findUnique({
-        where: { userId_sourceKey: { userId, sourceKey } },
-        include: { salary: { select: { id: true, deletedAt: true } } },
-    })
-    if (!record) return null
-    if (record.salary && record.salary.deletedAt === null) return { salaryId: record.salary.id }
-    if (cleanupStale) await prisma.salaryAgentImport.deleteMany({ where: { id: record.id, userId } })
-    return null
+    return { ok: true, plan, items: context.items, contentHash, sourceKey }
 }
 
 function toDateKey(date: Date): string {
@@ -158,7 +148,7 @@ export async function previewSalaryImport(
 ): Promise<AgentResponse> {
     const analysis = await analyze(userId, body)
     if (!analysis.ok) return analysis.response
-    const { plan, contentHash, sourceKey } = analysis
+    const { plan, items, contentHash, sourceKey } = analysis
 
     const monthRange =
         plan.year && plan.month
@@ -182,7 +172,16 @@ export async function previewSalaryImport(
         year: plan.year ?? null,
         month: plan.month ?? null,
         salaryDateCandidate: plan.salaryDateCandidate ?? null,
-        lines: plan.lines.map(({ label, amount, kind, destinationLabel }) => ({ label, amount, kind, destinationLabel })),
+        lines: plan.lines.map(({ label, amount, kind, destination, destinationLabel }) => ({
+            label,
+            amount,
+            kind,
+            destination,
+            destinationLabel,
+        })),
+        payload: plan.payload,
+        statement: buildStatement(plan, items),
+        itemDefinitions: pickItemDefinitions(plan.lines, items),
         unassignedLabels: plan.unassignedLabels,
         totals: { computed: plan.computed, pdf: plan.pdf },
         blockers: describeBlockers(plan),
@@ -265,10 +264,13 @@ export async function readApprovalForAgent(
 ): Promise<AgentResponse> {
     const record = await prisma.salaryAgentApproval.findFirst({
         where: { id: previewId, userId },
-        select: { status: true, expiresAt: true },
+        select: { status: true, expiresAt: true, sourceKey: true },
     })
     if (!record) return fail(404, "not_found", "対象のプレビューが見つかりません")
-    const status: ApprovalStatus = resolveApprovalStatus(record, now)
+    let status: ApprovalStatus = resolveApprovalStatus(record, now)
+    // 画面の承認で登録済みなら approved と返す。AIDEは approved のときだけ commit を送り、そこで already_imported を受け取る。
+    // consumed のまま返すと、登録済みなのに「承認されていないので未登録」と扱われる（Issue #2034）
+    if (status === "consumed" && (await findActiveImport(userId, record.sourceKey, false))) status = "approved"
     return {
         httpStatus: 200,
         body: { status: "ok", previewId, approval: status, expiresAt: record.expiresAt.toISOString() },
@@ -295,6 +297,9 @@ export async function commitSalaryImport(
     if (token.claims.pid !== body.previewId) {
         return fail(400, "preview_invalid", "previewId が previewToken と一致しません")
     }
+    // 登録済みは承認の状態より先に返す（画面の承認で登録すると、承認は使用済みになっている）
+    const registered = await findActiveImport(userId, token.claims.src, false)
+    if (registered) return alreadyImported(registered.salaryId)
     const approval = await prisma.salaryAgentApproval.findUnique({
         where: { id: body.previewId },
         select: { userId: true, contentHash: true, status: true, salaryDate: true, expiresAt: true },
@@ -306,7 +311,7 @@ export async function commitSalaryImport(
 
     const analysis = await analyze(userId, body)
     if (!analysis.ok) return analysis.response
-    const { plan, contentHash, sourceKey } = analysis
+    const { plan, items, contentHash, sourceKey } = analysis
 
     // 承認したプレビューと、PDF・取り込み元・保存内容（項目の定義の変更を含む）が同じであること
     if (sourceKey !== token.claims.src || contentHash !== token.claims.hash) {
@@ -347,7 +352,8 @@ export async function commitSalaryImport(
     let created: Awaited<ReturnType<typeof createSalary>>
     try {
         created = await createSalary(userId, input.data, async (tx, salaryId) => {
-            await tx.salaryAgentImport.create({ data: { userId, sourceKey, salaryId, contentHash } })
+            const statement = buildStatement(plan, items) as unknown as Prisma.InputJsonValue
+            await tx.salaryAgentImport.create({ data: { userId, sourceKey, salaryId, contentHash, statement } })
             // 承認は保存と同じトランザクションで1回だけ消費する。並行した別のcommitが先に使っていたら巻き戻す
             const consumed = await tx.salaryAgentApproval.updateMany({
                 where: {
@@ -396,13 +402,6 @@ const APPROVAL_FAILURES = {
 function approvalFailure(code: keyof typeof APPROVAL_FAILURES): AgentResponse {
     const [httpStatus, message] = APPROVAL_FAILURES[code]
     return fail(httpStatus, code, message)
-}
-
-function findSameDateSalary(userId: string, salaryDate: string) {
-    return prisma.salary.findFirst({
-        where: { userId, salaryDate: new Date(salaryDate), deletedAt: null },
-        select: { id: true },
-    })
 }
 
 function alreadyImported(salaryId: string): AgentResponse {

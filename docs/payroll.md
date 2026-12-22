@@ -123,10 +123,16 @@ commit はその記録だけを根拠にする（#798）。
    - `existing`: 同じメールで登録済みの明細・推測した支給日と同じ日の明細・同じ月の明細
    - `previewToken`（30分有効。`pid` に previewId を含む）・`contentHash`・`canSave`
 2. 本人が `approvalPath` を開き（要ログイン）、内容を確かめて**支給日を確定**し「承認」または「却下」を押す。
-   `blockers` や登録済みがあるプレビューは承認できない。承認は1回限り・30分以内・内容ハッシュに紐付く
-3. AIDEは `GET approvalReadPath` で状態を読む（`approved` になるまで commit しない）
+   `blockers` や登録済みがあるプレビューは承認できない。承認は1回限り・30分以内・内容ハッシュに紐付く。
+   **「承認して登録する」を押すと、その場で給与へ登録して承認を `consumed` にし、取込明細の詳細へ移る**（#2034）。
+   PDFは保存していないため、preview で控えた保存内容（`summary.payload`）を使う。反映先の項目定義（id・種別・課税対象）が
+   変わっている・登録済み・同じ支給日がある場合は登録せず、プレビューのやり直しを案内する
+3. AIDEは `GET approvalReadPath` で状態を読む（`approved` になるまで commit しない）。画面で登録済み（`consumed` で、
+   同じメールの有効な取込明細がある）は `approved` を返す。AIDEは `approved` のときだけ commit を送るため。
+   明細を削除したあとは `consumed` を返し、作り直さない
 4. `commit` に `{ pdfBase64, source, previewToken, previewId }` を送る（`salaryDate` は任意。付けるなら承認時の日付と同じこと）。
-   PDFを読み直して内容ハッシュを作り直し、トークン・承認の記録と違えば 409 `preview_mismatch`。
+   同じメールから登録済みなら、承認の状態を見る前に `already_imported` を返す（画面で登録した場合はここで終わる）。
+   そうでなければ、PDFを読み直して内容ハッシュを作り直し、トークン・承認の記録と違えば 409 `preview_mismatch`。
    **保存する支給日は、承認画面で本人が確定した日付**
 
 承認の記録は `(userId, sourceKey)` ごとに1行で、同じメールを再 preview すると新しい承認待ちへ置き換わる（前の承認は無効。行は増えない）。
@@ -148,6 +154,14 @@ commit はその記録だけを根拠にする（#798）。
 再送・タイムアウト後の再試行・並行した同じ依頼は `already_imported` になる（`SalaryAgentImport` の
 `(userId, sourceKey)` 一意制約と、明細と同じトランザクションでの作成）。登録した明細を本人が削除したあとに
 同じメールを送り直すと、登録し直せる。
+
+### 取込明細の画面（#2034）
+
+`/salaries/agent`（給与のタブ「取込明細」）は、代理登録の記録（`SalaryAgentImport`）がある給与だけを一覧・詳細で出す。
+支給日前は「支給日前」を付ける。給与・賞与の一覧・グラフ・集計にも支給日に関係なく含める。
+詳細の記載項目は取込時点の控え（`SalaryAgentImport.statement`。`lib/payroll/statement.ts`）で、あとから給与を編集しても
+変わらないため、金額・項目が違えばその旨を出す。控えの無い #2034 より前の取込は、保存済みの給与の値から内訳を出す。
+取込元がMorrowかClaudeかは区別できない。
 
 ### 機微情報
 

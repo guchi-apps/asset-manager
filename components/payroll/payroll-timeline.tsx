@@ -132,7 +132,7 @@ export function PayrollTimeline({
   );
 }
 
-function EntryDetail({
+export function EntryDetail({
   entry,
   previous,
   items,
