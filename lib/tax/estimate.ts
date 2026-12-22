@@ -12,12 +12,14 @@ export function estimateFiling(
   data: Pick<TaxYearData, "year" | "amounts" | "additional" | "overrides" | "aggregate" | "donationSummary" | "checkItems">
 ): FilingEstimate {
   const { year, amounts, additional, overrides, aggregate, donationSummary } = data;
+  // 対象外の控除の印は源泉徴収票の記録が持つので、記録が無い年（手入力だけ・記録を削除した）は出さない
   if (
     overrides.annualGrossIncome === undefined ||
     overrides.socialInsuranceTotal === undefined ||
-    overrides.incomeTaxWithheldTotal === undefined
+    overrides.incomeTaxWithheldTotal === undefined ||
+    !data.checkItems.some((item) => item.topic === "withholding")
   ) {
-    return { kind: "unavailable", reason: "源泉徴収票の支払金額・社会保険料・源泉徴収税額を反映すると表示します。" };
+    return { kind: "unavailable", reason: "源泉徴収票を読み込んで反映すると表示します。" };
   }
   const uncovered = uncoveredLabels(data.checkItems);
   if (uncovered.length > 0) {
