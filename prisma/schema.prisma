@@ -1108,6 +1108,8 @@ model SalaryAgentImport {
   salaryId    String   @unique
   /// 本人が承認したプレビューの内容ハッシュ（lib/payroll/agent-import.ts の agentImportContentHash）
   contentHash String   @db.VarChar(64)
+  /// 取り込んだ時点の明細の記載と保存した値（lib/payroll/statement.ts の AgentStatement）。#2034 より前の取込は null
+  statement   Json?
   createdAt   DateTime @default(now())
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
