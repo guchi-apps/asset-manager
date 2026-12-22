@@ -74,7 +74,7 @@ export interface ReviewRow {
     diff: number
     status: ReviewStatus
     /** この費目でいちばん多いカテゴリ */
-    largest: { name: string; amount: number; topKey: string } | null
+    largest: { name: string; amount: number; topKey: string; topName: string } | null
     /** 食費のうち外食の月平均（外食のカテゴリがあるときだけ） */
     eatingOut: { amount: number; average: number } | null
 }
@@ -170,7 +170,7 @@ export function buildSpendingReview(
             average,
             diff: amount - average,
             status: reviewStatus(amount, average),
-            largest: largest ? { name: categories.get(largest.id)?.name ?? "", amount: monthly(largest.sum), topKey: topKeyOf(largest.id) } : null,
+            largest: largest ? { name: categories.get(largest.id)?.name ?? "", amount: monthly(largest.sum), topKey: topKeyOf(largest.id), topName: categories.get(Number(topKeyOf(largest.id)))?.name ?? "" } : null,
             eatingOut: eatingOutSum > 0 ? { amount: monthly(eatingOutSum), average: eatingOutAverage(profile) } : null,
         })
     }

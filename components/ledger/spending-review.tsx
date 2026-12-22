@@ -48,7 +48,7 @@ export function SpendingReview({
     active: boolean
     refreshKey: unknown
     /** 費目の中でいちばん多いカテゴリ（大分類）の詳細を開く */
-    onSelectCategory: (topKey: string) => void
+    onSelectCategory: (topKey: string, topName: string) => void
 }) {
     const [data, setData] = React.useState<Awaited<ReturnType<typeof getSpendingReview>>>(null)
     const [failed, setFailed] = React.useState(false)
@@ -145,7 +145,7 @@ function Total({ review, children }: { review: Review; children: React.ReactNode
     )
 }
 
-function Candidates({ rows, onSelect }: { rows: ReviewRow[]; onSelect: (topKey: string) => void }) {
+function Candidates({ rows, onSelect }: { rows: ReviewRow[]; onSelect: (topKey: string, topName: string) => void }) {
     return (
         <Card className="gap-2 py-4">
             <CardHeader className="px-4">
@@ -157,7 +157,7 @@ function Candidates({ rows, onSelect }: { rows: ReviewRow[]; onSelect: (topKey: 
                     <button
                         key={row.group}
                         type="button"
-                        onClick={() => row.largest && onSelect(row.largest.topKey)}
+                        onClick={() => row.largest && onSelect(row.largest.topKey, row.largest.topName)}
                         className="flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left hover:bg-accent/50"
                     >
                         <span className="grid size-6 shrink-0 place-items-center rounded-full bg-orange-600 text-xs font-bold text-white">{i + 1}</span>
@@ -177,7 +177,7 @@ function Candidates({ rows, onSelect }: { rows: ReviewRow[]; onSelect: (topKey: 
     )
 }
 
-function Comparison({ review, onSelect }: { review: Review; onSelect: (topKey: string) => void }) {
+function Comparison({ review, onSelect }: { review: Review; onSelect: (topKey: string, topName: string) => void }) {
     // 棒の右端。自分と平均のうち大きい方に少し余白を足す
     const max = Math.max(1, ...review.rows.map((r) => Math.max(r.amount, r.average))) * 1.1
     const percent = (value: number) => `${Math.max(0, Math.min(100, (value / max) * 100))}%`
@@ -200,7 +200,7 @@ function Comparison({ review, onSelect }: { review: Review; onSelect: (topKey: s
                             key={row.group}
                             type="button"
                             disabled={!row.largest}
-                            onClick={() => row.largest && onSelect(row.largest.topKey)}
+                            onClick={() => row.largest && onSelect(row.largest.topKey, row.largest.topName)}
                             className="flex flex-col gap-1 border-t py-2 text-left enabled:hover:bg-accent/50"
                         >
                             <span className="flex items-center justify-between gap-2">
