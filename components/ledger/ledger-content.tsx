@@ -32,7 +32,7 @@ import { isUncategorizedEntry, isUnassignedEntry } from "@/lib/ledger-filters"
 import { cn } from "@/lib/utils"
 
 /**
- * 家計簿の画面本体（Issue #815）。サマリー・口座・取引明細・カテゴリのタブ（取り込みタブは #1143 で削除。Zaimの取り込みはデータ連携の画面）。
+ * 家計簿の画面本体（Issue #815）。サマリー・口座・取引明細・見直し（カテゴリ）のタブ（取り込みタブは #1143 で削除。Zaimの取り込みはデータ連携の画面）。
  * サーバーアクションが `/ledger` を再検証するので、更新後は `router.refresh()` で受け取り直すだけでよい。
  */
 /** `receipt` はレシート・メールを付けられそうなカード明細（#912） */
@@ -165,7 +165,7 @@ function LedgerContentInner({
                 <TabsTrigger value="summary">サマリー</TabsTrigger>
                 <TabsTrigger value="accounts">口座</TabsTrigger>
                 <TabsTrigger value="entries">取引明細</TabsTrigger>
-                <TabsTrigger value="categories">カテゴリ</TabsTrigger>
+                <TabsTrigger value="categories">見直し</TabsTrigger>
             </TabsList>
 
             <TabsContent value="summary" className="flex flex-col gap-4">
