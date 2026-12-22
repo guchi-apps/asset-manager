@@ -108,7 +108,7 @@ export function FurusatoQuotaSummaryCard({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <p className="text-muted-foreground">医療費控除・住宅ローン控除などは反映していません</p>
+                            <p className="text-muted-foreground">住宅ローン控除などは反映していません</p>
                             <Link href={taxHref} className="ml-auto font-semibold text-primary hover:underline">
                                 税務確認で前提と試算を見る →
                             </Link>

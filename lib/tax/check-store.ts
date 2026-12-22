@@ -29,13 +29,16 @@ export async function getCheckItems(userId: string, year: number): Promise<TaxCh
     }));
 }
 
-/** 追加する控除は年・種類ごとに1件（年間の合計）。同じ種類を登録し直すと置き換える */
+/**
+ * 追加する控除は年・種類ごとに1件（年間の合計）。同じ種類を登録し直すと置き換える。
+ * 古い行が計算に入らない控除の印も持つ場合は、行を消さずに金額だけを外して印を残す。
+ */
 export async function addCheckItem(userId: string, year: number, record: CheckRecordProposal): Promise<void> {
   const { deduction } = record;
   const replaced = deduction ? { userId, year, deductionKey: deduction.key } : null;
   const count =
     (await prisma.taxCheckItem.count({ where: { userId, year } })) -
-    (replaced ? await prisma.taxCheckItem.count({ where: replaced }) : 0);
+    (replaced ? await prisma.taxCheckItem.count({ where: { ...replaced, uncovered: null } }) : 0);
   if (count >= MAX_ITEMS_PER_YEAR) throw new Error("Too many tax check items");
   const create = prisma.taxCheckItem.create({
     data: {
@@ -49,7 +52,11 @@ export async function addCheckItem(userId: string, year: number, record: CheckRe
     },
   });
   if (replaced) {
-    await prisma.$transaction([prisma.taxCheckItem.deleteMany({ where: replaced }), create]);
+    await prisma.$transaction([
+      prisma.taxCheckItem.deleteMany({ where: { ...replaced, uncovered: null } }),
+      prisma.taxCheckItem.updateMany({ where: replaced, data: { deductionKey: null, amount: null } }),
+      create,
+    ]);
   } else {
     await create;
   }

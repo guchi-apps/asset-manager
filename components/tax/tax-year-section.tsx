@@ -153,6 +153,7 @@ export function TaxYearSection({
     <div className="space-y-4">
       <TaxSummaryCard
         data={data}
+        amounts={amounts}
         breakdown={breakdown}
         quota={quota}
         uncovered={uncoveredLabels(data.checkItems)}
