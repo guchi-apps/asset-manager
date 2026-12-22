@@ -19,7 +19,7 @@ function formatNumber(value: number): string {
     return Math.round(value).toLocaleString()
 }
 
-// ふるさと納税タブの残り枠（Issue #1743）。金額は税務確認の残り枠カードと同じ `computeQuota` の結果を受け取る。
+// ふるさと納税タブの残り枠（Issue #1743）。金額は税務確認の結果・試算と同じ `computeQuota` の結果を受け取る。
 // 試算欄と前提の一覧は税務確認だけに置き、ここは金額と状態に絞る。
 export function FurusatoQuotaSummaryCard({
     year,
@@ -29,7 +29,7 @@ export function FurusatoQuotaSummaryCard({
 }: {
     year: number
     quota: Quota
-    /** 上限額を計算過程の上書きで固定している */
+    /** 上限額を手入力で固定している */
     isLimitOverridden: boolean
     /** 年末の確認で記録された、計算に入らない控除 */
     uncovered: string[]
@@ -40,7 +40,7 @@ export function FurusatoQuotaSummaryCard({
     const usedRatio = limit > 0 ? Math.min(donated / limit, 1) : donated > 0 ? 1 : 0
     const excessRatio = limit > 0 ? Math.min(excess / limit, 0.35) : 0
     const badge = STATUS_BADGES[status]
-    const taxHref = `/tax?year=${year}`
+    const taxHref = `/tax?year=${year}&open=quota#tax-quota`
 
     return (
         <Card className="gap-0 py-4">
@@ -84,7 +84,7 @@ export function FurusatoQuotaSummaryCard({
                                 <p className="text-2xl font-bold tabular-nums">{formatNumber(limit)} 円</p>
                                 <p className="text-[11px] text-muted-foreground">
                                     {isLimitOverridden
-                                        ? "計算過程の上書きで固定した値を表示しています"
+                                        ? "手入力で固定した値を表示しています"
                                         : `${isWithholdingConfirmed ? "源泉徴収票の年収" : "見込み年収"} ${formatNumber(baseGrossIncome)} 円で計算`}
                                 </p>
                             </div>

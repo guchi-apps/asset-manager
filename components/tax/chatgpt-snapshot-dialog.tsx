@@ -25,7 +25,14 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 
-export function ChatGptSnapshotDialog({ state }: { state: TaxViewState }) {
+export function ChatGptSnapshotDialog({
+  state,
+  isSimulating,
+}: {
+  state: TaxViewState;
+  /** 上限の試算欄を書き換えている。出力にも試算の値が入ることを知らせる */
+  isSimulating: boolean;
+}) {
   const { year } = state;
   const [open, setOpen] = useState(false);
   // ダイアログを開いた時刻を「計算日時」として出力する（サーバーとの時刻差でずれないよう、開いた時点で確定させる）
@@ -33,7 +40,7 @@ export function ChatGptSnapshotDialog({ state }: { state: TaxViewState }) {
   const [purpose, setPurpose] = useState<SnapshotPurpose>("limit");
   const [format, setFormat] = useState<SnapshotFormat>("markdown");
 
-  // 残り枠カードと同じ状態（試算値・控除・上書き・寄付）から組み立てるので、画面の数字と一致する
+  // 試算欄と同じ状態（試算値・控除・上書き・寄付）から組み立てるので、画面の数字と一致する
   const text = useMemo(() => {
     if (!generatedAt) return "";
     const snapshot = buildSnapshotFromState(state, generatedAt, process.env.NEXT_PUBLIC_APP_VERSION || "");
@@ -56,29 +63,27 @@ export function ChatGptSnapshotDialog({ state }: { state: TaxViewState }) {
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <div className="space-y-3 rounded-md border p-4">
-        <p className="text-sm font-semibold">ChatGPTに相談する</p>
-        <p className="text-xs text-muted-foreground">
-          {year}
-          年分の集計値・計算の前提・未確認の項目をまとめてコピーし、ChatGPTに上限額や手続きの漏れを相談できます。個人番号・給与明細画像・口座情報・自治体名は出力に含まれません。寄付明細は日付・金額・申請/証明書の状況を含みます。
-        </p>
-        <DialogTrigger asChild>
-          <Button type="button" variant="outline">
-            <MessageSquareText />
-            相談用データを作る
-          </Button>
-        </DialogTrigger>
-      </div>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" className="w-full">
+          <MessageSquareText />
+          ChatGPTへの相談用データを作る
+        </Button>
+      </DialogTrigger>
 
       <DialogContent className="flex max-h-[90dvh] flex-col gap-4 sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>ChatGPT相談用スナップショット（{year}年分）</DialogTitle>
           <DialogDescription>
-            Asset Managerが集計・試算した値だけを出力します。用途と形式を選び、そのままコピーしてChatGPTに貼り付けてください。
+            集計・試算した値と、寄付明細の日付・金額・手続きの状況を出力します。個人番号・給与明細画像・口座情報・自治体名は含みません。
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+          {isSimulating && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              年収・社会保険料と上限額は、「ふるさと納税の上限を試算」で変えた値で出力します。
+            </p>
+          )}
           <p className="rounded-md border border-dashed p-3 text-xs leading-relaxed text-muted-foreground">
             正式な上限額の計算・確定申告の提出は
             e-Tax／国税庁のサイトで行ってください。ChatGPTの回答は確認の補助であり、申告の根拠にはできません。
