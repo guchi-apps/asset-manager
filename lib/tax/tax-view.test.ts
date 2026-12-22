@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import type { AnnualAggregate, FurusatoNozeiIncomeProjection } from "./aggregate";
 import { EMPTY_DONATION_DETAIL, withAdjustment, type DonationDetailSummary } from "./donation";
 import { computeQuota } from "./quota";
+import { estimateFiling } from "./estimate";
 import { buildSnapshotText } from "./snapshot";
 import { buildSnapshotFromState, type TaxViewState } from "./view";
 import { LockYearSchema, SaveDeductionsSchema, SaveOverridesSchema } from "./validators";
@@ -257,5 +258,23 @@ describe("保存入力の検証", () => {
     const { annualGrossIncome: _omit, ...partial } = all;
     void _omit;
     assert.equal(LockYearSchema.safeParse({ year: 2026, values: partial }).success, false);
+  });
+});
+
+describe("確定申告の見込み", () => {
+  it("未保存の控除（amounts）を、ふるさと納税の調整額も含めて反映する", () => {
+    const base = {
+      year: 2026,
+      additional: {},
+      overrides: { annualGrossIncome: 6_000_000, socialInsuranceTotal: 880_000, incomeTaxWithheldTotal: 200_000 },
+      aggregate,
+      donationSummary: withAdjustment(donationDetail, 0),
+      checkItems: [{ id: "1", topic: "withholding" as const, summary: "票", uncovered: [], deduction: null }],
+    };
+    const saved = estimateFiling({ ...base, amounts: {} });
+    const draft = estimateFiling({ ...base, amounts: { furusatoNozei: 30_000, lifeInsuranceGeneral: 80_000 } });
+    assert.ok(saved.kind !== "unavailable" && draft.kind !== "unavailable");
+    const signed = (f: typeof saved) => (f.kind === "refund" ? -f.amount : f.kind === "payment" ? f.amount : 0);
+    assert.ok(signed(draft) < signed(saved));
   });
 });

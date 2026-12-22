@@ -61,11 +61,14 @@ function AssumptionsPopover() {
 /** 税務確認の先頭に出す結果。ふるさと納税の枠は、試算欄の値ではなく初期値（実績＋見込み、または源泉徴収票）で出す */
 export function TaxSummaryCard({
   data,
+  amounts,
   breakdown,
   quota,
   uncovered,
 }: {
   data: TaxYearData;
+  /** 未保存の入力を含む控除。住民税・残り枠と同じ基準で還付・納付の額を出す */
+  amounts: TaxYearData["amounts"];
   breakdown: AnnualResidentTaxBreakdown;
   quota: Quota;
   /** 年末の確認で記録された、計算に入らない控除 */
@@ -77,7 +80,7 @@ export function TaxSummaryCard({
   const isQuotaUnavailable = overrides.furusatoNozeiLimit === undefined && quota.baseGrossIncome === 0;
 
   // 源泉徴収票の値がそろい、計算に入らない控除が無い年だけ出す（実際には無い納付を見せないため）
-  const filing = estimateFiling(data);
+  const filing = estimateFiling({ ...data, amounts });
   const excess = Math.max(quota.donated - quota.baseLimit, 0);
   const salaryMonths = projection.registeredSalaryMonths.length;
   const usesRegisteredIncome = overrides.annualGrossIncome === undefined;

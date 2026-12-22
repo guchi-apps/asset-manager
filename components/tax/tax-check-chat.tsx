@@ -262,6 +262,9 @@ export function TaxCheckChat({
                       は、この画面の計算に反映されません。
                     </p>
                   )}
+                  {state === "open" && isLocked && record.deduction && (
+                    <p className="text-xs text-destructive">この年は確定済みです。控除を追加するには確定を解除してください。</p>
+                  )}
                   <ProposalActions
                     state={state}
                     saveLabel="登録する"
