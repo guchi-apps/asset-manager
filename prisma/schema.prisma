@@ -24,6 +24,8 @@ model User {
   /// "low" | "medium" | "high"
   riskTolerance        String?                     @db.VarChar(16)
   investmentNote       String?                     @db.Text
+  /// 支出の見直しで比べる世帯の区分（Issue #2028）。`lib/household-stats.ts` のキー。null は生まれ年から決める
+  householdProfile     String?                     @db.VarChar(16)
   categories           Category[]
   tagGroups            TagGroup[]
   assets               Asset[]
@@ -1547,6 +1549,8 @@ model LedgerCategory {
   hidden    Boolean            @default(false)
   /// 会社関係（通勤・会社経費・精算など）。分析の「会社関係を除いて見る」で一緒に外す。中分類は大分類の値も見る（Issue #835）
   workRelated Boolean          @default(false)
+  /// 支出の見直しで比べる費目（Issue #2028）。`lib/household-stats.ts` のキーか "none"（比べない）。null は名前から推定する
+  statGroup String?            @db.VarChar(16)
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
   parent    LedgerCategory?    @relation("LedgerCategoryHierarchy", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)

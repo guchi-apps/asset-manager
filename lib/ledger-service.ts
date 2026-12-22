@@ -4,6 +4,8 @@
  * 画面のサーバーアクション（`app/actions/ledger.ts`）から呼ぶ。認証はアクション側で済ませ、ここでは
  * 受け取った `userId` に属する行だけを触る（すべての where に userId を入れる）。
  */
+import { isHouseholdProfileKey, isStatGroupKey } from "@/lib/household-stats"
+import { STAT_GROUP_NONE } from "@/lib/spending-review"
 import { Prisma } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
@@ -133,6 +135,8 @@ export interface LedgerCategoryView {
     hidden: boolean
     /** 会社関係（#835） */
     workRelated: boolean
+    /** 支出の見直しで比べる費目（#2028）。null は名前から推定 */
+    statGroup: string | null
     lineCount: number
 }
 
@@ -452,6 +456,7 @@ function toCategoryView(c: CategoryRow, lineCountById: Map<number, number>): Led
         order: c.order,
         hidden: c.hidden,
         workRelated: c.workRelated,
+        statGroup: c.statGroup,
         lineCount: lineCountById.get(c.id) ?? 0,
     }
 }
@@ -1995,6 +2000,18 @@ export async function updateCategory(userId: string, id: number, input: ParsedCa
 export async function setCategoryWorkRelated(userId: string, id: number, workRelated: boolean): Promise<void> {
     const updated = await prisma.ledgerCategory.updateMany({ where: { id, userId }, data: { workRelated } })
     if (updated.count === 0) throw new Error("カテゴリが見つかりません")
+}
+
+/** 支出の見直しで比べる費目を指定する（#2028）。null は名前からの推定へ戻す */
+export async function setCategoryStatGroup(userId: string, id: number, statGroup: string | null): Promise<void> {
+    if (statGroup !== null && statGroup !== STAT_GROUP_NONE && !isStatGroupKey(statGroup)) throw new Error("比べる費目が正しくありません")
+    const updated = await prisma.ledgerCategory.updateMany({ where: { id, userId }, data: { statGroup } })
+    if (updated.count === 0) throw new Error("カテゴリが見つかりません")
+}
+
+export async function setHouseholdProfile(userId: string, profile: string): Promise<void> {
+    if (!isHouseholdProfileKey(profile)) throw new Error("比べる世帯が正しくありません")
+    await prisma.user.update({ where: { id: userId }, data: { householdProfile: profile } })
 }
 
 export async function setCategoryHidden(userId: string, id: number, hidden: boolean): Promise<void> {

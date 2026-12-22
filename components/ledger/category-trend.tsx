@@ -7,6 +7,7 @@ import { getHouseholdAnalysis } from "@/app/actions/ledger"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { CategoryDetailBody } from "@/components/ledger/category-detail"
+import { SpendingReview } from "@/components/ledger/spending-review"
 import { formatYen } from "@/components/ledger/format"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { buildCategoryTrend, findUnusualCategories, heatLevel, type CategoryTrendRow, type UnusualCategory } from "@/lib/ledger-category-trend"
@@ -63,6 +64,7 @@ export function CategoryTrend({
     const [selected, setSelected] = React.useState<string | null>(null)
     const [sheetOpen, setSheetOpen] = React.useState(false)
     const isMobile = useIsMobile()
+    const gridRef = React.useRef<HTMLDivElement>(null)
 
     React.useEffect(() => {
         if (!active) return
@@ -106,6 +108,12 @@ export function CategoryTrend({
         if (isMobile) setSheetOpen(true)
     }
 
+    /** 見直し候補・比較の行から、そのカテゴリの詳細を開く。PC・iPadは詳細が下にあるので移動する */
+    const openFromReview = (key: string) => {
+        select(key)
+        if (!isMobile) gridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }
+
     const detail = (row: CategoryTrendRow) => (
         <CategoryDetailBody
             key={`${row.key}-${kind}`}
@@ -123,10 +131,18 @@ export function CategoryTrend({
 
     return (
         <div className="flex flex-col gap-4">
+            <SpendingReview
+                active={active}
+                refreshKey={refreshKey}
+                onSelectCategory={(key) => {
+                    setKind("expense")
+                    openFromReview(key)
+                }}
+            />
             {kind === "expense" && rows.length > 0 && unusual.index >= 1 && (
                 <UnusualCard label={labels[unusual.index]} baseNote={`${labels[0]}〜${labels[unusual.index - 1]}`} ups={unusual.ups} downs={unusual.downs} onSelect={select} />
             )}
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+            <div ref={gridRef} className="grid scroll-mt-20 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
                 <Card className="min-w-0 gap-2 py-4">
                     <CardHeader className="flex flex-row items-center justify-between gap-2 px-4">
                         <CardTitle className="flex items-center gap-2 text-sm">

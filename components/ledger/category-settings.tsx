@@ -40,15 +40,20 @@ import {
     mergeCategoryAction,
     reorderLedgerCategoriesAction,
     setCategoryHiddenAction,
+    setCategoryStatGroupAction,
     setCategoryWorkRelatedAction,
     updateCategoryAction,
 } from "@/app/actions/ledger"
 import { validateCategoryMerge } from "@/lib/ledger-input"
+import { STAT_GROUPS } from "@/lib/household-stats"
+import { guessStatGroup, STAT_GROUP_NONE } from "@/lib/spending-review"
 import type { LedgerCategoryView } from "@/lib/ledger-service"
 import { cn } from "@/lib/utils"
 
 type Kind = "EXPENSE" | "INCOME"
 const NONE = "none"
+/** 比べる費目の「自動」。`STAT_GROUP_NONE`（比べない）とは別の値にする */
+const AUTO = "auto"
 
 type FormState =
     | { mode: "create"; kind: Kind; parentId: number | null }
@@ -310,6 +315,7 @@ function CategoryFormDialog({
     const [parentId, setParentId] = React.useState(NONE)
     const [workRelated, setWorkRelated] = React.useState(false)
     const [hidden, setHidden] = React.useState(false)
+    const [statGroup, setStatGroup] = React.useState(AUTO)
     const [saving, setSaving] = React.useState(false)
     const [confirmingDelete, setConfirmingDelete] = React.useState(false)
 
@@ -326,13 +332,20 @@ function CategoryFormDialog({
             setParentId(form.parentId != null ? String(form.parentId) : NONE)
             setWorkRelated(false)
             setHidden(false)
+            setStatGroup(AUTO)
         } else {
             setName(form.category.name)
             setParentId(form.category.parentId != null ? String(form.category.parentId) : NONE)
             setWorkRelated(form.category.workRelated)
             setHidden(form.category.hidden)
+            setStatGroup(form.category.statGroup ?? AUTO)
         }
     }, [form])
+
+    // 「自動」を選んだときに使われる費目（中分類は大分類の指定を先に引き継ぐ）
+    const parentCategory = categories.find((c) => String(c.id) === parentId)
+    const autoGroup = parentCategory?.statGroup ?? guessStatGroup(name) ?? (parentCategory ? guessStatGroup(parentCategory.name) : null)
+    const autoLabel = STAT_GROUPS.find((g) => g.key === autoGroup)?.label ?? "比べない"
 
     const parents = categories.filter((c) => c.kind === kind && c.parentId === null && c.id !== editingId)
 
@@ -352,6 +365,13 @@ function CategoryFormDialog({
                 const { category } = form
                 if (workRelated !== category.workRelated) {
                     const r = await setCategoryWorkRelatedAction(category.id, workRelated)
+                    if (!r.success) {
+                        toast.error(r.error)
+                        return
+                    }
+                }
+                if (statGroup !== (category.statGroup ?? AUTO)) {
+                    const r = await setCategoryStatGroupAction(category.id, statGroup === AUTO ? null : statGroup)
                     if (!r.success) {
                         toast.error(r.error)
                         return
@@ -422,6 +442,25 @@ function CategoryFormDialog({
                     </div>
                     {editing && (
                         <>
+                            {editing.kind === "EXPENSE" && (
+                                <div className="flex flex-col gap-1.5 border-t pt-3">
+                                    <Label htmlFor="category-stat-group">世帯の平均と比べる費目</Label>
+                                    <Select value={statGroup} onValueChange={setStatGroup}>
+                                        <SelectTrigger id="category-stat-group" className="w-full">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value={AUTO}>自動（{autoLabel}）</SelectItem>
+                                            {STAT_GROUPS.map((g) => (
+                                                <SelectItem key={g.key} value={g.key}>
+                                                    {g.label}
+                                                </SelectItem>
+                                            ))}
+                                            <SelectItem value={STAT_GROUP_NONE}>比べない</SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                            )}
                             <div className="flex items-center justify-between gap-3 border-t pt-3">
                                 <div className="flex flex-col">
                                     <Label htmlFor="category-work">会社関係</Label>
