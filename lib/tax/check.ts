@@ -79,6 +79,16 @@ export type TaxCheckReply = {
 export type TaxCheckTurn = { role: "user" | "assistant"; content: string };
 
 export const MAX_SUMMARY_LENGTH = 200;
+/** AIへ渡す会話の上限。超えた分は古い側から落とす（記録済みの内容は毎回の文脈に入る） */
+export const MAX_TURNS = 30;
+
+/** 直近の会話だけを残す。文脈（利用者の発言の形）の直後に来るので、AIの返事から始める */
+export function recentTurns<T extends { role?: unknown } | null | undefined>(turns: T[]): T[] {
+  if (turns.length <= MAX_TURNS) return turns;
+  const recent = turns.slice(-MAX_TURNS);
+  const start = recent.findIndex((turn) => turn?.role === "assistant");
+  return start > 0 ? recent.slice(start) : recent;
+}
 export const MAX_CHECK_AMOUNT = 99_999_999;
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const CHECK_FILE_TYPES = [
