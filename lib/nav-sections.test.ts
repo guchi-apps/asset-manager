@@ -73,6 +73,8 @@ test("選択中のタブを返す", () => {
     assert.equal(resolveActiveTab("/rebalance", ANALYSIS_TABS), "/rebalance")
     assert.equal(resolveActiveTab("/life-plan", ANALYSIS_TABS), "/life-plan")
     assert.equal(resolveActiveTab("/salaries/settings", PAYROLL_TABS), "/salaries/settings")
+    assert.equal(resolveActiveTab("/salaries/agent/abc", PAYROLL_TABS), "/salaries/agent")
+    assert.equal(resolveActiveTab("/salaries/agent/approvals/abc", PAYROLL_TABS), "/salaries/agent")
     assert.equal(resolveActiveTab("/salaries/abc/edit", PAYROLL_TABS), "/salaries")
     // 賞与の登録・編集はタブに無いため、選択中のタブは無い（Issue #1182）
     assert.equal(resolveActiveTab("/bonuses/new", PAYROLL_TABS), null)

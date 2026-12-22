@@ -24,5 +24,7 @@ export async function decideSalaryAgentApproval(
     }
     const result = await decideApproval(userId, previewId, decision, salaryDate)
     revalidatePath(salaryAgentApprovalPath(previewId))
+    revalidatePath("/salaries")
+    revalidatePath("/salaries/agent")
     return result
 }

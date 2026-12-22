@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { redirect } from "next/navigation"
 
 import { AgentApprovalForm } from "@/components/payroll/agent-approval-form"
@@ -7,6 +8,7 @@ import { getCurrentUserId } from "@/lib/auth"
 import { meisaiClosedMessage } from "@/lib/meisai-cutover"
 import { getApprovalForScreen } from "@/lib/payroll/agent-approval-server"
 import type { ApprovalStatus } from "@/lib/payroll/agent-approval"
+import { formatStatementAmount, isMoneyLine } from "@/lib/payroll/statement"
 
 export const dynamic = "force-dynamic"
 
@@ -14,7 +16,7 @@ const STATUS_LABELS: Record<ApprovalStatus, string> = {
     pending: "承認待ち",
     approved: "承認済み（登録待ち）",
     rejected: "却下済み",
-    consumed: "登録に使用済み",
+    consumed: "登録済み",
     expired: "期限切れ",
 }
 
@@ -64,7 +66,7 @@ export default async function SalaryAgentApprovalPage({ params }: { params: Prom
                     <Badge variant={status === "pending" ? "default" : "secondary"}>{STATUS_LABELS[status]}</Badge>
                 </CardHeader>
                 <CardContent className="space-y-1 text-sm text-muted-foreground">
-                    <p>AIDEが読み取った内容です。確かめて、問題がなければ承認してください。承認するまで給与には登録されません。</p>
+                    <p>AIDEが読み取った内容です。承認するとすぐに給与へ登録し、支給日前でも明細を表示できます。承認するまで登録されません。</p>
                     <p>有効期限: {new Date(data.expiresAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</p>
                 </CardContent>
             </Card>
@@ -104,7 +106,7 @@ export default async function SalaryAgentApprovalPage({ params }: { params: Prom
                                                 <span className="ml-2 text-xs text-muted-foreground">→ {line.destinationLabel}</span>
                                             ) : null}
                                         </span>
-                                        <span className="tabular-nums">{yen(line.amount)}</span>
+                                        <span className="tabular-nums">{formatStatementAmount(line.amount, isMoneyLine(line))}</span>
                                     </li>
                                 ))}
                             </ul>
@@ -165,6 +167,11 @@ export default async function SalaryAgentApprovalPage({ params }: { params: Prom
                         {status === "expired"
                             ? "有効期限が切れました。もう一度プレビューを作り直してください。"
                             : `この承認は「${STATUS_LABELS[status]}」です。`}
+                        {data.salaryId ? (
+                            <Link href={`/salaries/agent/${data.salaryId}`} className="ml-2 text-primary underline">
+                                明細を表示
+                            </Link>
+                        ) : null}
                     </CardContent>
                 </Card>
             )}
