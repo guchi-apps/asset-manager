@@ -17,8 +17,7 @@ Asset Manager へ移した。移管元は meisai-lab の develop（`e2e89e1`、2
 | `/salaries/settings` | 支給・控除の項目と保険料率 | `/settings/items`・`/settings` の保険料率 |
 
 ふるさと納税（#715）・年次税務（#716）もメニューを増やさず、`PAYROLL_TABS` にタブとして足す。
-年別表示の「◯年の税務（準備中）」は #716 で税務画面ができたらリンクに差し替える
-（`components/payroll/payroll-summary.tsx` の `TaxYearLink`）。
+給与の一覧に年ごとの税務確認への導線は置いていない（#1182 の一覧統合で外れた）。
 
 ## 資産・Zaimとの関係
 

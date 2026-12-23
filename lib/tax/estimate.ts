@@ -31,7 +31,8 @@ export function estimateFiling(
       annualGrossIncome: aggregate.grossIncome,
       socialInsuranceTotal: aggregate.socialInsuranceTotal,
       incomeTaxWithheldTotal: aggregate.incomeTaxWithheldTotal,
-      furusatoNozei: donationSummary.effectiveTotal,
+      // 未保存の調整額も含められるように、保存済みの effectiveTotal ではなく amounts から足す
+      furusatoNozei: donationSummary.total + (amounts.furusatoNozei ?? 0),
       ...mergeDeductionInput(amounts, additional),
     },
     overrides

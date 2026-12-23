@@ -751,6 +751,8 @@ export function TaxCalculationDetail({
               </button>
               {isEditing && (
                 <OverrideEditor
+                  // 源泉徴収票の反映などで保存値が変わったら、入力欄を作り直す
+                  key={overrides[field] ?? "auto"}
                   meta={meta}
                   year={year}
                   breakdown={breakdown}
