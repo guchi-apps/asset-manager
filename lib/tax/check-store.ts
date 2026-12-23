@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import {
   CHECK_TOPICS,
   parseUncovered,
+  supersededSummary,
   type CheckRecordProposal,
   type CheckTopic,
   parseDeduction,
@@ -31,7 +32,8 @@ export async function getCheckItems(userId: string, year: number): Promise<TaxCh
 
 /**
  * 追加する控除は年・種類ごとに1件（年間の合計）。同じ種類を登録し直すと置き換える。
- * 古い行が計算に入らない控除の印も持つ場合は、行を消さずに金額だけを外して印を残す。
+ * 古い行が計算に入らない控除の印も持つ場合は、行を消さずに金額だけを外して印を残し、
+ * 要約には置き換え済みと付ける（要約文に旧金額が書かれていることがある）。
  */
 export async function addCheckItem(userId: string, year: number, record: CheckRecordProposal): Promise<void> {
   const { deduction } = record;
@@ -52,8 +54,15 @@ export async function addCheckItem(userId: string, year: number, record: CheckRe
     },
   });
   if (replaced) {
+    const kept = await prisma.taxCheckItem.findMany({
+      where: { ...replaced, uncovered: { not: null } },
+      select: { id: true, summary: true },
+    });
     await prisma.$transaction([
       prisma.taxCheckItem.deleteMany({ where: { ...replaced, uncovered: null } }),
+      ...kept.map((row) =>
+        prisma.taxCheckItem.update({ where: { id: row.id }, data: { summary: supersededSummary(row.summary) } })
+      ),
       prisma.taxCheckItem.updateMany({ where: replaced, data: { deductionKey: null, amount: null } }),
       create,
     ]);

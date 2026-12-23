@@ -120,6 +120,10 @@ export type TaxCheckReply = {
 export type TaxCheckTurn = { role: "user" | "assistant"; content: string };
 
 export const MAX_SUMMARY_LENGTH = 200;
+
+/** 控除を登録し直して金額を外した記録の要約に付ける印。要約に残る旧金額を、現在の金額と読ませない（#2054） */
+export const SUPERSEDED_SUMMARY_PREFIX = "（金額は後の登録で置き換え済み）";
+export const supersededSummary = (summary: string) => `${SUPERSEDED_SUMMARY_PREFIX}${summary}`;
 /** AIへ渡す会話の上限。超えた分は古い側から落とす（記録済みの内容は毎回の文脈に入る） */
 export const MAX_TURNS = 30;
 
