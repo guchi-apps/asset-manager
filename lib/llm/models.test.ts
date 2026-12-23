@@ -21,9 +21,9 @@ describe("LLM registry", () => {
                 ])
             ),
             {
-                receipt: { model: "claude-opus-5", provider: "anthropic" },
-                advice: { model: "claude-opus-5", provider: "anthropic" },
-                "rule-suggest": { model: "claude-opus-5", provider: "anthropic" },
+                receipt: { model: "claude-opus-5-6", provider: "anthropic" },
+                advice: { model: "claude-opus-5-6", provider: "anthropic" },
+                "rule-suggest": { model: "claude-opus-5-6", provider: "anthropic" },
                 classify: { model: "jev-latest", provider: "typesafe" },
             }
         )
@@ -41,12 +41,13 @@ describe("LLM registry", () => {
             model: "claude-unlisted",
             provider: "anthropic",
         })
-        assert.equal(resolveLlmModel("advice", { ANTHROPIC_ADVICE_MODEL: "" }).model, "claude-opus-5")
+        assert.equal(resolveLlmModel("advice", { ANTHROPIC_ADVICE_MODEL: "" }).model, "claude-opus-5-6")
         assert.throws(() => resolveLlmModel("advice", { ANTHROPIC_ADVICE_MODEL: "jev-latest" }), /使えません/)
     })
 
     it("finds dated snapshots, and nothing that only looks like an object key", () => {
         assert.equal(findLlmModel("claude-opus-5-20260101"), LLM_MODELS["claude-opus-5"])
+        assert.equal(findLlmModel("claude-opus-5-6-20260101"), LLM_MODELS["claude-opus-5-6"])
         assert.equal(findLlmModel("toString"), null)
     })
 
@@ -59,6 +60,7 @@ describe("LLM registry", () => {
     it("estimates the cost from the listed price, and returns null when it is unknown", () => {
         const tokens = { inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0 }
         assert.equal(estimateLlmCostUsd("claude-opus-5", tokens), 8)
+        assert.equal(estimateLlmCostUsd("claude-opus-5-6", tokens), 6.2)
         assert.equal(estimateLlmCostUsd("jev-latest", tokens), null)
         assert.equal(estimateLlmCostUsd("unknown", tokens), null)
     })

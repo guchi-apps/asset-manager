@@ -17,9 +17,9 @@ LLMを呼ぶ箇所は、提供元を知らない共通の入口 `lib/llm/client.
 
 | 用途 | 呼び方 | 既定モデル | 上書き |
 |---|---|---|---|
-| `receipt` | generate | `claude-opus-5` | `ANTHROPIC_RECEIPT_MODEL` |
-| `advice`（ライフプランの見積もりも使う） | generate | `claude-opus-5` | `ANTHROPIC_ADVICE_MODEL` |
-| `rule-suggest` | generate | `claude-opus-5` | `ANTHROPIC_RULE_SUGGEST_MODEL` |
+| `receipt` | generate | `claude-opus-5-6` | `ANTHROPIC_RECEIPT_MODEL` |
+| `advice`（ライフプランの見積もりも使う） | generate | `claude-opus-5-6` | `ANTHROPIC_ADVICE_MODEL` |
+| `rule-suggest` | generate | `claude-opus-5-6` | `ANTHROPIC_RULE_SUGGEST_MODEL` |
 | `classify` | choice | `jev-latest` | なし |
 
 ## モデルを足す
@@ -27,6 +27,8 @@ LLMを呼ぶ箇所は、提供元を知らない共通の入口 `lib/llm/client.
 1. `lib/llm/models.ts` の `LLM_MODELS` に1件足す（`provider`・`capability`・`label`・`price`）。単価は100万トークンあたりの
    米ドルで、提供元の公開値を確かめて書く。分からなければ `null`（0円にしない）
 2. 既定にするなら、`LLM_PURPOSES` の `defaultModel` を差し替える。呼び方の合わないモデルは型エラーになる
+3. 思考の深さを指定するモデルは `effort` も書く（Claude Opus 5.6 は思考を止められず `effort` で調整する）。
+   無いモデルには送らない
 
 環境変数の上書きは、一覧にあるモデルならその提供元を使う。**一覧に無いIDは、その用途の既定モデルの提供元へそのまま渡す。**
 

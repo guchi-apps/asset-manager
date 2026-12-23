@@ -6,6 +6,7 @@
  * 依存を増やす価値が無いため。
  */
 import { extractUsageTokens, type AnthropicUsage } from "@/lib/ai-usage"
+import { llmModelEffort } from "@/lib/llm/models"
 import {
     LlmRequestError,
     type GenerateAdapter,
@@ -44,11 +45,12 @@ function toContentBlock(part: LlmContentPart): Record<string, unknown> {
 }
 
 function buildBody(model: string, input: LlmGenerateInput): Record<string, unknown> {
+    const effort = llmModelEffort(model)
     return {
         model,
         max_tokens: input.maxOutputTokens,
         system: input.system,
-        output_config: { format: { type: "json_schema", schema: input.jsonSchema } },
+        output_config: { format: { type: "json_schema", schema: input.jsonSchema }, ...(effort ? { effort } : {}) },
         messages: input.messages.map((message) => ({
             role: message.role,
             content: typeof message.content === "string" ? message.content : message.content.map(toContentBlock),
@@ -83,10 +85,14 @@ export const anthropicAdapter: GenerateAdapter = {
         }
 
         const message = (await response.json()) as AnthropicMessageResponse
+        // スキーマどおりに出せなかった応答は本文を捨てる（呼び出し側は「空の応答」として扱う）。
+        // 課金はされているので、使用量は記録する
+        const unusable = message.stop_reason === "schema_enforcement_failed"
+        if (unusable) console.error(options.label + " failed: schema_enforcement_failed")
         return {
             result: {
                 // 構造化出力でもJSONはテキストブロックとして返る
-                text: (message.content ?? [])
+                text: (unusable ? [] : (message.content ?? []))
                     .filter((block) => block.type === "text" && typeof block.text === "string")
                     .map((block) => block.text as string)
                     .join(""),

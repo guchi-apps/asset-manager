@@ -91,10 +91,10 @@ describe("generateStructured", () => {
 
         assert.deepEqual(result, { text: "{}", refused: false })
         assert.deepEqual(requests[0].body, {
-            model: "claude-opus-5",
+            model: "claude-opus-5-6",
             max_tokens: 100,
             system: "sys",
-            output_config: { format: { type: "json_schema", schema: { type: "object" } } },
+            output_config: { format: { type: "json_schema", schema: { type: "object" } }, effort: "medium" },
             messages: [
                 {
                     role: "user",
@@ -112,6 +112,28 @@ describe("generateStructured", () => {
         stubFetch(() => new Response(JSON.stringify({ stop_reason: "refusal", content: [] }), { status: 200 }))
         const result = await generateStructured("advice", input, { label: "t", feature: "rebalance-advice" })
         assert.deepEqual(result, { text: "", refused: true })
+    })
+
+    it("discards the text of a response that failed schema enforcement, but still records it", async () => {
+        stubFetch(
+            () =>
+                new Response(
+                    JSON.stringify({ stop_reason: "schema_enforcement_failed", content: [{ type: "text", text: "{" }] }),
+                    { status: 200 }
+                )
+        )
+        const result = await generateStructured("advice", input, { label: "t", feature: "rebalance-advice" })
+        assert.deepEqual(result, { text: "", refused: false })
+        assert.equal(recorded.length, 1)
+    })
+
+    it("sends no effort to a model that does not declare one", async () => {
+        process.env.ANTHROPIC_RECEIPT_MODEL = "claude-opus-5"
+        stubFetch(okResponse)
+        await generateStructured("receipt", input, { label: "t", feature: "receipt-image" })
+        assert.deepEqual(requests[0].body.output_config, {
+            format: { type: "json_schema", schema: { type: "object" } },
+        })
     })
 
     it("records the model the API answered with, not the one that was asked for", async () => {
