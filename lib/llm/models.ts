@@ -43,9 +43,19 @@ interface LlmModelSpec {
     label: string
     /** 公開された単価が分からないモデルは null（費用を0円と数えないため）。 */
     price: LlmPrice | null
+    /** 呼び出しで明示する `effort`。無ければ送らず、提供元の既定に任せる（受け付けないモデルがあるため）。 */
+    effort?: "low" | "medium" | "high" | "xhigh" | "max"
 }
 
 export const LLM_MODELS = {
+    "claude-opus-5-6": {
+        provider: "anthropic",
+        capability: "generate",
+        label: "Claude Opus 5.6",
+        price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+        // 5.6は思考を止められず、深さは effort だけで決まる（提供元の既定も medium）
+        effort: "medium",
+    },
     "claude-opus-5": {
         provider: "anthropic",
         capability: "generate",
@@ -74,9 +84,9 @@ type LlmPurposeSpec = {
 
 /** 用途ごとの既定モデル。呼び出し側はモデルや提供元ではなく、この用途を指定する。 */
 export const LLM_PURPOSES = {
-    receipt: { capability: "generate", defaultModel: "claude-opus-5", modelEnv: "ANTHROPIC_RECEIPT_MODEL" },
-    advice: { capability: "generate", defaultModel: "claude-opus-5", modelEnv: "ANTHROPIC_ADVICE_MODEL" },
-    "rule-suggest": { capability: "generate", defaultModel: "claude-opus-5", modelEnv: "ANTHROPIC_RULE_SUGGEST_MODEL" },
+    receipt: { capability: "generate", defaultModel: "claude-opus-5-6", modelEnv: "ANTHROPIC_RECEIPT_MODEL" },
+    advice: { capability: "generate", defaultModel: "claude-opus-5-6", modelEnv: "ANTHROPIC_ADVICE_MODEL" },
+    "rule-suggest": { capability: "generate", defaultModel: "claude-opus-5-6", modelEnv: "ANTHROPIC_RULE_SUGGEST_MODEL" },
     classify: { capability: "choice", defaultModel: "jev-latest", modelEnv: null },
 } as const satisfies Record<string, LlmPurposeSpec>
 
@@ -86,13 +96,19 @@ export type LlmPurposeFor<C extends LlmCapability> = {
     [K in LlmPurpose]: (typeof LLM_PURPOSES)[K]["capability"] extends C ? K : never
 }[LlmPurpose]
 
-/** 一覧にあるモデルを引く。日付付きのID（`claude-opus-5-20260101`）は日付を外して引く。 */
+/** 一覧にあるモデルを引く。日付付きのID（`claude-opus-5-6-20260101`）は日付を外して引く。 */
 export function findLlmModel(modelId: string): (typeof LLM_MODELS)[LlmModelId] | null {
     const models: Record<string, (typeof LLM_MODELS)[LlmModelId]> = LLM_MODELS
     for (const id of [modelId, modelId.replace(/-\d{8}$/, "")]) {
         if (Object.hasOwn(models, id)) return models[id]
     }
     return null
+}
+
+/** そのモデルへ明示する `effort`。一覧に無い・指定の無いモデルは undefined。 */
+export function llmModelEffort(modelId: string): LlmModelSpec["effort"] {
+    const spec: LlmModelSpec | null = findLlmModel(modelId)
+    return spec?.effort
 }
 
 export interface ResolvedLlmModel<C extends LlmCapability> {
