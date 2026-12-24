@@ -51,6 +51,7 @@ import type { RefundSourceView } from "@/lib/ledger-refund-service"
 import { isRefundAmount, isRefundTarget } from "@/lib/ledger-refund"
 import { jstTimeOf, jstTodayKey } from "@/lib/date-field"
 import { cn } from "@/lib/utils"
+import { HelpTip } from "@/components/ui/help-tip"
 
 interface LineDraft {
     key: number
@@ -860,7 +861,7 @@ export function EntryFormDialog({
                     <DialogHeader>
                         <DialogTitle>残高調整</DialogTitle>
                         <DialogDescription>
-                            残高を手で直したときの差額です。収支には含めません。直し間違えたときは削除して、残高を直し直してください。
+                            残高を手で直したときの差額で、収支には含めません。直し間違えたときは削除して、もう一度直してください。
                         </DialogDescription>
                     </DialogHeader>
                     <dl className="grid grid-cols-[6em_1fr] gap-x-3 gap-y-1 text-sm">
@@ -1332,9 +1333,9 @@ export function EntryFormDialog({
 
                         <Collapsible open={moreOpen} onOpenChange={setMoreOpen} className="flex flex-col gap-4 [&>*]:shrink-0">
                         <CollapsibleTrigger className="-mx-4 flex min-h-11 items-center justify-between gap-2 border-y px-4 text-left text-[13px] text-muted-foreground sm:mx-0 sm:rounded-xl sm:border sm:px-3.5 sm:text-sm">
-                            <span className="min-w-0 truncate">
-                                詳細な設定
-                                {moreSummary.length > 0 && `（${moreSummary.join("・")}）`}
+                            <span className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap">
+                                <span>詳細な設定</span>
+                                {moreSummary.map((summary) => <span key={summary} className="text-foreground">{summary}</span>)}
                             </span>
                             <ChevronDown className={cn("size-4 shrink-0 transition-transform", moreOpen && "rotate-180")} aria-hidden />
                         </CollapsibleTrigger>
@@ -1444,8 +1445,9 @@ export function EntryFormDialog({
                                         ))}
                                     </div>
                                 )}
-                                <p className="text-xs text-muted-foreground">
-                                    払った日の月が1回目です。各回の月に金額を割って集計します（年払いなど）。口座の残高は払った日のままです。
+                                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                    払った日の月が1回目です
+                                    <HelpTip>各回の月に金額を割って集計します（年払いなど）。口座の残高は払った日のままです。</HelpTip>
                                 </p>
                             </div>
                         )}
@@ -1484,7 +1486,10 @@ export function EntryFormDialog({
                                         onChange={(e) => setRewardNote(e.target.value)}
                                     />
                                 )}
-                                <p className="text-xs text-muted-foreground">自動は、店名・品目から判定します。一覧には、対象外のものだけ理由つきで表示します。</p>
+                                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                    自動は店名・品目から判定します
+                                    <HelpTip>一覧には、対象外のものだけ理由つきで表示します。</HelpTip>
+                                </p>
                             </div>
                         )}
                         {entry && isRefundTarget(entry.kind, entry.amount) && (
@@ -1600,7 +1605,8 @@ export function EntryFormDialog({
                                     />
                                 </RowGroup>
                                 <p className="px-1 text-[11px] leading-snug text-muted-foreground sm:text-xs">
-                                    現金を受け取らず、他の口座で支払い済みのとき。この収入を「入金先→相殺先」の振替へ置き換えます（収入は収支から外れます）。
+                                    現金を受け取らず、他の口座で支払い済みのときに使います。{" "}
+                                    <HelpTip>この収入を「入金先→相殺先」の振替へ置き換えます（収入は収支から外れます）。</HelpTip>
                                 </p>
                                 <Button
                                     type="button"
@@ -1626,7 +1632,7 @@ export function EntryFormDialog({
                                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                                         <span className="text-[13px] sm:text-sm">口座の残高を調整する</span>
                                         <span className="text-[11px] leading-snug text-muted-foreground sm:text-xs">
-                                            実際の残高に合わせて、差額を残高調整として記録します（収支には含めません）
+                                            差額を残高調整として記録します
                                         </span>
                                     </span>
                                     <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -1645,7 +1651,7 @@ export function EntryFormDialog({
                         </Collapsible>
                         {payLater && (
                             <p className="text-xs text-muted-foreground">
-                                その日の支出として数え、口座の残高は動かしません。払ったときは「立て替え・後払い」の画面から支払いを記録します。
+                                口座の残高は動かしません。払ったときは「立て替え・後払い」で支払いを記録します。
                             </p>
                         )}
                         {entry && entry.kind === "EXPENSE" && (

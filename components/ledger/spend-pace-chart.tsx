@@ -119,7 +119,7 @@ export function SpendPaceChart({
         })
     }, [filtered, includeSpecial, includeWork, pace])
     const spent = cumulativeActual.length > 0 ? cumulativeActual[cumulativeActual.length - 1] : 0
-    const excludedLabel = [!includeSpecial && "特別な支出", !includeWork && "仕事関連の支出"].filter(Boolean).join("・")
+    const excludedLabel = [!includeSpecial && "特別な支出", !includeWork && "仕事関連の支出"].filter(Boolean).join("と")
 
     const upcoming = pace.upcoming
     const points = React.useMemo(() => {
@@ -377,7 +377,8 @@ export function SpendPaceChart({
                                     <span className="text-[15px] font-bold" style={{ color: SPEND }}>{formatYen(sel.spend)}</span>
                                     {(sel.special > 0 || sel.work > 0) && (
                                         <span className="text-[11px] text-muted-foreground">
-                                            （{[sel.special > 0 && `特別 ${formatYen(sel.special)}`, sel.work > 0 && `仕事 ${formatYen(sel.work)}`].filter(Boolean).join("・")}）
+                                            {sel.special > 0 && <span className="mr-2">特別 {formatYen(sel.special)}</span>}
+                                            {sel.work > 0 && <span>仕事 {formatYen(sel.work)}</span>}
                                         </span>
                                     )}
                                 </span>

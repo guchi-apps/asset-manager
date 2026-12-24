@@ -222,7 +222,7 @@ export function SubscriptionList({
                 >
                     <span className="min-w-0 flex-1">
                         終了日が未入力の解約予定が {summary.needsEndDateCount}件 あります（
-                        {summary.needsEndDateNames.join("・")}）。終了日を確認して入力してください。
+                        {summary.needsEndDateNames.join("、")}）。終了日を確認して入力してください。
                     </span>
                     <Button
                         variant="outline"
@@ -411,9 +411,10 @@ export function SubscriptionList({
                                     <PlanAndEndInfo subscription={subscription} />
                                     <div className="flex items-end justify-between gap-2">
                                         <div className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
-                                            <span>
-                                                {formatBillingDay(subscription.currentPrice)} ・ 1回{" "}
-                                                {perPaymentText(subscription)} ・ {subscription.paymentMethodName}
+                                            <span className="flex flex-wrap gap-x-3">
+                                                <span>{formatBillingDay(subscription.currentPrice)}</span>
+                                                <span>1回 {perPaymentText(subscription)}</span>
+                                                <span>{subscription.paymentMethodName}</span>
                                             </span>
                                             <span>
                                                 {subscription.renewalStopped
@@ -431,7 +432,7 @@ export function SubscriptionList({
                                                         {formatDaysUntil(subscription.daysUntilNextBilling)}
                                                     </span>
                                                 )}
-                                                {lastPaymentText(subscription) && ` ・ ${lastPaymentText(subscription)}`}
+                                                {lastPaymentText(subscription) && <span className="ml-3">{lastPaymentText(subscription)}</span>}
                                             </span>
                                         </div>
                                         <div className="flex flex-wrap justify-end gap-1">

@@ -5,6 +5,7 @@ import { TaxSettingForm } from "@/components/payroll/tax-setting-form"
 import { TaxSettingHistory } from "@/components/payroll/tax-setting-history"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { getPayrollSettingsData } from "@/lib/payroll/queries"
+import { HelpTip } from "@/components/ui/help-tip"
 
 type PayrollSettingsData = Awaited<ReturnType<typeof getPayrollSettingsData>>
 
@@ -32,13 +33,12 @@ export function PayrollSettingsView({
         <div className="grid grid-cols-1 gap-4 pt-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-start">
             <Card className="min-w-0">
                 <CardHeader>
-                    <CardTitle>支給・控除の項目</CardTitle>
+                    <CardTitle className="flex items-center gap-1.5">
+                            支給・控除の項目
+                            <HelpTip>無効にしたり適用範囲を変えたりしても、すでに金額がある明細の金額は残り、編集画面に理由付きで表示されます。</HelpTip>
+                        </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                    <p className="text-sm text-muted-foreground">
-                        給与・賞与の明細に入れる任意の項目です。無効にしたり適用範囲を変えたりしても、
-                        すでに金額がある明細の金額は残り、編集画面に理由付きで表示されます。
-                    </p>
                     <ItemManager items={data.items} onChanged={onChanged} />
                 </CardContent>
             </Card>
@@ -49,7 +49,7 @@ export function PayrollSettingsView({
                 </CardHeader>
                 <CardContent className="space-y-6">
                     <p className="text-sm text-muted-foreground">
-                        保険料率は改定された年月から入力できます。指定した年月に一致する設定がない場合は、直近で適用されている料率が初期値として表示されます。
+                        改定された年月から入力できます。
                     </p>
                     <TaxSettingForm
                         year={year}

@@ -48,7 +48,7 @@ export default async function AgentSalariesPage() {
                     </Link>
                 ))
             )}
-            <p className="pt-2 text-xs text-muted-foreground">この一覧はメールから取り込んだ明細だけです。</p>
+            <p className="pt-2 text-xs text-muted-foreground">メールから取り込んだ明細のみ表示しています。</p>
         </div>
     )
 }

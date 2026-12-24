@@ -105,7 +105,7 @@ export function PaydaySettingsCard() {
                     月の区切り（給料日）
                 </CardTitle>
                 <CardDescription>
-                    月次推移とダッシュボードの「今期」を、給料日から次の給料日の前日までで区切ります。
+                    月次推移と「今期」を給料日で区切ります。
                 </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -150,7 +150,7 @@ export function PaydaySettingsCard() {
                         </SelectContent>
                     </Select>
                     <p className="text-sm text-muted-foreground">
-                        営業日は土日祝と年末年始（12/31・1/2・1/3）を除いた日です。
+                        営業日は土日祝と年末年始（12/31〜1/3）を除いた日です。
                     </p>
                 </div>
 

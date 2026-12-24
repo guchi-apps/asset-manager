@@ -289,7 +289,7 @@ export function PremiseDialog({
             <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-lg">
                 <DialogHeader>
                     <DialogTitle>前提</DialogTitle>
-                    <DialogDescription>生年と退職年齢は、リバランスの投資プロフィールと同じ値です。ここで直すと、そちらも変わります。</DialogDescription>
+                    <DialogDescription>生年と退職年齢は、リバランスの投資プロフィールと共通です。</DialogDescription>
                 </DialogHeader>
                 <div className="grid grid-cols-2 gap-3">
                     <Field label="生年">
@@ -380,7 +380,7 @@ export function IncomeDialog({
             open={target !== undefined}
             onClose={onClose}
             title={target ? "収入を編集" : "収入を追加"}
-            description="手取りの年額で入れます。給与は昇給率で毎年増えます。再雇用・年金なども行を分けて入れます"
+            description="手取りの年額で入れます。再雇用や年金は行を分けます"
             deletable={!!target}
             deleteTitle="収入を削除しますか？"
             deleteDescription={`「${target?.name ?? ""}」を計画から外します。`}
@@ -492,7 +492,7 @@ export function ExpenseDialog({
             open={target !== undefined}
             onClose={onClose}
             title={target ? "支出を編集" : "支出を追加"}
-            description="生活費・保険・車など、毎年かかるものを入れます。住まい・子どもの費用はそれぞれの欄で入れます"
+            description="住まいと子どもの費用は、それぞれの欄で入れます"
             deletable={!!target}
             deleteTitle="支出を削除しますか？"
             deleteDescription={`「${target?.name ?? ""}」を計画から外します。`}
@@ -540,7 +540,7 @@ export function ExpenseDialog({
             </div>
             <div className="flex min-w-0 flex-col gap-1">
                 <span className="text-sm">基本生活費をAIで見積もる</span>
-                <span className="text-[11px] text-muted-foreground">住まい・子どもを除く生活費全体の案を、年額の欄に入れます</span>
+                <span className="text-[11px] text-muted-foreground">住まいと子どもを除く生活費の案です</span>
             </div>
             <AiEstimateBox
                 inputs={estimateInputs}
@@ -643,7 +643,7 @@ export function HousingDialog({
             open={target !== undefined}
             onClose={onClose}
             title={target ? "住まいを編集" : "住まいを追加"}
-            description="賃貸は家賃と住む期間、購入は価格・頭金・ローンから、毎年の住居費を計算します"
+            description="毎年の住居費を計算します"
             deletable={!!target}
             deleteTitle="住まいを削除しますか？"
             deleteDescription="この住まいを計画から外します。"
@@ -694,7 +694,7 @@ export function HousingDialog({
                         </Field>
                         <p className="col-span-2 rounded-md bg-muted/50 px-3 py-2 text-xs tabular-nums">
                             {years > 0 && priceYen > downYen
-                                ? `借入 ${formatManYen(priceYen - downYen)}・返済 月 ${(Math.round(annual / 12 / 100) / 100).toLocaleString("ja-JP")}万円（年 ${formatManYen(annual)}）× ${years}年`
+                                ? `借入 ${formatManYen(priceYen - downYen)}　返済 月 ${(Math.round(annual / 12 / 100) / 100).toLocaleString("ja-JP")}万円（年 ${formatManYen(annual)}）× ${years}年`
                                 : "ローンを組まない場合、頭金を除いた残りも購入の年に払います"}
                         </p>
                     </>
@@ -795,7 +795,7 @@ export function ChildDialog({
             open={target !== undefined}
             onClose={onClose}
             title={target ? `子ども（${target.name}）を編集` : "子どもを追加"}
-            description="年額は今の物価での目安（生活費＋教育費）で、物価上昇率で毎年増えます。合わなければ段階ごとに書き換えられます"
+            description="年額は今の物価での目安で、物価上昇率で毎年増えます"
             deletable={!!target}
             deleteTitle="子どもを削除しますか？"
             deleteDescription={`「${target?.name ?? ""}」の生活費・教育費を計画から外します。`}
@@ -975,7 +975,7 @@ export function EventDialog({
             open={target !== undefined}
             onClose={onClose}
             title={target ? "ライフイベントを編集" : "ライフイベントを追加"}
-            description="車の買い替え・退職金・旅行など、その年だけの出入りを入れます（住宅の購入は「住まい」で入れます）"
+            description="住宅の購入は「住まい」で入れます"
             deletable={!!target}
             deleteTitle="ライフイベントを削除しますか？"
             deleteDescription={`「${target?.name ?? ""}」を計画から外します。`}
@@ -1050,7 +1050,7 @@ export function CellDialog({ target, onClose, onSave }: { target: CellTarget | n
             <DialogContent className="sm:max-w-sm">
                 <DialogHeader>
                     <DialogTitle>
-                        {target?.label} ／ {target?.year}年（{target?.age}歳）
+                        {target?.label}<span className="ml-3">{target?.year}年（{target?.age}歳）</span>
                     </DialogTitle>
                     <DialogDescription>この年だけの金額を入れます。空にして保存すると計算値{target ? `（${formatManYen(target.computed)}）` : ""}に戻ります</DialogDescription>
                 </DialogHeader>
@@ -1145,7 +1145,7 @@ export function PastCellDialog({ target, onClose, onSave }: { target: PastTarget
             <DialogContent className="sm:max-w-sm">
                 <DialogHeader>
                     <DialogTitle>
-                        {target?.label} ／ {target?.year}年度（実績）
+                        {target?.label}<span className="ml-3">{target?.year}年度（実績）</span>
                     </DialogTitle>
                     <DialogDescription>
                         {isStart ? `${target?.year}年4月1日時点の残高を入れます。` : `${target?.year}年4月〜${target ? target.year + 1 : ""}年3月の実績だけを入れます。`}{saveEffect}

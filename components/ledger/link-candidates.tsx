@@ -221,7 +221,9 @@ export function CandidatePreviews({
                 >
                     <span className="flex items-baseline justify-between gap-2">
                         <span className="flex min-w-0 items-baseline gap-1.5">
-                            <span className="shrink-0 text-[11px] text-muted-foreground">{c.sources.join("・")}</span>
+                            <span className="flex shrink-0 gap-1.5 text-[11px] text-muted-foreground">
+                                {c.sources.map((source) => <span key={source}>{source}</span>)}
+                            </span>
                             <span className="min-w-0 truncate text-sm font-medium">{c.place ?? "（店名なし）"}</span>
                         </span>
                         <span className="shrink-0 text-sm font-semibold tabular-nums">{formatYen(c.amount)}</span>
@@ -241,7 +243,7 @@ export function CandidatePreviews({
                         <AlertDialogHeader>
                             <AlertDialogTitle>{target.candidates.length === 0 ? "別の支払いとして確定しますか" : "どれでもない、で確定しますか"}</AlertDialogTitle>
                             <AlertDialogDescription>
-                                カード明細「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}・{formatDate(target.date)} を、
+                                {formatDate(target.date)}のカード明細「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}を、
                                 {target.candidates.length === 0 ? "" : "候補のどれにも紐付けず、"}別の支払いとして確定します。確定すると集計に入ります。
                             </AlertDialogDescription>
                         </AlertDialogHeader>
@@ -285,13 +287,13 @@ export function CandidateSheet({
                             <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border" aria-hidden />
                             <SheetTitle className="text-base">紐付け先の内容</SheetTitle>
                             <SheetDescription className="text-xs">
-                                カード明細「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}・{formatDate(target.date)} に紐付けます。
+                                {formatDate(target.date)}のカード明細「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}に紐付けます。
                             </SheetDescription>
                         </div>
                         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3 sm:px-5">
                             <dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-2 text-sm">
                                 <dt className="text-muted-foreground">取り込み元</dt>
-                                <dd>{candidate.sources.join("・")}</dd>
+                                <dd className="flex flex-wrap gap-x-3">{candidate.sources.map((source) => <span key={source}>{source}</span>)}</dd>
                                 <dt className="text-muted-foreground">店名</dt>
                                 <dd>{candidate.place ?? "（店名なし）"}</dd>
                                 <dt className="text-muted-foreground">金額</dt>

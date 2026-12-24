@@ -92,7 +92,6 @@ export function ChatGptSnapshotDialog({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <Label>相談の用途</Label>
-              <span className="text-xs text-muted-foreground">先頭に付く相談文が変わります</span>
             </div>
             <Tabs value={purpose} onValueChange={(value) => setPurpose(value as SnapshotPurpose)}>
               <TabsList className="w-full">
@@ -111,7 +110,6 @@ export function ChatGptSnapshotDialog({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <Label>出力形式</Label>
-              <span className="text-xs text-muted-foreground">コピーされる内容もこの形式です</span>
             </div>
             <Tabs value={format} onValueChange={(value) => setFormat(value as SnapshotFormat)}>
               <TabsList>
@@ -133,10 +131,7 @@ export function ChatGptSnapshotDialog({
           </div>
         </div>
 
-        <DialogFooter className="items-center sm:justify-between">
-          <p className="text-xs text-muted-foreground">
-            コピー後、ChatGPTの入力欄にそのまま貼り付けてください
-          </p>
+        <DialogFooter className="items-center sm:justify-end">
           <Button type="button" onClick={handleCopy}>
             <Copy />
             この内容をコピー

@@ -50,7 +50,7 @@ function AssumptionsPopover() {
       <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] space-y-2 text-xs leading-relaxed">
         <p>扶養親族なしとして計算しています（配偶者控除・扶養控除は非対応）。</p>
         <p>
-          反映する所得控除は、給与所得控除・社会保険料控除・生命保険料控除（一般・介護医療・個人年金）・地震保険料控除・医療費控除・基礎控除・ふるさと納税（寄附金控除）だけです。住宅ローン控除などは反映しません。
+          反映する所得控除は、給与所得控除、社会保険料控除、生命保険料控除（一般、介護医療、個人年金）、地震保険料控除、医療費控除、基礎控除、ふるさと納税（寄附金控除）だけです。住宅ローン控除などは反映しません。
         </p>
         <p>住民税の均等割・森林環境税は全国標準額です。自治体独自の上乗せには対応していません。</p>
       </PopoverContent>
@@ -118,7 +118,7 @@ export function TaxSummaryCard({
               note={
                 filing.kind === "unavailable"
                   ? filing.reason
-                  : `ふるさと納税の寄付も申告した場合の目安。税額${formatNumber(breakdown.incomeTaxAndSurtaxTotal.value)}円・源泉徴収 ${formatNumber(breakdown.incomeTaxWithheldTotal.value)}円`
+                  : `ふるさと納税の寄付も申告した場合の目安。税額${formatNumber(breakdown.incomeTaxAndSurtaxTotal.value)}円、源泉徴収 ${formatNumber(breakdown.incomeTaxWithheldTotal.value)}円`
               }
             />
             <Figure
@@ -139,7 +139,7 @@ export function TaxSummaryCard({
               note={
                 <>
                   寄付済 {formatNumber(quota.donated)}円
-                  {!isQuotaUnavailable && ` / 上限 ${formatNumber(quota.baseLimit)}円`}{" "}
+                  {!isQuotaUnavailable && <span className="ml-2">上限 {formatNumber(quota.baseLimit)}円</span>}{" "}
                   <Link
                     href={`/furusato?year=${year}`}
                     className="whitespace-nowrap text-primary underline underline-offset-2"
@@ -166,7 +166,7 @@ export function TaxSummaryCard({
           : !usesRegisteredIncome
             ? "源泉徴収票または手入力の年収から計算した概算です。"
             : !isUnavailable &&
-              `登録済みの給与${salaryMonths}か月・賞与${data.aggregate.bonusCount}回から計算した概算です。`}{" "}
+              `登録済みの給与${salaryMonths}か月と賞与${data.aggregate.bonusCount}回から計算した概算です。`}{" "}
         <AssumptionsPopover />
       </p>
     </section>

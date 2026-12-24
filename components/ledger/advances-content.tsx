@@ -12,6 +12,7 @@ import { SettlementDialog, type SettlementDraft } from "@/components/ledger/sett
 import { isSettled, type CounterpartyBalance, type DebtItemView, type SettlementItem } from "@/lib/ledger-advances"
 import type { LedgerDebtPageData } from "@/lib/ledger-service"
 import { cn } from "@/lib/utils"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const LEND = "text-teal-700 dark:text-teal-400"
 const OWE = "text-amber-700 dark:text-amber-400"
@@ -68,10 +69,10 @@ export function AdvancesContent({ data }: { data: LedgerDebtPageData }) {
                         </Link>
                     </Button>
                 </div>
-                <h1 className="text-lg font-semibold">立て替え・後払い</h1>
-                <p className="text-xs text-muted-foreground">
-                    立て替えた分は自分の支出に入れず、ここで「貸し」として追います。回収したお金は収入に入れず、受け取った口座の残高だけが増えます。
-                </p>
+                <h1 className="flex items-center gap-1.5 text-lg font-semibold">
+                    立て替え・後払い
+                    <HelpTip>立て替えた分は自分の支出に入れず、「貸し」として追います。回収したお金は収入に入れず、受け取った口座の残高だけが増えます。</HelpTip>
+                </h1>
             </div>
 
             <div className="grid grid-cols-2 gap-2 md:gap-3">
@@ -79,14 +80,14 @@ export function AdvancesContent({ data }: { data: LedgerDebtPageData }) {
                     <CardContent className="flex flex-col gap-0.5 px-3">
                         <span className="text-xs text-muted-foreground">貸し（未回収）</span>
                         <span className={cn("text-lg font-semibold tabular-nums", LEND)}>{formatYen(data.overview.lentTotal)}</span>
-                        <span className="text-xs text-muted-foreground">{data.overview.lentPeople}人・立て替えて、まだ受け取っていない</span>
+                        <span className="text-xs text-muted-foreground">{data.overview.lentPeople}人</span>
                     </CardContent>
                 </Card>
                 <Card className="gap-1 py-3">
                     <CardContent className="flex flex-col gap-0.5 px-3">
                         <span className="text-xs text-muted-foreground">借り（未払い）</span>
                         <span className={cn("text-lg font-semibold tabular-nums", OWE)}>{formatYen(data.overview.borrowedTotal)}</span>
-                        <span className="text-xs text-muted-foreground">{data.overview.borrowedPeople}人・払ってもらって、まだ返していない</span>
+                        <span className="text-xs text-muted-foreground">{data.overview.borrowedPeople}人</span>
                     </CardContent>
                 </Card>
             </div>
@@ -226,7 +227,7 @@ function ItemRow({ item, label }: { item: DebtItemView; label: string }) {
         <div className="grid grid-cols-[4.5em_minmax(0,1fr)_auto] items-center gap-2 py-1.5">
             <span className="text-muted-foreground">{formatDayHeading(item.date)}</span>
             <span className="truncate">
-                <span className="text-muted-foreground">{label} · </span>
+                <span className="mr-2 text-muted-foreground">{label}</span>
                 {item.title}
             </span>
             <span className="flex flex-col items-end tabular-nums">

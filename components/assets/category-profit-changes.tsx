@@ -32,7 +32,7 @@ function ChangeCells({ changes }: { changes: ProfitChanges }) {
 }
 
 /**
- * アセット別の損益増減（1日前比・7日前比・30日前比。#1879）。投資資産のサマリーで「損益額推移」を押したときに開く。
+ * 資産別の損益増減（1日前比・7日前比・30日前比。#1879）。投資資産のサマリーで「損益額推移」を押したときに開く。
  * 行を足すと最下段の合計（＝損益額推移）に一致する（`buildCategoryProfitRows`）。
  */
 export function CategoryProfitChanges({ id, rows, total }: { id?: string; rows: CategoryProfitRow[]; total: ProfitChanges }) {
@@ -41,17 +41,17 @@ export function CategoryProfitChanges({ id, rows, total }: { id?: string; rows: 
     return (
         <div id={id} className="border-t">
             <div className="flex items-baseline justify-between gap-2 px-3 pt-2.5 pb-1 md:px-6 md:pt-4">
-                <span className="text-sm font-bold md:text-base">アセット別の損益増減</span>
-                <span className="text-[10px] text-muted-foreground md:text-xs">単位：円・入出金を除く</span>
+                <span className="text-sm font-bold md:text-base">資産別の損益増減</span>
+                <span className="text-[10px] text-muted-foreground md:text-xs"><span className="mr-2">単位：円</span>入出金を除く</span>
             </div>
             <div className={`${GRID} border-b py-1 pl-3 pr-2 text-[10px] text-muted-foreground md:pl-6 md:pr-5 md:text-xs`}>
-                <span>アセット</span>
+                <span>資産</span>
                 <span className="px-1 text-right">1日前比</span>
                 <span className="px-1 text-right">7日前比</span>
                 <span className="px-1 text-right">30日前比</span>
             </div>
             {rows.length === 0 ? (
-                <p className="border-b px-3 py-3 text-xs text-muted-foreground md:px-6">表示できるアセットがありません</p>
+                <p className="border-b px-3 py-3 text-xs text-muted-foreground md:px-6">表示できる資産がありません</p>
             ) : (
                 rows.map((row) => {
                     const name = (

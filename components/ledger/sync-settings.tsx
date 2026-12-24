@@ -19,6 +19,7 @@ import {
     type LedgerActionResult,
 } from "@/app/actions/ledger"
 import type { LedgerSyncStatusView, ReviewItemView } from "@/lib/ledger-sources/review-service"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const STATUS_LABELS: Record<string, string> = {
     SUCCESS: "成功",
@@ -88,10 +89,14 @@ export function SyncSettings({
         <div className="flex flex-col gap-4">
             <Card>
                 <CardHeader>
-                    <CardTitle>Zaimからの取り込み</CardTitle>
-                    <CardDescription>
-                        AIDEが巡回したZaimの明細（当月と前月ぶん）を、毎日 1:02・7:02・13:02・19:02・23:02 に取り込みます。取り込んだ明細は取得範囲を過ぎても家計簿に残ります。Zaimで見当たらなくなった明細は消さずに、下の「要対応」に出します。続けて、スマートレシート・Amazonの明細（直近60日）をレシート・メールの一覧へ取り込みます。
-                    </CardDescription>
+                    <CardTitle className="flex items-center gap-1.5">
+                        Zaimからの取り込み
+                        <HelpTip>
+                            当月と前月ぶんのZaimの明細を、毎日 1:02、7:02、13:02、19:02、23:02 に取り込みます。
+                            取り込んだ明細はその後も家計簿に残ります。Zaimで見当たらなくなった明細は消さずに、下の「要対応」に出します。
+                            続けて、スマートレシートとAmazonの明細（直近60日）をレシート・メールの一覧へ取り込みます。
+                        </HelpTip>
+                    </CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
                     <div className="flex flex-wrap items-end gap-2">
@@ -143,7 +148,7 @@ export function SyncSettings({
                     href="/ledger/zaim-review"
                     className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                 >
-                    <span>レシート・メールとの結び付けを確認するカード明細が {sync.matches.length}件 あります（確認するまで集計に入れていません）</span>
+                    <span>レシート・メールとの紐付けを確認するカード明細が {sync.matches.length}件 あります（確認するまで集計に入れていません）</span>
                     <span className="shrink-0 text-xs">確認する ›</span>
                 </Link>
             )}
@@ -152,7 +157,7 @@ export function SyncSettings({
                 <CardHeader>
                     <CardTitle>要対応 {sync.review.length > 0 && <Badge className="ml-1">{sync.review.length}</Badge>}</CardTitle>
                     <CardDescription>
-                        Zaim側で変わった項目を家計簿で手直ししていた明細と、Zaimで見当たらなくなった明細です。見当たらない明細は、確認するまで集計に含めています。
+                        見当たらない明細は、確認するまで集計に含めています。
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col">
@@ -189,7 +194,7 @@ function ReviewRow({
             {item.state === "CHANGED" ? (
                 <>
                     <p className="text-xs text-muted-foreground">
-                        Zaim側で「{item.pendingLabels.join("・")}」が変わりました。Zaimの今の値: {item.sourceSummary}
+                        Zaim側で「{item.pendingLabels.join("、")}」が変わりました。Zaimの今の値: {item.sourceSummary}
                     </p>
                     <div className="flex flex-wrap gap-2">
                         <Button size="sm" variant="outline" disabled={disabled} onClick={() => run(key, () => resolveChangedRecordAction(item.recordId, "source"), "Zaimの値にしました")}>

@@ -15,9 +15,9 @@ import type { PayrollChartMode } from "@/lib/payroll/combined";
 import type { BonusDTO, ItemDTO, SalaryDTO } from "@/lib/payroll/types";
 
 const CHART_TITLES: Record<PayrollChartMode, string> = {
-  salary: "支給額の推移（給与・月別）",
-  bonus: "支給額の推移（賞与・月別）",
-  yearly: "支給額の推移（給与と賞与の合算・年別）",
+  salary: "支給額の推移（給与の月別）",
+  bonus: "支給額の推移（賞与の月別）",
+  yearly: "支給額の推移（給与と賞与の年別合算）",
 };
 
 // 給与・賞与の統合ページの本体（Issue #1182。明細ラボの salaries-client.tsx から移管した #714 を統合）
@@ -64,7 +64,7 @@ export function SalariesContent({
       <PayrollTimeline salaries={salaries} bonuses={bonuses} items={items} />
 
       <p className="text-xs text-muted-foreground">
-        給与・賞与の登録は、資産の評価額や家計簿（Zaim）の取引には反映されません。
+        ここの登録は、資産の評価額や家計簿には反映されません。
       </p>
     </div>
   );

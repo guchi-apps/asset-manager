@@ -717,7 +717,7 @@ export function TaxCalculationDetail({
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
-        行を押すと計算式を確認でき、実際の書類と違う金額を直せます。
+        行を押すと計算式の確認と金額の修正ができます。
       </p>
       <ul className="divide-y">
         {(showAll ? fields : mainFields).map((meta) => {

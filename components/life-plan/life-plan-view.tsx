@@ -7,7 +7,7 @@ import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceDot, ReferenceL
 
 import { saveLifePlan } from "@/app/actions/life-plan"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
     CellDialog,
     PastCellDialog,
@@ -54,6 +54,7 @@ import {
 } from "@/lib/life-plan"
 import type { LifePlanActuals, LifePlanPageData } from "@/lib/life-plan-service"
 import { cn } from "@/lib/utils"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const INCOME_COLOR = "#16a34a"
 const EXPENSE_COLOR = "#f97316"
@@ -135,12 +136,12 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { paylo
                     <span className={cn((p.資産残高 ?? 0) < 0 && "text-destructive")}>{formatManYen(p.資産残高 ?? 0)}</span>
                 </div>
             )}
-            {p.events.length > 0 && <div className="mt-1 text-muted-foreground">{p.events.join("・")}</div>}
+            {p.events.length > 0 && <div className="mt-1 flex flex-col text-muted-foreground">{p.events.map((event, i) => <span key={i}>{event}</span>)}</div>}
         </div>
     )
 }
 
-function Kpi({ label, value, sub, warn }: { label: string; value: string; sub?: string; warn?: boolean }) {
+function Kpi({ label, value, sub, warn }: { label: string; value: React.ReactNode; sub?: string; warn?: boolean }) {
     return (
         <Card className="gap-1 py-3">
             <CardContent className="flex flex-col px-4">
@@ -169,8 +170,10 @@ function SectionCard({
         <Card className={cn("min-w-0 gap-2 py-4", className)}>
             <CardHeader className="flex flex-row items-start justify-between gap-2 px-4">
                 <div className="flex min-w-0 flex-col gap-1">
-                    <CardTitle className="text-sm">{title}</CardTitle>
-                    {description && <CardDescription>{description}</CardDescription>}
+                    <CardTitle className="flex items-center gap-1.5 text-sm">
+                        {title}
+                        {description && <HelpTip>{description}</HelpTip>}
+                    </CardTitle>
                 </div>
                 {action}
             </CardHeader>
@@ -471,7 +474,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     )}
                     <Kpi
                         label="前提"
-                        value={`利回り ${plan.returnRate}%・物価 ${plan.inflationRate}%`}
+                        value={<span className="flex flex-wrap gap-x-3"><span>利回り {plan.returnRate}%</span><span>物価 {plan.inflationRate}%</span></span>}
                         sub={`${currentAge}歳〜${plan.endAge}歳`}
                     />
                 </div>
@@ -502,7 +505,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
                 {sim ? (
-                    <SectionCard title="生涯の収支と資産残高" description="上段の線は年度末（3月末）の資産、下段の棒は年度ごとの収入・支出（イベント込み）。薄い色の棒は今年度より前の実績。● はイベントのある年" className={cn(panelHidden("table"))}>
+                    <SectionCard title="生涯の収支と資産残高" description="上の線は年度末（3月末）の資産、下の棒は年度ごとの収入と支出。薄い棒は実績、● はイベントのある年です" className={cn(panelHidden("table"))}>
                         {chartData.length > 0 ? (
                             <div>
                                 <div className="flex">
@@ -668,7 +671,6 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
 
                 <SectionCard
                     title="住まい"
-                    description="賃貸の期間と家賃、購入とローンを順に並べます"
                     className={cn("scroll-mt-4", inputHidden("housing"))}
                     action={<AddButton label="住まい" onClick={() => setHousingTarget(null)} />}
                 >
@@ -694,8 +696,10 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                                               {h.fromAge}歳〜<Sub>購入</Sub>
                                           </>,
                                           <>
-                                              {formatManYen(h.price)}・頭金{formatManYen(h.downPayment)}
-                                              <Sub>{h.loanYears > 0 ? `${h.loanYears}年・金利${h.loanRate}%・諸費用${h.costRate}%` : `ローンなし・諸費用${h.costRate}%`}</Sub>
+                                              {formatManYen(h.price)}
+                                              <Sub>頭金{formatManYen(h.downPayment)}</Sub>
+                                              <Sub>{h.loanYears > 0 ? `${h.loanYears}年 金利${h.loanRate}%` : "ローンなし"}</Sub>
+                                              <Sub>諸費用{h.costRate}%</Sub>
                                           </>,
                                           <>
                                               {h.loanYears > 0 ? `返済${formatManYen(annualLoanPayment(h.price - h.downPayment, h.loanRate, h.loanYears))}` : "—"}
@@ -707,7 +711,7 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                     {actualSplit.housing != null && (
                         <p className="mt-2 text-[11px] text-muted-foreground">
                             直近12か月の家計簿の住居費: 年 {formatManYen(actualSplit.housing)}
-                            {housingCategoryNames.length > 0 ? `（${housingCategoryNames.join("・")}）` : "（名前に「住」を含むカテゴリが見つかりません）"}
+                            {housingCategoryNames.length > 0 ? `（${housingCategoryNames.join("、")}）` : "（名前に「住」を含むカテゴリが見つかりません）"}
                         </p>
                     )}
                 </SectionCard>
@@ -793,7 +797,6 @@ export function LifePlanView({ data }: { data: LifePlanPageData }) {
                             </div>
                         ))}
                     </dl>
-                    <p className="mt-2 text-[11px] text-muted-foreground">生年・退職年齢はリバランスの投資プロフィールと共通です</p>
                 </SectionCard>
             </div>
 
@@ -886,24 +889,23 @@ function ActualCard({
         { label: "住居費", actual: actualSplit.housing, planned: first?.housing ?? null },
         { label: "年間の貯蓄額", actual: actualSaving, planned: first ? first.income - first.living - first.housing : null },
     ]
-    const tile = (label: string, value: number, sub: string, negative = false) => (
+    const tile = (label: string, value: number, sub: React.ReactNode, negative = false) => (
         <div className="min-w-0 rounded-md bg-muted/50 px-2.5 py-2">
             <div className="text-[11px] text-muted-foreground">{label}</div>
             <div className={cn("font-bold tabular-nums", negative && value !== 0 && "text-destructive")}>{negative && value !== 0 ? `−${formatManYen(value)}` : formatManYen(value)}</div>
-            <div className="truncate text-[10.5px] text-muted-foreground">{sub}</div>
+            <div className="flex flex-wrap gap-x-2 text-[10.5px] text-muted-foreground">{sub}</div>
         </div>
     )
     return (
         <SectionCard
             title="現状（実績）"
-            description="いまの残高と、家計簿の直近12か月"
             className={className}
         >
             {b ? (
                 <div className="grid grid-cols-2 gap-2">
                     {tile("金融資産（投資）", b.investment, "投資資産の評価額")}
-                    {tile("現金・預金", b.cash, `生活資金${formatManYen(b.living)}・貯蓄${formatManYen(b.savings)}・防衛費${formatManYen(b.emergency)}`)}
-                    {tile("負債", b.liabilities, `カード${formatManYen(b.creditCard)}・借入${formatManYen(b.debt)}`, true)}
+                    {tile("現金・預金", b.cash, <><span>生活資金{formatManYen(b.living)}</span><span>貯蓄{formatManYen(b.savings)}</span><span>防衛費{formatManYen(b.emergency)}</span></>)}
+                    {tile("負債", b.liabilities, <><span>カード{formatManYen(b.creditCard)}</span><span>借入{formatManYen(b.debt)}</span></>, true)}
                     {tile("年間の貯蓄額（実績）", actualSaving ?? 0, actualSaving != null ? "収入−支出（家計簿）" : "家計簿の取引がありません")}
                     <div className="col-span-2 rounded-md bg-primary/10 px-2.5 py-2">
                         <div className="text-[11px] text-muted-foreground">純資産（試算の起点）</div>
@@ -935,8 +937,11 @@ function ActualCard({
                 </tbody>
             </table>
             <p className="mt-1.5 text-[11px] text-muted-foreground">
-                差は計画−実績。住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("・")}」` : "名前に「住」を含むカテゴリ（該当なし）"}
-                を数え、生活費は特別な支出・住居費を除いた通常の支出です（キャッシュフロー表の実績列の支出は、家計簿と同じく特別な支出を含みます）{actualMonths}
+                差は計画−実績です{" "}
+                <HelpTip>
+                住居費は家計簿の{housingCategoryNames.length > 0 ? `「${housingCategoryNames.join("」「")}」` : "名前に「住」を含むカテゴリ（該当なし）"}
+                を数え、生活費は特別な支出・住居費を除いた通常の支出です（キャッシュフロー表の実績列の支出は、特別な支出を含みます）{actualMonths}
+                </HelpTip>
             </p>
         </SectionCard>
     )
@@ -1126,7 +1131,7 @@ function CashflowTable({
         past.every((p) => ledger(p) == null) ? null : (
         <tr className="text-[11px] text-muted-foreground">
             <th scope="row" className={cn(stick, "bg-blue-50 px-2 py-0.5 font-normal dark:bg-blue-950/40")}>
-                └ {label}／差額
+                └ {label}の差額
             </th>
             {past.map((p) => {
                 const l = ledger(p)
@@ -1155,7 +1160,7 @@ function CashflowTable({
     return (
         <SectionCard
             title="キャッシュフロー表"
-            description="単位：万円。年度は4月〜翌3月で、期末は3月末です。項目名を押すと項目の編集、数値を押すとその年度だけの金額を変えられます（手入力した値はオレンジ色）。灰色の「実績」の列は家計簿と資産の記録から自動で入り、押すと過去の年度の実績を入力できます（実績の支出は特別な支出を含みます）。年度の「確定」を押すと、表示中の値を手入力の値として固定します。左右にスクロールすると最後の年度まで続きます"
+            description="単位は万円、年度は4月〜翌3月です。項目名を押すと項目を、数値を押すとその年度だけの金額を変えられます（手入力はオレンジ色）。灰色の「実績」の列は家計簿と資産の記録から自動で入ります（支出は特別な支出を含みます）。年度の「確定」を押すと、表示中の値を固定します。"
             className={className}
             action={
                 <Button variant="outline" size="sm" className="h-7 shrink-0 px-2 text-xs max-md:hidden" onClick={onDownload}>
@@ -1235,7 +1240,7 @@ function CashflowTable({
                                 {pastCells("イベント")}
                                 {rows.map((r, i) => (
                                     <td key={r.age} className={cn("px-2 py-1 text-right text-[11px] text-violet-700 dark:text-violet-300", colClass(r.age, i))}>
-                                        {r.events.join("・")}
+                                        {r.events.map((event, i) => <span key={i} className="block">{event}</span>)}
                                     </td>
                                 ))}
                             </tr>

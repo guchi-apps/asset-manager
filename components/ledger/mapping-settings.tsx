@@ -18,6 +18,7 @@ import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
 import { sourceCategoryLabel } from "@/lib/ledger-sources/mapping"
 import { formatYen } from "@/components/ledger/format"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const UNSET = "unset"
 const INFO = "info"
@@ -78,10 +79,14 @@ export function MappingSettings({
             <Card>
                 <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="flex flex-col gap-1">
-                        <CardTitle>口座名の対応</CardTitle>
-                        <CardDescription>
-                            Zaimの口座名を、家計簿の口座へ対応付けます。スマートレシート・Amazonのような連携サービスは「情報源」にすると取引にしません（支払いはカード明細で数えます）。確定拠出年金のように取引が無くZaimに残高だけがある口座は「残高のみ」として並ぶので、要るものだけ口座を作ってください。
-                        </CardDescription>
+                        <CardTitle className="flex items-center gap-1.5">
+                            口座名の対応
+                            <HelpTip>
+                                スマートレシートやAmazonのような連携サービスは「情報源」にすると取引にしません（支払いはカード明細で数えます）。
+                                Zaimに残高だけがある口座は「残高のみ」として並ぶので、要るものだけ口座を作ってください。
+                            </HelpTip>
+                        </CardTitle>
+                        <CardDescription>Zaimの口座名を、家計簿の口座へ対応付けます。</CardDescription>
                     </div>
                     {unmappedNames.length > 0 && (
                         <Button
@@ -118,9 +123,16 @@ export function MappingSettings({
                                 <div className="flex min-w-0 flex-1 flex-col">
                                     <span className="truncate text-sm">{row.externalName}</span>
                                     <span className="text-xs text-muted-foreground">
-                                        {row.balanceOnly
-                                            ? `取引なし・Zaimの残高 ${formatYen(row.balanceAmount ?? 0)}`
-                                            : `取引 ${row.entryCount}件${row.lastEntryDate ? `・最終 ${row.lastEntryDate.replaceAll("-", "/")}` : ""}`}
+                                        {row.balanceOnly ? (
+                                            <>
+                                                <span className="mr-3">取引なし</span>Zaimの残高 {formatYen(row.balanceAmount ?? 0)}
+                                            </>
+                                        ) : (
+                                            <>
+                                                <span className="mr-3">取引 {row.entryCount}件</span>
+                                                {row.lastEntryDate && `最終 ${row.lastEntryDate.replaceAll("-", "/")}`}
+                                            </>
+                                        )}
                                     </span>
                                 </div>
                                 {row.balanceOnly && row.target === null ? (
@@ -181,9 +193,12 @@ export function MappingSettings({
 
             <Card>
                 <CardHeader>
-                    <CardTitle>カテゴリ名の対応</CardTitle>
+                    <CardTitle className="flex items-center gap-1.5">
+                        カテゴリ名の対応
+                        <HelpTip>内訳ごとの対応が無ければ、同じカテゴリの「内訳を問わない」対応を使います。手で分類した品目は変えません。</HelpTip>
+                    </CardTitle>
                     <CardDescription>
-                        Zaimのカテゴリ・内訳を、家計簿のカテゴリへ対応付けます。内訳ごとの対応が無ければ、同じカテゴリの「内訳を問わない」対応を使います。手で分類した品目は変えません。
+                        Zaimのカテゴリを、家計簿のカテゴリへ対応付けます。
                         {unmappedCategoryCount > 0 && ` 未対応 ${unmappedCategoryCount}件。`}
                     </CardDescription>
                 </CardHeader>
@@ -201,7 +216,8 @@ export function MappingSettings({
                                         {sourceCategoryLabel(row.externalCategory, row.externalGenre || null)}
                                     </span>
                                     <span className="text-xs text-muted-foreground">
-                                        品目 {row.lineCount}件{inherited ? "・カテゴリだけの対応を使用中" : ""}
+                                        <span className="mr-3">品目 {row.lineCount}件</span>
+                                        {inherited && "カテゴリだけの対応を使用中"}
                                     </span>
                                 </div>
                                 {row.resolvedCategoryId === null && (

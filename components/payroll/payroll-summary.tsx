@@ -40,7 +40,7 @@ export function PayrollSummary({ salaries, bonuses }: { salaries: SalaryDTO[]; b
                 icon={<Gift className="size-4" />}
                 label={`${year}年 賞与の支給額`}
                 value={bonusGross}
-                note={`${yearBonuses.length}回 ・ 手取り ${bonusNet.toLocaleString()}円`}
+                note={`${yearBonuses.length}回（手取り ${bonusNet.toLocaleString()}円）`}
             />
         </div>
     )

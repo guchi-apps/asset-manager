@@ -24,6 +24,12 @@ import { TONE_BADGE_CLASS, TONE_ICON, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from 
  * まだ一度も動いていないジョブもカードを出す。「動いて何もしなかった」のか
  * 「そもそもまだ動いていない」のかは原因がまったく違うため、区別できるようにする。
  */
+/** 保存値の `AIDEの巡回 <ISO8601>`（`lib/ledger-zaim-review.ts` が解析する形式）は変えず、表示だけ言い換える */
+function displaySourceLabel(label: string): string {
+    const fetchedAt = label.match(/^AIDEの巡回 (\S+)$/)?.[1]
+    return fetchedAt ? `Zaimの読み取り ${formatDataFetchTimestamp(fetchedAt)}` : label
+}
+
 export function RunSummaryCard({
     job,
     run,
@@ -65,7 +71,7 @@ export function RunSummaryCard({
                     <div className="text-sm font-semibold">{title}</div>
                     <div className="mt-0.5 text-xs tabular-nums text-muted-foreground">
                         {formatDataFetchTimestamp(run.startedAt)} 実行
-                        {run.targetDay && ` · 対象日 ${formatRecordDay(run.targetDay)}`}
+                        {run.targetDay && <span className="ml-3">対象日 {formatRecordDay(run.targetDay)}</span>}
                     </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-1">
@@ -112,7 +118,7 @@ export function RunSummaryCard({
             {(trigger || run.sourceLabel || run.message || failedItems.length > 0) && (
                 <div className="space-y-1 border-t pt-2.5 text-xs text-muted-foreground">
                     {trigger && <p>{trigger.note}</p>}
-                    {run.sourceLabel && <p className="tabular-nums">{run.sourceLabel}</p>}
+                    {run.sourceLabel && <p className="tabular-nums">{displaySourceLabel(run.sourceLabel)}</p>}
                     {run.message && <p>{run.message}</p>}
                     {failedItems.map((item) => (
                         <p key={item.id} className="flex items-start gap-1.5">

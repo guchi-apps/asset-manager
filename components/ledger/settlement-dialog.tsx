@@ -148,7 +148,8 @@ export function SettlementDialog({
                         </div>
                         {!editing && remaining != null && (
                             <p className="text-center text-xs text-muted-foreground">
-                                残り {formatYen(remaining)}・一部だけ{collect ? "受け取った" : "払った"}ときは金額を書き換えます
+                                <span className="mr-3">残り {formatYen(remaining)}</span>
+                                一部だけ{collect ? "受け取った" : "払った"}ときは金額を書き換えます
                             </p>
                         )}
                         <div className="flex flex-col divide-y overflow-hidden rounded-xl border">

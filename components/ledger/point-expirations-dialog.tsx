@@ -21,7 +21,7 @@ export function PointExpirationsDialog({ point, onOpenChange }: { point: ZaimPoi
 
     const body = !hasPointExpirations(shown) ? (
         <p className="border-t pt-3 text-sm text-muted-foreground">
-            有効期限の内訳はまだ取得できていません。Zaimに期限が表示されていないか、次回の巡回で取得される場合があります。
+            有効期限の内訳はまだ取得できていません。Zaimに期限が表示されていないか、次回の読み取りで取得される場合があります。
         </p>
     ) : (
         <>
@@ -55,7 +55,7 @@ export function PointExpirationsDialog({ point, onOpenChange }: { point: ZaimPoi
         </>
     )
     const title = shown.name
-    const description = `残高 ${formatPointAmount(shown)} ・ 有効期限別`
+    const description = `残高 ${formatPointAmount(shown)} の有効期限ごとの内訳`
 
     if (isMobile) {
         return (

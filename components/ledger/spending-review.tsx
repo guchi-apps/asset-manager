@@ -11,6 +11,7 @@ import { formatYen } from "@/components/ledger/format"
 import { HOUSEHOLD_PROFILES, HOUSEHOLD_STATS_YEAR } from "@/lib/household-stats"
 import type { ReviewRow, ReviewStatus, SpendingReview as Review } from "@/lib/spending-review"
 import { cn } from "@/lib/utils"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const STATUS: Record<ReviewStatus, { label: string; tag: string; bar: string; diff: string }> = {
     high: { label: "多め", tag: "bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300", bar: "bg-orange-600", diff: "text-red-700 dark:text-red-400" },
@@ -133,7 +134,7 @@ function Total({ review, children }: { review: Review; children: React.ReactNode
     return (
         <Card className="gap-2 py-4">
             <CardContent className="flex flex-col gap-2 px-4">
-                <p className="text-xs text-muted-foreground">締まった{review.months}か月の月平均（特別な支出・会社関係を除く）</p>
+                <p className="text-xs text-muted-foreground">締まった{review.months}か月の月平均（特別な支出と会社関係を除く）</p>
                 <p className="text-3xl font-extrabold tabular-nums">{formatYen(review.total)}</p>
                 <p className="text-xs text-muted-foreground">
                     世帯の平均 {formatYen(review.averageTotal)} より{" "}
@@ -231,9 +232,12 @@ function Comparison({ review, onSelect }: { review: Review; onSelect: (topKey: s
                     </span>
                 </div>
                 <p className="pt-1 text-[11px] text-muted-foreground">
-                    出典：総務省統計局「家計調査」{HOUSEHOLD_STATS_YEAR}年平均。税金・社会保険料・保険料は比べません。
-                    {review.unmatched > 0 && `比べていない支出が月${formatYen(review.unmatched)}あります。`}
-                    費目の対応は下の「カテゴリの設定」で変えられます。
+                    出典：総務省統計局「家計調査」{HOUSEHOLD_STATS_YEAR}年平均{" "}
+                    <HelpTip>
+                        税金・社会保険料・保険料は比べません。
+                        {review.unmatched > 0 && `比べていない支出が月${formatYen(review.unmatched)}あります。`}
+                        費目の対応は下の「カテゴリの設定」で変えられます。
+                    </HelpTip>
                 </p>
             </CardContent>
         </Card>

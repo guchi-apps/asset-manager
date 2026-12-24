@@ -25,6 +25,7 @@ import type { MatchReviewView, StatementCandidatesView } from "@/lib/ledger-rece
 import type { EntryFormOptions, LedgerEntryView } from "@/lib/ledger-service"
 import { findNewEntryIds } from "@/lib/ledger-zaim-review"
 import type { ZaimReviewEntryView } from "@/lib/ledger-zaim-review"
+import { HelpTip } from "@/components/ui/help-tip"
 
 type ListRow = { kind: "entry"; entry: ZaimReviewEntryView; date: string } | { kind: "target"; target: LinkTarget; date: string }
 
@@ -52,7 +53,7 @@ function formatTime(iso: string): string {
 /** 「Zaimから取り直す」（#1668）の進み具合。AIDEへの依頼 → AIDEがZaimを読み直す（1〜3分）→ このアプリへ取り込む */
 type RefetchPhase = "requesting" | "reading" | "importing"
 const REFETCH_STEPS: { phase: RefetchPhase; label: string }[] = [
-    { phase: "requesting", label: "AIDEへ依頼する" },
+    { phase: "requesting", label: "読み取りを依頼する" },
     { phase: "reading", label: "Zaimの明細を読み直す" },
     { phase: "importing", label: "このアプリへ取り込む" },
 ]
@@ -217,7 +218,7 @@ export function ZaimReview({
             while (job.success && job.status === "running") {
                 if (!mounted.current) return
                 if (Date.now() - startedAt > REFETCH_TIMEOUT_MS) {
-                    toast.error("Zaimからの取り直しに時間がかかっています。しばらくしてから「巡回済みを取り込む」を押してください")
+                    toast.error("Zaimからの取り直しに時間がかかっています。しばらくしてから「読み取り済みを取り込む」を押してください")
                     return
                 }
                 await new Promise((resolve) => setTimeout(resolve, REFETCH_POLL_MS))
@@ -257,7 +258,7 @@ export function ZaimReview({
             <header className="flex items-center justify-between gap-2">
                 <h1 className="text-sm font-semibold">Zaim新着の確認</h1>
                 {/* 画面の読み直しだけ（#1668）。Zaim・AIDEへは通信しないので、同期のボタンとは分けて小さく置く */}
-                <Button variant="outline" size="sm" onClick={() => router.refresh()} title="この画面を読み直します（Zaim・AIDEへは通信しません）">
+                <Button variant="outline" size="sm" onClick={() => router.refresh()} title="この画面を読み直します（Zaimへは通信しません）">
                     <RefreshCw />再表示
                 </Button>
             </header>
@@ -265,18 +266,20 @@ export function ZaimReview({
                 <section aria-label="Zaimとの同期" className="flex flex-col gap-3 rounded-xl border bg-card p-3">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0">
-                            <p className="text-sm font-semibold">巡回済みを取り込む</p>
-                            <p className="text-xs text-muted-foreground">AIDEが1日5回（0:30・6:30・12:30・18:30・22:30ごろ）Zaimを読んだ内容を取り込みます。数秒で終わります。</p>
+                            <p className="flex items-center gap-1.5 text-sm font-semibold">
+                                読み取り済みを取り込む
+                                <HelpTip>1日5回（0:30、6:30、12:30、18:30、22:30ごろ）Zaimを読み取った内容を取り込みます。数秒で終わります。</HelpTip>
+                            </p>
                         </div>
                         <Button variant="outline" size="sm" className="w-full shrink-0 sm:w-auto" disabled={syncing} onClick={() => void fetchLatest()}>
                             {fetching ? <Loader2 className="animate-spin" /> : <Download />}
-                            {fetching ? "取り込み中…" : "巡回済みを取り込む"}
+                            {fetching ? "取り込み中…" : "読み取り済みを取り込む"}
                         </Button>
                     </div>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0">
                             <p className="text-sm font-semibold">Zaimから取り直す</p>
-                            <p className="text-xs text-muted-foreground">巡回を待たずに、AIDEがいまZaimの明細を読み直してから取り込みます。1〜3分かかります。巡回後にZaimへ入った明細も反映されます。</p>
+                            <p className="text-xs text-muted-foreground">いまZaimを読み直してから取り込みます。1〜3分かかります。</p>
                         </div>
                         <Button size="sm" className="w-full shrink-0 sm:w-auto" disabled={syncing} onClick={() => void refetchFromZaim()}>
                             {refetch ? <Loader2 className="animate-spin" /> : <CloudDownload />}
@@ -314,9 +317,13 @@ export function ZaimReview({
             )}
             <BulkLinkBanner matches={matches} onChanged={() => router.refresh()} />
             <p className="text-xs text-muted-foreground">
-                Zaimから新しく取り込まれた明細と、スマートレシート・Amazonから家計簿へ登録した明細です。チェックして「確認済み」にすると、この一覧から消えます（集計は変わりません）。行をタップすると詳細が開きます。
-                {linkCount > 0 && `紐付け候補のあるカード明細が${linkCount}件あります。候補を押すと内容を確かめて紐付けられます（「集計前」は紐付けるか「違う」で外し切るまで集計に入れていません）。`}
-                {rows.some((r) => r.kind === "target") && "リンクのアイコンの行は紐付け候補だけの明細で、確認済みにする対象ではありません。"}
+                「確認済み」にすると一覧から消えます（集計は変わりません）。{" "}
+                <HelpTip>
+                    Zaimから新しく取り込まれた明細と、スマートレシートやAmazonから家計簿へ登録した明細が並びます。
+                    {linkCount > 0 && "紐付け候補を押すと内容を確かめて紐付けられます。「集計前」は、紐付けるか「違う」で外し切るまで集計に入れません。"}
+                    {rows.some((r) => r.kind === "target") && "リンクのアイコンの行は紐付け候補だけの明細で、確認済みにする対象ではありません。"}
+                </HelpTip>
+                {linkCount > 0 && <span className="ml-2">紐付け候補のあるカード明細が{linkCount}件あります</span>}
             </p>
             {rows.length === 0 ? (
                 <Card>
@@ -340,7 +347,7 @@ export function ZaimReview({
                                                 <span className="text-base font-semibold tabular-nums">{formatYen(t.amount)}</span>
                                                 <span className="truncate text-xs text-muted-foreground">{t.accountName ?? "口座不明"}</span>
                                             </span>
-                                            <span className="truncate text-xs text-muted-foreground">カード明細 · {t.title ?? "（店名なし）"}</span>
+                                            <span className="truncate text-xs text-muted-foreground"><span className="mr-2">カード明細</span>{t.title ?? "（店名なし）"}</span>
                                             <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground/70">
                                                 {t.held && (
                                                     <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[11px]">
@@ -384,7 +391,8 @@ export function ZaimReview({
                                             <span className="truncate text-xs text-muted-foreground">{e.accountLabel ?? "口座未定"}</span>
                                         </span>
                                         <span className="truncate text-xs text-muted-foreground">
-                                            {e.kind === "TRANSFER" ? e.title : `${e.categoryText ?? "未分類"} · ${e.title}`}
+                                            {e.kind !== "TRANSFER" && <span className="mr-3">{e.categoryText ?? "未分類"}</span>}
+                                            {e.title}
                                         </span>
                                         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground/70">
                                             <span className={`rounded px-1 font-semibold ${KIND_BADGE[e.kind] ?? "bg-muted text-muted-foreground"}`}>{KIND_LABEL[e.kind] ?? e.kind}</span>
@@ -434,7 +442,7 @@ export function ZaimReview({
                                 {detail.linkedSources.length > 0 && (
                                     <>
                                         <dt className="text-muted-foreground">取り込み元</dt>
-                                        <dd>{detail.linkedSources.join("・")}</dd>
+                                        <dd>{detail.linkedSources.join("、")}</dd>
                                     </>
                                 )}
                                 {detail.kind !== "TRANSFER" && (

@@ -299,10 +299,10 @@ function LedgerContentInner({
 
             <TabsContent value="categories" className="flex flex-col gap-4">
                 <CategoryTrend active={tab === "categories"} refreshKey={data.categories} onOpenEntry={openEntryById} />
-                <AccordionSection title="カテゴリの設定" summary="カテゴリの追加・編集・並び替え・AI提案">
+                <AccordionSection title="カテゴリの設定" summary="追加、編集、並び替え、AI提案">
                     <CategorySettings categories={data.categories} onChanged={refresh} />
                 </AccordionSection>
-                <AccordionSection title="ルールの設定" summary="品目・場所からカテゴリを自動で付けるルール">
+                <AccordionSection title="ルールの設定" summary="カテゴリを自動で付けるルール">
                     <RuleSettings overview={rules} categories={data.categories} accounts={visibleAccounts} onChanged={refresh} />
                 </AccordionSection>
             </TabsContent>
@@ -375,12 +375,12 @@ function DebtBanner({ data }: { data: LedgerPageData }) {
                 <span className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
                     {d.lentTotal > 0 && (
                         <span>
-                            貸し（未回収）<span className="font-semibold tabular-nums text-teal-700 dark:text-teal-400">{formatYen(d.lentTotal)}</span>・{d.lentPeople}人
+                            貸し（未回収）<span className="font-semibold tabular-nums text-teal-700 dark:text-teal-400">{formatYen(d.lentTotal)}</span><span className="ml-2">{d.lentPeople}人</span>
                         </span>
                     )}
                     {d.borrowedTotal > 0 && (
                         <span>
-                            借り（未払い）<span className="font-semibold tabular-nums text-amber-700 dark:text-amber-400">{formatYen(d.borrowedTotal)}</span>・{d.borrowedPeople}人
+                            借り（未払い）<span className="font-semibold tabular-nums text-amber-700 dark:text-amber-400">{formatYen(d.borrowedTotal)}</span><span className="ml-2">{d.borrowedPeople}人</span>
                         </span>
                     )}
                 </span>

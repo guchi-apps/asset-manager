@@ -23,12 +23,12 @@ import {
 } from "@/app/actions/zaim"
 
 /**
- * Zaimの保有銘柄のうち、どのアセットにも対応付いていないものをまとめて登録する（#1726）。
+ * Zaimの保有銘柄のうち、どの資産にも対応付いていないものをまとめて登録する（#1726）。
  *
  * 残高一覧の一括登録（`ZaimBulkRegisterDialog`）の銘柄版。`口座名/銘柄名` をそのまま
  * Zaim表示名に入れるので、翌晩から自動で評価額が入る。
  *
- * - 証券口座の合計をアセットとして持っている口座の銘柄は選べない（二重計上になる。理由を行に出す）
+ * - 証券口座の合計を資産として持っている口座の銘柄は選べない（二重計上になる。理由を行に出す）
  * - 同じ口座の同名銘柄（旧NISA・新NISAなど）は合計で1件にまとめてある
  */
 type RowState = ZaimHoldingCandidate & { selected: boolean }
@@ -107,7 +107,7 @@ export function ZaimHoldingRegisterDialog({
                 toast.error(result.error)
                 return
             }
-            toast.success(`${result.created}件の銘柄をアセットとして登録しました`, {
+            toast.success(`${result.created}件の銘柄を資産として登録しました`, {
                 description:
                     result.skipped.length > 0
                         ? `${result.skipped.length}件は登録済みか登録できない状態のため見送りました`
@@ -124,9 +124,9 @@ export function ZaimHoldingRegisterDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-[640px]">
                 <DialogHeader>
-                    <DialogTitle>Zaimの保有銘柄からアセットを登録</DialogTitle>
+                    <DialogTitle>Zaimの保有銘柄から資産を登録</DialogTitle>
                     <DialogDescription>
-                        どのアセットにも対応付いていない銘柄です。チェックした銘柄をアセットとして作り、
+                        どの資産にも対応付いていない銘柄です。チェックした銘柄を資産として作り、
                         「口座名/銘柄名」をZaim表示名に設定します。いまの評価額も記録します。
                     </DialogDescription>
                 </DialogHeader>
@@ -140,7 +140,7 @@ export function ZaimHoldingRegisterDialog({
                     <p className="py-6 text-sm text-muted-foreground">{error}</p>
                 ) : rows.length === 0 ? (
                     <p className="py-6 text-sm text-muted-foreground">
-                        Zaimの保有銘柄はすべてアセットに対応付いています。
+                        Zaimの保有銘柄はすべて資産に対応付いています。
                     </p>
                 ) : (
                     <>
@@ -167,7 +167,7 @@ export function ZaimHoldingRegisterDialog({
 
                         <p className="text-[11px] leading-relaxed text-muted-foreground">
                             同じ口座の同名銘柄（旧NISA・新NISAなど）は合計で1件にしています。分けて持つなら、登録後に
-                            「Zaim対応付け設定」で同じ表示名をもう1つのアセットにも付けます。取得原価は登録後に資産詳細の
+                            「Zaim対応付け設定」で同じ表示名をもう1つの資産にも付けます。取得原価は登録後に資産詳細の
                             「入金・投資」で記録してください。
                         </p>
                     </>
@@ -231,15 +231,15 @@ function HoldingRow({
                 </p>
                 {blocked && (
                     <p className="mt-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
-                        口座の合計をアセット「{row.accountTotalCategory}」で反映しているため登録できません（二重に数えます）。
-                        銘柄ごとに管理するなら、先に「Zaim対応付け設定」でそのアセットを自動取得から外し、資産詳細で
+                        口座の合計を資産「{row.accountTotalCategory}」で反映しているため登録できません（二重に数えます）。
+                        銘柄ごとに管理するなら、先に「Zaim対応付け設定」でその資産を自動取得から外し、資産詳細で
                         評価額を0円にします（外しただけでは最後の値のまま残り、銘柄と二重に数えます）。
                     </p>
                 )}
                 {!blocked && row.sameNameCategory && (
                     <p className="mt-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
-                        同じ名前のアセット「{row.sameNameCategory}」があります。手で作ってあるなら、登録せずに
-                        「Zaim対応付け設定」でそのアセットに表示名を貼り付けます。
+                        同じ名前の資産「{row.sameNameCategory}」があります。手で作ってあるなら、登録せずに
+                        「Zaim対応付け設定」でその資産に表示名を貼り付けます。
                     </p>
                 )}
             </div>

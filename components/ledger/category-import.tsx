@@ -93,9 +93,10 @@ export function useCategoryImport({ onChanged }: { onChanged: () => void }) {
                                 <dd className="text-right tabular-nums">{preview.creates.length}件</dd>
                                 <dt>既にあるカテゴリ（作らない）</dt>
                                 <dd className="text-right tabular-nums">{preview.existingCount}件</dd>
-                                <dt>書く対応（新規・変更）</dt>
+                                <dt>書く対応</dt>
                                 <dd className="text-right tabular-nums">
-                                    {preview.mappings.filter((m) => m.status === "new").length}・{preview.mappings.filter((m) => m.status === "changed").length}件
+                                    <span className="mr-3">新規 {preview.mappings.filter((m) => m.status === "new").length}件</span>
+                                    変更 {preview.mappings.filter((m) => m.status === "changed").length}件
                                 </dd>
                                 <dt>未分類の品目のうち分類される見込み</dt>
                                 <dd className="text-right tabular-nums">{preview.classifiableLines}件</dd>

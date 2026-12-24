@@ -149,8 +149,8 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
             console.error("取得元（AIDE）の読み出しに失敗しました", error)
             sourceError =
                 error instanceof ZaimAideError
-                    ? `取得元（AIDE）から受け取れません: ${error.message}`
-                    : "取得元（AIDE）から受け取れませんでした"
+                    ? `取得元から受け取れません: ${error.message}`
+                    : "取得元から受け取れませんでした"
         }
     }
 

@@ -76,7 +76,7 @@ export function ValuationAlertBanner({ alert, thresholds, onDismiss }: Valuation
                 <div className="min-w-0">
                     <p className="text-sm font-semibold tracking-tight">評価額が大きく動きました</p>
                     <p className="text-[11px] tabular-nums text-muted-foreground">
-                        {alert.date} の記録時点 · 直近の記録との差
+                        <span className="mr-3">{alert.date} の記録時点</span>直近の記録との差
                     </p>
                 </div>
                 <button

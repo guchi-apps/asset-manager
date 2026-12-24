@@ -17,6 +17,7 @@ import {
     undoImportBatchAction,
 } from "@/app/actions/ledger"
 import type { CsvPreview, ImportBatchView, OffsettingAdjustmentCandidate } from "@/lib/ledger-sources/csv-service"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * Zaim CSVからの移行（Issue #820）。ファイルを選ぶ → 下見 → 取り込む。取り込みは単位ごとに取り消せる。
@@ -124,11 +125,12 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
     return (
         <Card>
             <CardHeader>
-                <CardTitle>ZaimのCSVから移行</CardTitle>
+                <CardTitle className="flex items-center gap-1.5">
+                    ZaimのCSVから移行
+                    <HelpTip>Zaimの「家計簿のデータをダウンロード」で書き出したCSVを使います。品目ごとの行と、カテゴリ・集計の設定はそのまま残ります。</HelpTip>
+                </CardTitle>
                 <CardDescription>
-                    Zaimの「家計簿のデータをダウンロード」で書き出したCSVを取り込みます。
-                    {startDate ? `${formatDate(startDate)} より前の行だけを取り込みます（それ以降は継続取得から取ります）。` : "先に上で「取り込みを始める日」を保存してください。"}
-                    品目ごとの行と、カテゴリ・集計の設定をそのまま残します。
+                    {startDate ? `${formatDate(startDate)} より前の行だけを取り込みます。` : "先に上で「取り込みを始める日」を保存してください。"}
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4 text-sm">
@@ -160,8 +162,11 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
                                 </p>
                                 <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-xs">
                                     <dt>取り込む取引</dt>
-                                    <dd className="text-right tabular-nums">
-                                        支出 {preview.entries.expense}・収入 {preview.entries.income}・振替 {preview.entries.transfer}・残高調整 {preview.entries.adjustment}
+                                    <dd className="flex flex-wrap justify-end gap-x-3 tabular-nums">
+                                        <span>支出 {preview.entries.expense}</span>
+                                        <span>収入 {preview.entries.income}</span>
+                                        <span>振替 {preview.entries.transfer}</span>
+                                        <span>残高調整 {preview.entries.adjustment}</span>
                                     </dd>
                                     <dt>集計に含める支出の合計</dt>
                                     <dd className="text-right tabular-nums">{formatYen(preview.expenseTotal)}</dd>
@@ -200,9 +205,9 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
                                 )}
                                 {(preview.unmappedAccounts.length > 0 || preview.unmappedCategoryPairs > 0) && (
                                     <p className="text-xs text-muted-foreground">
-                                        対応がまだ決まっていない口座名 {preview.unmappedAccounts.length}件
+                                        対応が未定の口座名が{preview.unmappedAccounts.length}件
                                         {preview.unmappedAccounts.length > 0 && `（${preview.unmappedAccounts.slice(0, 5).join("、")}${preview.unmappedAccounts.length > 5 ? " ほか" : ""}）`}
-                                        ・カテゴリ {preview.unmappedCategoryPairs}組。取り込んだあと、下の「口座名の対応」「カテゴリ名の対応」で決めると、まとめて付け直します。
+                                        、カテゴリが{preview.unmappedCategoryPairs}組あります。取り込んだあと、下の「口座名の対応」「カテゴリ名の対応」で決めると、まとめて付け直します。
                                     </p>
                                 )}
                                 {preview.problems.length > 0 && (
@@ -229,9 +234,10 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
                             <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 last:border-b-0">
                                 <div className="flex min-w-0 flex-col">
                                     <span className="truncate">{b.fileName}</span>
-                                    <span className="text-xs text-muted-foreground">
-                                        {new Date(b.createdAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}・取引 {b.entryCount}件・
-                                        {formatDate(b.cutoffDate)} より前
+                                    <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                                        <span>{new Date(b.createdAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</span>
+                                        <span>取引 {b.entryCount}件</span>
+                                        <span>{formatDate(b.cutoffDate)} より前</span>
                                     </span>
                                 </div>
                                 {confirmUndo === b.id ? (
@@ -257,7 +263,7 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
 
                 <div className="flex flex-col gap-2 border-t pt-3">
                     <span className="text-xs text-muted-foreground">
-                        取り込み済みの残高調整のうち、同じ日・同じ口座・同額で増減が逆のもの（差し引きゼロで残高は変わりません）を探して削除できます。
+                        同じ日・同じ口座・同額で増減が逆の残高調整を探して削除します（残高は変わりません）。
                     </span>
                     <div>
                         <Button size="sm" variant="outline" disabled={busy !== null} onClick={findPairs}>
@@ -283,10 +289,10 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
                                                 }}
                                             />
                                             <span className="min-w-0 flex-1 truncate">
-                                                {formatDate(c.date)}・{c.accountName}
+                                                <span className="mr-3">{formatDate(c.date)}</span>{c.accountName}
                                             </span>
                                             <span className="tabular-nums text-muted-foreground">
-                                                +{formatYen(c.amount)} / −{formatYen(c.amount)}
+                                                <span className="mr-2">+{formatYen(c.amount)}</span>−{formatYen(c.amount)}
                                             </span>
                                         </label>
                                     </li>

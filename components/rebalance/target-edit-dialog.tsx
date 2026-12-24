@@ -37,6 +37,7 @@ import {
     type OptionKey,
 } from "@/lib/rebalance-consistency"
 import { formatAmount, formatRatio } from "@/components/rebalance/format"
+import { HelpTip } from "@/components/ui/help-tip"
 
 interface TargetEditDialogProps {
     open: boolean
@@ -58,7 +59,7 @@ interface TargetEditDialogProps {
 
 /**
  * ダイアログの動き方（#405）。
- * - category: カテゴリ別。タグ別の目標との照合を出す
+ * - category: カテゴリ別。分類ごとの目標との照合を出す
  * - derived: タグ軸で、カテゴリ別の目標がある。値はカテゴリ別から算出し、変えるとカテゴリ別を比例調整する
  * - tag: タグ軸で、カテゴリ別の目標が無い。他のタグ軸の目標と両立する範囲で保存できる
  */
@@ -138,7 +139,7 @@ export function TargetEditDialog({
     const targetRows = editableRows.filter((row) => !row.isUnassigned && !isExcluded(row))
     const excludedRows = editableRows.filter((row) => isExcluded(row))
     const excludedValue = excludedRows.reduce((acc, row) => acc + row.currentValue, 0)
-    /** 算出モードの未分類。タグ未設定のカテゴリの目標なので、この軸では動かせない */
+    /** 算出モードの未分類。分類未設定のカテゴリの目標なので、この分類では動かせない */
     const fixedUnassigned = mode === "derived"
         ? editableRows.find((row) => row.isUnassigned && !row.isExcluded)?.targetRatio ?? 0
         : 0
@@ -240,7 +241,7 @@ export function TargetEditDialog({
     }, [mode, tagGroupId, isAllEmpty, hasInvalid, isSumValid, values, excluded, categories, tagGroups, targets])
     const incompatible = compatibility != null && !compatibility.compatible
 
-    // ---- カテゴリ別: タグ別の目標との照合 ----
+    // ---- カテゴリ別: 分類ごとの目標との照合 ----
     const groupsWithTagTargets = React.useMemo(
         () => (mode === "category" ? tagGroups.filter((g) => hasTagTargets(targets, g.id)) : []),
         [mode, tagGroups, targets],
@@ -324,12 +325,12 @@ export function TargetEditDialog({
         setAll(entries)
     }
 
-    /** タグ別の目標をすべて満たすカテゴリ配分を、現在の評価額に近い形で入れる（#405） */
+    /** 分類ごとの目標をすべて満たすカテゴリ配分を、現在の評価額に近い形で入れる（#405） */
     const applyTagTargets = () => {
         const excludedIds = new Set(excludedRows.map((row) => row.id).filter((id): id is number => id != null))
         const fitted = fitCategoryTargetsToTagTargets({ categories, tagGroups, targets, excludedCategoryIds: excludedIds })
         if (!fitted) {
-            toast.error("タグ別の目標同士が両立しないため、配分を作れません")
+            toast.error("分類ごとの目標同士が両立しないため、配分を作れません")
             return
         }
         const byId = new Map(fitted.map((f) => [f.categoryId, f.ratio]))
@@ -392,10 +393,10 @@ export function TargetEditDialog({
     }
 
     const description = mode === "derived"
-        ? `${axisLabel}の目標です。カテゴリ別の目標を選択肢ごとに足し合わせた値が入っています。ここで変えて保存すると、その選択肢に属するカテゴリの目標を比例配分で調整します。除外はカテゴリ別の設定がそのまま効きます。`
+        ? "ここで変えて保存すると、各カテゴリの目標を比例配分で調整します。"
         : mode === "tag"
-            ? `${axisLabel}の目標です。合計を100%にすると保存できます（すべて空にすると目標を削除します）。「除外」を押した項目はリバランスの計算から外れ、構成比の母数からも差し引きます。他のタグ軸に目標があるときは、それと両立する範囲だけ保存できます。`
-            : `${axisLabel}の目標です。合計を100%にすると保存できます（すべて空にすると目標を削除します）。「除外」を押した項目はリバランスの計算から外れ、構成比の母数からも差し引きます。`
+            ? "合計を100%にすると保存できます。他の分類の目標と両立する範囲だけ保存できます。"
+            : "合計を100%にすると保存できます。"
 
     const gridClass = mode === "derived"
         ? "grid grid-cols-[1fr_84px] items-center gap-2 sm:grid-cols-[1fr_84px_64px]"
@@ -407,8 +408,8 @@ export function TargetEditDialog({
         if (row.isUnassigned) {
             const names = (d?.parts ?? []).map((p) => categoryById.get(p.categoryId)?.name).filter(Boolean)
             return names.length
-                ? `タグ未設定のカテゴリ（${names.join("・")}）の目標。この軸では変えられません`
-                : "タグ未設定の資産。この軸では目標を持てません"
+                ? `分類未設定のカテゴリ（${names.join("、")}）の目標。この分類では変えられません`
+                : "分類未設定の資産。この分類では目標を持てません"
         }
         if (!d || d.excluded) return null
         const parts = d.parts
@@ -448,7 +449,8 @@ export function TargetEditDialog({
                         {initialValues
                             ? `AIが提案した${axisLabel}の配分を入れています。見直してから保存してください。`
                             : ""}
-                        {description}
+                        {description}{" "}
+                        <HelpTip>すべて空にすると目標を削除します。「除外」を押した項目は、リバランスの計算と構成比の合計から外れます。</HelpTip>
                     </DialogDescription>
                 </DialogHeader>
 
@@ -517,7 +519,7 @@ export function TargetEditDialog({
                                                 title={
                                                     isExcluded(row)
                                                         ? "リバランスの計算に戻す"
-                                                        : "リバランスの計算から外す（母数からも差し引く）"
+                                                        : "リバランスの計算から外す（合計からも差し引く）"
                                                 }
                                                 className={`h-8 rounded-full px-0 text-[10px] ${isExcluded(row) ? "bg-muted text-foreground" : "text-muted-foreground"}`}
                                             >
@@ -528,7 +530,7 @@ export function TargetEditDialog({
                                     {hint && (
                                         <p className={`-mt-1 pl-4 text-[10px] tabular-nums ${row.isUnassigned ? "text-muted-foreground" : "text-indigo-600 dark:text-indigo-300"}`}>
                                             {hint}
-                                            <span className="text-muted-foreground sm:hidden"> ・ 現在 {formatRatio(row.currentRatio)}%</span>
+                                            <span className="ml-2 text-muted-foreground sm:hidden">現在 {formatRatio(row.currentRatio)}%</span>
                                         </p>
                                     )}
                                     {bound && (
@@ -597,7 +599,7 @@ export function TargetEditDialog({
                                     className="h-7 border-indigo-500/35 text-[10px] text-indigo-600 dark:text-indigo-300"
                                     onClick={applyTagTargets}
                                 >
-                                    タグ別の目標に合わせて配分
+                                    分類ごとの目標に合わせて配分
                                 </Button>
                             )}
                         </div>
@@ -605,8 +607,8 @@ export function TargetEditDialog({
                         {comparison && (
                             <div className="mt-1 overflow-hidden rounded-md border text-[11px]">
                                 <div className="flex items-center gap-2 bg-muted px-2.5 py-1.5 text-[10px] font-bold text-muted-foreground">
-                                    タグ別の目標との照合
-                                    <span className="ml-auto font-semibold">この内容 ／ 保存済みの目標</span>
+                                    分類ごとの目標との照合
+                                    <span className="ml-auto font-semibold">この内容（保存済み）</span>
                                 </div>
                                 {comparison.groups.map((g) => (
                                     <React.Fragment key={g.id}>
@@ -660,7 +662,7 @@ export function TargetEditDialog({
                         )}
                         {excludedRows.length > 0 && mode !== "derived" && (
                             <span className="text-muted-foreground">
-                                ／ 除外 {excludedRows.length}件（{formatAmount(excludedValue)}円）
+                                除外 {excludedRows.length}件（{formatAmount(excludedValue)}円）
                             </span>
                         )}
                     </div>
@@ -669,19 +671,19 @@ export function TargetEditDialog({
                         <div className="rounded-md bg-red-500/10 px-2.5 py-2 text-[11px]">
                             <b className="text-red-500">
                                 {compatibility?.conflictingGroups.length
-                                    ? `${compatibility.conflictingGroups.map((n) => `「${n}」`).join("・")}の目標と同時には満たせません。`
-                                    : "他のタグ軸の目標と同時には満たせません。"}
+                                    ? `${compatibility.conflictingGroups.map((n) => `「${n}」`).join("")}の目標と同時には満たせません。`
+                                    : "他の分類の目標と同時には満たせません。"}
                             </b>{" "}
-                            この軸の値を範囲に収めるか、相手の軸の目標を見直してください。
+                            この分類の値を範囲に収めるか、相手の分類の目標を見直してください。
                         </div>
                     )}
 
                     {mismatchCount > 0 && (
                         <div className="rounded-md bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed">
                             <b className="text-amber-600 dark:text-amber-400">
-                                {mismatchGroupNames.join("・")}別の目標と{mismatchCount}件合っていません。
+                                {mismatchGroupNames.join("、")}別の目標と{mismatchCount}件合っていません。
                             </b>{" "}
-                            「タグ別の目標に合わせて配分」で揃えるか、このまま保存してタグ別の目標をこの内容から算出した値に置き換えます。{" "}
+                            「分類ごとの目標に合わせて配分」で揃えるか、このまま保存して分類ごとの目標をこの内容から算出した値に置き換えます。{" "}
                             <button
                                 type="button"
                                 className="font-bold text-sky-600 underline underline-offset-2 disabled:opacity-50 dark:text-sky-400"

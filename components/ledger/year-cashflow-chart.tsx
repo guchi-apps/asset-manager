@@ -67,7 +67,7 @@ export function YearCashflowChart({ months }: { months: SummaryMonth[] }) {
                     const cum = cumulative[i]
                     return (
                         <g key={m.start}>
-                            <title>{`${m.label} 収入 ${formatYen(m.income)} / 支出 ${formatYen(m.expense)} / 投資 ${formatYen(m.toSavings)}${cum === null ? "" : ` / 収支の累積 ${formatYen(cum)}`}`}</title>
+                            <title>{`${m.label}\n収入 ${formatYen(m.income)}\n支出 ${formatYen(m.expense)}\n投資 ${formatYen(m.toSavings)}${cum === null ? "" : `\n収支の累積 ${formatYen(cum)}`}`}</title>
                             {m.future ? (
                                 <rect x={cx - barWidth} y={BASE - 3} width={barWidth * 2 + 2} height={3} rx={1.5} className="fill-muted" />
                             ) : (

@@ -214,7 +214,12 @@ export function TaxYearSection({
           </TaxDisclosure>
           <TaxDisclosure
             title="控除の入力"
-            summary={`生命保険料 ${formatYen(premiumTotal)}・ふるさと納税 ${formatYen(donationSummary.total + (amounts.furusatoNozei ?? 0))}`}
+            summary={
+              <span className="flex flex-wrap justify-end gap-x-3">
+                <span>生命保険料 {formatYen(premiumTotal)}</span>
+                <span>ふるさと納税 {formatYen(donationSummary.total + (amounts.furusatoNozei ?? 0))}</span>
+              </span>
+            }
             badge={hasUnsavedDeductions && <Badge variant="secondary">未保存</Badge>}
             {...disclosureProps("deductions")}
           >

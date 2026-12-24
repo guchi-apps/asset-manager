@@ -107,8 +107,10 @@ function TrendTooltip({ active, payload, mode }: { active?: boolean; payload?: {
             </div>
             <div className="hidden justify-between gap-4 text-muted-foreground sm:flex">
                 <span>収入に対して</span>
-                <span>
-                    投資{percent(p.投資, p.収入)}・支出{percent(p.支出, p.収入)}・残り{percent(p.remain, p.収入)}
+                <span className="flex gap-3">
+                    <span>投資 {percent(p.投資, p.収入)}</span>
+                    <span>支出 {percent(p.支出, p.収入)}</span>
+                    <span>残り {percent(p.remain, p.収入)}</span>
                 </span>
             </div>
             {mode === "excluded" && (
@@ -187,7 +189,8 @@ function HouseholdAnalysisBody({ data }: { data: HouseholdAnalysis }) {
                         <span className="text-xs text-muted-foreground tabular-nums">
                             {formatDate(data.period.start)}〜{formatDate(data.period.end)}
                             <span className="hidden sm:inline">
-                                {isYear && data.ongoing ? "（進行中）" : ""}・{data.mode === "payday" ? "給料日区切り" : "暦月"}
+                                {isYear && data.ongoing ? "（進行中）" : ""}
+                                <span className="ml-2">{data.mode === "payday" ? "給料日区切り" : "暦月"}</span>
                             </span>
                         </span>
                     </div>
@@ -270,7 +273,7 @@ function HouseholdAnalysisBody({ data }: { data: HouseholdAnalysis }) {
                                         s.adjustmentDecrease > 0 ? `−${formatYen(s.adjustmentDecrease)}` : null,
                                     ]
                                         .filter(Boolean)
-                                        .join(" / ")}
+                                        .join("　")}
                                 </dd>
                             </>
                         )}
@@ -284,7 +287,8 @@ function HouseholdAnalysisBody({ data }: { data: HouseholdAnalysis }) {
                             <>
                                 <dt className="text-muted-foreground">除いた会社関係</dt>
                                 <dd className="text-right text-muted-foreground tabular-nums">
-                                    支出 {formatYen(s.workExpense)}・収入 {formatYen(s.workIncome)}
+                                    <span className="mr-3">支出 {formatYen(s.workExpense)}</span>
+                                    <span>収入 {formatYen(s.workIncome)}</span>
                                 </dd>
                             </>
                         )}
@@ -307,7 +311,7 @@ function HouseholdAnalysisBody({ data }: { data: HouseholdAnalysis }) {
                 <CardHeader className="px-4">
                     <CardTitle className="text-sm">{isYear ? "推移（5年）" : "推移（12期間）"}</CardTitle>
                     <CardDescription>
-                        左が収入、右が投資（証券口座への振替）の上に支出を重ねた棒。
+                        左が収入、右が投資と支出の棒。
                         {mode === "normal" ? "支出は特別な支出を除く" : mode === "special" ? "支出は特別な支出を含む" : "支出・収入に集計外も含む"}
                     </CardDescription>
                     <div className="flex w-fit rounded-md border p-0.5 text-xs" role="group" aria-label="推移の集計の範囲">
@@ -469,7 +473,7 @@ function CategoryDrilldown({
                                                                 <span className="min-w-0 truncate">
                                                                     {formatDate(line.date).slice(5)} {line.name}
                                                                     {line.place && line.place !== line.name ? `（${line.place}）` : ""}
-                                                                    {line.special ? "・特別" : ""}
+                                                                    {line.special && <span className="ml-2">特別</span>}
                                                                 </span>
                                                                 <span className="shrink-0 tabular-nums">{formatYen(line.amount)}</span>
                                                             </div>

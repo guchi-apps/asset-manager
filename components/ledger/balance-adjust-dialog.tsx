@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { setAccountBalanceAction } from "@/app/actions/ledger"
 import { isPointAccount, pointBalanceOf } from "@/lib/ledger-points"
 import type { LedgerAccountView } from "@/lib/ledger-service"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * 口座の残高を手で直す（Issue #1032）。その日の終わりの実際の残高を入れると、今の計算との差額を
@@ -84,7 +85,8 @@ export function BalanceAdjustDialog({
                 <DialogHeader>
                     <DialogTitle>{account ? `${account.name} の残高を直す` : "残高を直す"}</DialogTitle>
                     <DialogDescription>
-                        その日の終わりの実際の残高を入れてください。今の計算との差額を残高調整の取引として記録します（収支には含めません）。
+                        その日の終わりの実際の残高を入れてください。{" "}
+                        <HelpTip>今の計算との差額を、残高調整の取引として記録します（収支には含めません）。</HelpTip>
                     </DialogDescription>
                 </DialogHeader>
                 <form className="flex flex-col gap-4" onSubmit={handleSubmit}>

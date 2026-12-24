@@ -105,6 +105,7 @@ import { RewardProgressBar } from "@/components/ledger/reward-progress"
 import { cn } from "@/lib/utils"
 import { PointExpirationsDialog } from "@/components/ledger/point-expirations-dialog"
 import { PointSettingDialog } from "@/components/ledger/point-setting-dialog"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const NONE = "none"
 
@@ -636,7 +637,7 @@ export function AccountSettings({
                 {visibleAccounts.length > 0 && sorting && (
                     <>
                         <p className="text-xs text-muted-foreground">
-                            握り手をドラッグして、グループの並びと、グループの中の口座の並びを変えます。離すと自動で保存します。グループをまたぐ移動は、グループの「編集」から。
+                            ドラッグして並び替えます <HelpTip>離すと自動で保存します。別のグループへ移すときは、グループの「編集」を使います。</HelpTip>
                         </p>
                         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
                             <SortableContext items={sections.filter((s) => s.name !== null).map((s) => `g:${s.name}`)} strategy={verticalListSortingStrategy}>
@@ -664,7 +665,7 @@ export function AccountSettings({
                                             <section key="__none" className="flex flex-col gap-2">
                                                 <div className="flex items-baseline gap-2 border-b pb-1">
                                                     <h3 className="text-sm font-semibold">{title}</h3>
-                                                    <span className="text-xs text-muted-foreground">{section.ids.length}口座（グループの並びは変えられません）</span>
+                                                    <span className="text-xs text-muted-foreground">{section.ids.length}口座</span>
                                                 </div>
                                                 {list}
                                             </section>
@@ -722,7 +723,7 @@ export function AccountSettings({
                             <h3 className="text-sm font-semibold">ポイント</h3>
                             <span className="text-xs text-muted-foreground">円の合計には含めません</span>
                         </div>
-                        {sorting && <p className="text-xs text-muted-foreground">握り手をドラッグして、ポイントの並びを変えます。離すと自動で保存します。</p>}
+                        {sorting && <p className="text-xs text-muted-foreground">ドラッグして並び替えます</p>}
                         {sorting ? (
                             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handlePointDragEnd}>
                                 <SortableContext items={pointItems.map((item) => item.key)} strategy={rectSortingStrategy}>
@@ -955,7 +956,7 @@ function AccountGroupDialog({
             <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
                 <DialogHeader>
                     <DialogTitle>{from === null ? "グループを作成" : "グループを編集"}</DialogTitle>
-                    <DialogDescription>グループ名と、入れる口座を選びます。ほかのグループの口座を選ぶと、そこから移ります。</DialogDescription>
+                    <DialogDescription>ほかのグループの口座を選ぶと、そこから移ります。</DialogDescription>
                 </DialogHeader>
                 <form className="flex flex-col gap-4" onSubmit={submit}>
                     <div className="flex flex-col gap-1.5">
@@ -1206,7 +1207,10 @@ function AccountFormDialog({
                         <Input id="account-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={191} required />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="account-short-name">短縮名（任意）</Label>
+                        <div className="flex items-center gap-1.5">
+                            <Label htmlFor="account-short-name">短縮名（任意）</Label>
+                            <HelpTip>明細の一覧で長い口座名の代わりに出します。空なら口座名を省略します。</HelpTip>
+                        </div>
                         <Input
                             id="account-short-name"
                             value={shortName}
@@ -1214,7 +1218,6 @@ function AccountFormDialog({
                             maxLength={SHORT_NAME_MAX}
                             placeholder="例: 三井住友"
                         />
-                        <p className="text-xs text-muted-foreground">明細の一覧で、長い口座名の代わりに出します。空なら口座名を省略して出します</p>
                     </div>
                     <AccountColorField
                         accountId={account?.id ?? null}
@@ -1271,7 +1274,10 @@ function AccountFormDialog({
                         {purposeError && <span className="text-xs text-destructive">{purposeError}</span>}
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <Label id="account-sync-label">反映のしかた</Label>
+                        <div className="flex items-center gap-1.5">
+                            <Label id="account-sync-label">反映のしかた</Label>
+                            <HelpTip>自動反映の口座では、レシート・メールで登録した取引は明細が届くまで「反映待ち」になります。カード・銀行は自動反映、現金・PayPayは手動が目安です。</HelpTip>
+                        </div>
                         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-labelledby="account-sync-label">
                             {([true, false] as const).map((auto) => {
                                 const text = ACCOUNT_SYNC_LABELS[auto ? "auto" : "manual"]
@@ -1297,9 +1303,6 @@ function AccountFormDialog({
                                 )
                             })}
                         </div>
-                        <span className="text-xs text-muted-foreground">
-                            自動反映の口座では、レシート・メールで登録した取引は明細が届くまで「反映待ち」になります。カード・銀行は自動反映、現金・PayPayは手動が目安です
-                        </span>
                     </div>
                     {kind === "CARD" && (
                         <CardRewardFields
@@ -1342,7 +1345,7 @@ function AccountFormDialog({
                             if (!account && kind === "SECURITIES" && purpose === NONE && next.length > 0) setPurpose("INVESTMENT")
                         }}
                     />
-                    <FormAccordion title="初期残高の基準日" summary={openingDate ? `${openingDate}・${formatYen(Number(openingBalance) || 0)}` : undefined}>
+                    <FormAccordion title="初期残高の基準日" summary={openingDate ? <><span className="mr-2">{openingDate}</span>{formatYen(Number(openingBalance) || 0)}</> : undefined}>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div className="flex min-w-0 flex-col gap-1.5">
                                 <Label htmlFor="account-opening-date">初期残高の基準日</Label>
@@ -1550,10 +1553,13 @@ function AssetCategoryLinkField({
                     })}
                 </div>
             )}
-            <span className="text-xs text-muted-foreground">
-                証券口座なら銘柄ごとのカテゴリ、銀行なら預金のカテゴリを選びます。親カテゴリを選ぶと子も含みます。用途の判定と、
-                初期残高の候補（投資資産画面の評価額から出す）に使います。同じお金のカテゴリがあるなら選んでください（選ばないと家計簿の残高と二重に数えます）。カードなど当てはまるカテゴリが無ければ選ばなくて構いません
-            </span>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                同じお金のカテゴリがあれば選んでください
+                <HelpTip>
+                    証券口座は銘柄ごと、銀行は預金のカテゴリを選びます。親カテゴリを選ぶと子も含みます。
+                    選ばないと家計簿の残高と二重に数えます。用途の判定と初期残高の候補にも使います。
+                </HelpTip>
+            </div>
         </FormAccordion>
     )
 }
@@ -1816,7 +1822,10 @@ function AccountColorField({
     const shown = accountDotColor(accountId, color)
     return (
         <div className="flex flex-col gap-2">
-            <Label>一覧での色</Label>
+            <div className="flex items-center gap-1.5">
+                <Label>一覧での色</Label>
+                <HelpTip>明細の一覧で口座名の左に出す点の色です。選ばなければ自動で決まります。</HelpTip>
+            </div>
             <div className="grid grid-cols-6 gap-2 sm:grid-cols-12" role="radiogroup" aria-label="一覧での色">
                 {ACCOUNT_COLOR_PRESETS.map((preset) => (
                     <button
@@ -1851,7 +1860,6 @@ function AccountColorField({
                     自動に戻す
                 </Button>
             </div>
-            <p className="text-xs text-muted-foreground">明細の一覧で口座名の左に出す点の色です。選ばなければ自動で決まります</p>
             <div className="flex items-center justify-between rounded-md border px-3 py-2 text-xs">
                 <span className="text-muted-foreground">一覧での見え方</span>
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -1888,7 +1896,7 @@ function CardRewardFields({
     onBenefit: (value: string) => void
 }) {
     return (
-        <FormAccordion title="カード特典の集計" summary={enabled && startMonth !== NONE ? `${startMonth}月${startDay}日起点・目標${formatYen(Number(target) || 0)}` : undefined}>
+        <FormAccordion title="カード特典の集計" summary={enabled && startMonth !== NONE ? <><span className="mr-2">{startMonth}月{startDay}日起点</span>目標{formatYen(Number(target) || 0)}</> : undefined}>
             <div className="flex items-center gap-2">
                 <Checkbox
                     id="account-reward-enabled"
@@ -1898,7 +1906,8 @@ function CardRewardFields({
                         if (v === true && startMonth === NONE) onStartMonth(String(Number(new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" }).slice(5, 7))))
                     }}
                 />
-                <Label htmlFor="account-reward-enabled">年間の利用額を集計する（三井住友カードの「年間100万円で1万ポイント」、ANA JCBカードの「年間100万円で5,000マイル」など）</Label>
+                <Label htmlFor="account-reward-enabled">年間の利用額を集計する</Label>
+                <HelpTip>三井住友カードの「年間100万円で1万ポイント」や、ANA JCBカードの「年間100万円で5,000マイル」などに使います。</HelpTip>
             </div>
             {enabled && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1941,9 +1950,14 @@ function CardRewardFields({
                     </div>
                 </div>
             )}
-            <span className="text-xs text-muted-foreground">
-                起点月・起点日から12か月を1年度として（ANA JCBカードは12月16日〜翌12月15日）、確定した支出の合計を数えます。電子マネーへのチャージ・年会費・つみたて投資などは、店名・品目・カテゴリから自動で対象外にします（取引ごとに手で切り替えられます）。条件はカードの種類で変わることがあります
-            </span>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                集計の数え方
+                <HelpTip>
+                    起点から12か月を1年度として（ANA JCBカードは12月16日〜翌12月15日）、確定した支出を合計します。
+                    電子マネーへのチャージ・年会費・つみたて投資などは自動で対象外にします（取引ごとに切り替えられます）。
+                    条件はカードの種類で変わることがあります。
+                </HelpTip>
+            </div>
         </FormAccordion>
     )
 }
@@ -1976,7 +1990,7 @@ function PointAccrualFields({
 }) {
     const source = sources.find((a) => String(a.id) === sourceId)
     return (
-        <FormAccordion title="利用額からポイントを自動計算" summary={source ? `${source.name}の利用額・基本${ratePercent}%` : undefined}>
+        <FormAccordion title="利用額からポイントを自動計算" summary={source ? <><span className="mr-2">{source.name}の利用額</span>基本{ratePercent}%</> : undefined}>
             <div className="flex min-w-0 flex-col gap-1.5">
                 <Label htmlFor="account-point-source">ポイントが貯まる口座（PayPayなど）</Label>
                 <Select value={sourceId} onValueChange={onSourceId}>
@@ -2013,12 +2027,15 @@ function PointAccrualFields({
                     </div>
                 </div>
             )}
-            <span className="text-xs text-muted-foreground">
-                計算を始める日より前の利用分は、この口座の残高にすでに含まれている前提で数えません。取引ごとの端数は切り捨てます。
-                ボーナスは、PayPay払いの取引の編集で「ポイント還元率」を上書きします（基本を超えた分がボーナス）。PayPayは特典ポイントを支払いの翌日から30日後に付与します（既定31日後）。
-                基本分の付与日はPayPayの公式ヘルプに記載が無いので、アプリの「付与予定」を見て日数を直してください。
-                計算したポイントは取引にならず、残高に足して表示します。アプリの残高とずれたら「残高を合わせる」で直せます
-            </span>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                計算のしかた
+                <HelpTip>
+                    計算を始める日より前の利用分は、この口座の残高にすでに含まれている前提で数えません。取引ごとの端数は切り捨てます。
+                    ボーナスは、PayPay払いの取引の編集で「ポイント還元率」を上書きします（基本を超えた分がボーナス）。PayPayは特典ポイントを支払いの翌日から30日後に付与します（既定31日後）。
+                    基本分の付与日はPayPayの公式ヘルプに記載が無いので、アプリの「付与予定」を見て日数を直してください。
+                    計算したポイントは取引にならず、残高に足して表示します。アプリの残高とずれたら「残高を合わせる」で直せます
+                </HelpTip>
+            </div>
         </FormAccordion>
     )
 }
@@ -2031,9 +2048,10 @@ function EtcMileageFields({ enabled, onEnabled }: { enabled: boolean; onEnabled:
                 <Checkbox id="account-mileage-enabled" checked={enabled} onCheckedChange={(v) => onEnabled(v === true)} />
                 <Label htmlFor="account-mileage-enabled">ETCマイレージのポイント使用分・還元の残高を出す（ETC利用照会の口座）</Label>
             </div>
-            <span className="text-xs text-muted-foreground">
-                この口座の出金（ポイントを使う前の利用実績）とカードからの振替（ポイントを使った後の請求額）の差を、ポイントで払った分として数えます。還元の残高はETCマイレージサービスで見た値を口座の詳細画面で入力します
-            </span>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                還元の残高は口座の詳細画面で入力します
+                <HelpTip>この口座の出金（ポイントを使う前の利用実績）とカードからの振替（使った後の請求額）の差を、ポイントで払った分として数えます。</HelpTip>
+            </div>
         </FormAccordion>
     )
 }

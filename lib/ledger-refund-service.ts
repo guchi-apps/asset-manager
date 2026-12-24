@@ -162,7 +162,7 @@ export interface RefundCandidateQuery {
 }
 
 const CANDIDATE_FETCH = 300
-const RECEIPT_ALREADY_LINKED_MESSAGE = "この受け取りは別の支払いに紐づけ済みです。候補を読み直しました"
+const RECEIPT_ALREADY_LINKED_MESSAGE = "この受け取りは別の支払いに紐付け済みです。候補を読み直しました"
 const CANDIDATE_LIMIT = 20
 
 export async function loadRefundCandidates(userId: string, q: RefundCandidateQuery): Promise<RefundCandidateView[]> {
@@ -297,7 +297,7 @@ export async function linkReceiptToPayment(userId: string, paymentId: number, re
             select: { kind: true, amount: true, refundOfEntryId: true, sourceProvider: true, editedFields: true, lines: { select: { id: true, categoryId: true } } },
         })
         if (!receipt || !isRefundAmount(receipt.kind, receipt.amount)) throw new Error("受け取りの取引が見つかりません。マイナスの支出か収入を選んでください")
-        // 同じ支払いに紐づけ済み（二重の操作）なら、望んだ状態なので何もしない
+        // 同じ支払いに紐付け済み（二重の操作）なら、望んだ状態なので何もしない
         if (receipt.refundOfEntryId === paymentId) return
         if (receipt.refundOfEntryId != null) throw new Error(RECEIPT_ALREADY_LINKED_MESSAGE)
         const categoryId = receipt.kind === "EXPENSE" ? mainCategoryOf(payment.lines) : null

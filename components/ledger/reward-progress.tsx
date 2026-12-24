@@ -125,7 +125,7 @@ export function RewardProgressCard({ accountId, reward, benefit }: { accountId: 
 
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
-                    {reward.base ? `公式アプリの値: ${formatMonthDay(reward.base.date)}時点を使用` : "Vpass・MyJCBなどの値を入れると、その日までは公式の値で数えます"}
+                    {reward.base ? `公式アプリの値: ${formatMonthDay(reward.base.date)}時点を使用` : "公式アプリの値を入れると、その日まではその値で数えます"}
                 </span>
                 <Button type="button" variant="outline" size="sm" className="max-sm:w-full" onClick={() => setInputOpen(true)}>
                     公式アプリの値を入力
@@ -238,7 +238,7 @@ function RewardSnapshotDialog({
                     <DialogHeader>
                         <DialogTitle>Vpassの値を入力</DialogTitle>
                         <DialogDescription>
-                            Vpassアプリの年間の対象利用額と、その値がいつ時点かを入れます。その日までは入力した値を正とし、以降の利用だけをこの家計簿の記録で足します。同じ日付で入れ直すと上書きします。
+                            Vpassアプリの年間の対象利用額と、その日付を入れます。以降の利用はこの家計簿の記録で足します。同じ日付で入れ直すと上書きします。
                         </DialogDescription>
                     </DialogHeader>
                     <form className="flex flex-col gap-4" onSubmit={handleSubmit}>

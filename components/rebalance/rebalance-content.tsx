@@ -119,7 +119,7 @@ export function RebalanceContent({ initialData }: RebalanceContentProps) {
     const requiredTrade = Math.max(trade.buy, trade.sell)
     const axisLabel = axis.kind === "category"
         ? "カテゴリ別"
-        : data.tagGroups.find((g) => g.id === axis.tagGroupId)?.name ?? "タグ別"
+        : data.tagGroups.find((g) => g.id === axis.tagGroupId)?.name ?? "分類別"
 
     if (!data.categories.length) {
         return (
@@ -214,8 +214,8 @@ export function RebalanceContent({ initialData }: RebalanceContentProps) {
                         {conflicts
                             .map((c) =>
                                 c.conflictingGroups.length
-                                    ? `「${c.groupName}」の目標は${c.conflictingGroups.map((n) => `「${n}」`).join("・")}の目標と同時には満たせません`
-                                    : `「${c.groupName}」の目標は他のタグ軸の目標と同時には満たせません`,
+                                    ? `「${c.groupName}」の目標は${c.conflictingGroups.map((n) => `「${n}」`).join("")}の目標と同時には満たせません`
+                                    : `「${c.groupName}」の目標は他の分類の目標と同時には満たせません`,
                             )
                             .join("。")}
                         。どちらかを見直してください。
@@ -264,7 +264,7 @@ export function RebalanceContent({ initialData }: RebalanceContentProps) {
                             <span className="ml-0.5 text-[10px] font-medium opacity-70">円</span>
                         </span>
                         <span className="text-[10px] text-muted-foreground">
-                            売り {formatAmount(trade.sell)} ／ 買い {formatAmount(trade.buy)}
+                            <span className="mr-3">売り {formatAmount(trade.sell)}</span>買い {formatAmount(trade.buy)}
                         </span>
                     </div>
 

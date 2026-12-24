@@ -126,7 +126,7 @@ export function FurusatoDonationForm({ donation, defaultYear }: { donation?: Fur
                     rules={{ required: "受領日は必須です" }}
                     render={({ field }) => <DateField id="donatedAt" value={field.value ?? ""} onChange={field.onChange} onBlur={field.onBlur} required />}
                 />
-                <p className="text-xs text-muted-foreground">この日付の年が控除の対象年になります（寄附金受領証明書の日付）。</p>
+                <p className="text-xs text-muted-foreground">寄附金受領証明書の日付です。この年が控除の対象年になります。</p>
                 {errors.donatedAt && <p className="text-sm text-destructive">{errors.donatedAt.message}</p>}
             </div>
 
@@ -236,8 +236,7 @@ export function FurusatoDonationForm({ donation, defaultYear }: { donation?: Fur
                     </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                    時期が決まっていなければ幅で指定できます。片方だけの入力も可能で、両方を空にすると未設定に戻ります。
-                    1日だけの場合は同じ日を入れてください。
+                    時期が未定なら幅で指定できます。
                 </p>
             </div>
 

@@ -8,9 +8,9 @@ import { useReceiptCapture } from "@/components/receipts/receipt-import-provider
 
 /** 取り込みの経路ごとの説明（Issue #1071）。どこから・誰の操作で家計簿に入るかを1か所で見せる */
 const IMPORT_ROUTES: Array<{ name: string; auto: boolean; description: string }> = [
-    { name: "写真", auto: false, description: "「レシートを撮影」（スマホは下の「＋」）→ 続けて撮れます。AIが裏で読み取り、画面下の「確認する」から順に口座を選んで登録します" },
+    { name: "写真", auto: false, description: "撮影すると（スマホは下の「＋」）AIが読み取ります。「確認する」で口座を選んで登録します" },
     { name: "Gmail・外部アプリ", auto: true, description: "届いた時点で反映待ちとして登録します。カード明細が届くと確認待ちに出ます" },
-    { name: "スマートレシート・Amazon", auto: true, description: "家計簿の取り込み（1日5回・「今すぐ取り込む」）と一緒に読み込みます" },
+    { name: "スマートレシート・Amazon", auto: true, description: "家計簿の取り込みと一緒に読み込みます" },
 ]
 
 /**
