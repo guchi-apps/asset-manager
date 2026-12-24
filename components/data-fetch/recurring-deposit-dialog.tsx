@@ -173,7 +173,7 @@ export function RecurringDepositDialog({
                     </div>
                 ) : (
                     <div className="flex flex-col gap-3">
-                        <div className="hidden grid-cols-[1fr_7rem_6rem_3.5rem_2rem] gap-2 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground md:grid">
+                        <div className="hidden grid-cols-[1fr_7rem_6rem_3.5rem_2rem] gap-2 px-1 text-[10px] font-medium text-muted-foreground md:grid">
                             <span>資産</span>
                             <span className="text-right">毎月の入金額</span>
                             <span className="text-right">およその入金日</span>
@@ -233,7 +233,7 @@ export function RecurringDepositDialog({
                                 </div>
 
                                 <div className="md:order-2">
-                                    <span className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground md:hidden">
+                                    <span className="mb-1 block text-[10px] font-medium text-muted-foreground md:hidden">
                                         毎月の入金額
                                     </span>
                                     <CurrencyInput
@@ -246,7 +246,7 @@ export function RecurringDepositDialog({
                                 </div>
 
                                 <div className="md:order-3">
-                                    <span className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground md:hidden">
+                                    <span className="mb-1 block text-[10px] font-medium text-muted-foreground md:hidden">
                                         およその入金日
                                     </span>
                                     <Input

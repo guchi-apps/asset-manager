@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ChevronDown, ChevronUp, Loader2, Plus, Sparkles } from "lucide-react"
+import { ChevronDown, ChevronUp, Loader2, Plus } from "lucide-react"
 import { toast } from "sonner"
 
 import { dismissSubscriptionSuggestionAction } from "@/app/actions/subscriptions"
@@ -233,9 +233,6 @@ export function SubscriptionSuggestions({
     return (
         <section aria-labelledby="subscription-suggestions-title" className="rounded-xl border border-blue-200 bg-blue-50/40 dark:border-blue-900 dark:bg-blue-950/20">
             <div className="flex items-start gap-2.5 px-3 py-3 md:px-4">
-                <span className="grid size-7 flex-none place-items-center rounded-md bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-400">
-                    <Sparkles className="size-4" />
-                </span>
                 <div className="min-w-0 flex-1">
                     <h2 id="subscription-suggestions-title" className="font-bold">
                         定期払いかもしれない支払い {visible.length}件

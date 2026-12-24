@@ -35,7 +35,7 @@ import {
     reconcileRecurringDepositsAction,
 } from "@/app/actions/recurring-deposits"
 import { RecurringDepositDetailDialog } from "./recurring-deposit-detail-dialog"
-import { TONE_BADGE_CLASS, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
+import { TONE_BADGE_CLASS, TONE_ICON, TONE_TEXT_CLASS } from "./tone"
 
 /**
  * 「積立の自動登録」の欄（Issue #343・#696）。
@@ -213,8 +213,7 @@ export function RecurringDepositSection({
             </div>
 
             {rules.length === 0 || !view || !month || !thisMonth ? (
-                <Card className="relative gap-3 overflow-hidden p-4">
-                    <div className="absolute inset-y-0 left-0 w-[3px] bg-border" />
+                <Card className="gap-3 p-4">
                     <div className="text-sm font-semibold">まだ設定がありません</div>
                     <p className="text-sm text-muted-foreground">
                         「積立設定」から資産ごとの毎月の入金額を登録すると、評価額が増えた日を見つけて入金として自動で登録します。
@@ -222,7 +221,7 @@ export function RecurringDepositSection({
                     </p>
                 </Card>
             ) : (
-                <Card className="relative gap-3 overflow-hidden p-4">
+                <Card className="gap-3 p-4">
                     <div className="flex items-center justify-center gap-1.5">
                         <Button
                             variant="outline"
@@ -302,17 +301,12 @@ export function RecurringDepositSection({
                     <div className={cn("flex flex-col", isLoading && "opacity-60")}>
                         {view.entries.map((entry) => {
                             const state = STATE_LABEL[entry.state]
+                            const StateIcon = TONE_ICON[state.tone]
                             return (
                                 <div
                                     key={entry.ruleId}
-                                    className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 border-t py-2.5 pl-3 md:grid-cols-[minmax(0,12rem)_9rem_minmax(0,1fr)]"
+                                    className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 border-t py-2.5 md:grid-cols-[minmax(0,12rem)_9rem_minmax(0,1fr)]"
                                 >
-                                    <span
-                                        className={cn(
-                                            "absolute inset-y-2.5 left-0 w-[3px] rounded-full",
-                                            TONE_MARKER_CLASS[state.tone]
-                                        )}
-                                    />
                                     <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
                                         <span
                                             className="size-2 shrink-0 rounded-[2px]"
@@ -322,10 +316,11 @@ export function RecurringDepositSection({
                                     </div>
                                     <span
                                         className={cn(
-                                            "h-fit w-fit rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+                                            "inline-flex h-fit w-fit items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
                                             TONE_BADGE_CLASS[state.tone]
                                         )}
                                     >
+                                        <StateIcon className="size-3 shrink-0" aria-hidden />
                                         {state.label}
                                     </span>
                                     <div className="col-span-2 flex min-w-0 flex-col gap-1 text-xs text-muted-foreground md:col-span-1">
@@ -464,7 +459,7 @@ function Stat({
 }) {
     return (
         <div>
-            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            <div className="text-[10px] font-medium text-muted-foreground">
                 {label}
             </div>
             <div

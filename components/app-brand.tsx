@@ -1,31 +1,6 @@
 import Image from "next/image"
 import { cn } from "@/lib/utils"
 
-/**
- * 起動画面・ログイン画面で共通に使う背景。
- * アプリのアクセント（--primary＝アイコンの橙）を、上からの光と下の残光として重ねる。
- */
-export function AppBrandBackground() {
-    return (
-        <div aria-hidden className="pointer-events-none absolute inset-0">
-            <div
-                className="absolute inset-0"
-                style={{
-                    background:
-                        "radial-gradient(90% 62% at 50% -10%, color-mix(in oklab, var(--primary) 26%, transparent) 0%, transparent 66%)",
-                }}
-            />
-            <div
-                className="absolute inset-0"
-                style={{
-                    background:
-                        "radial-gradient(120% 70% at 50% 120%, color-mix(in oklab, var(--primary) 12%, transparent) 0%, transparent 62%)",
-                }}
-            />
-        </div>
-    )
-}
-
 /** アイコン・アプリ名・説明文。起動画面とログイン画面で見た目をそろえるための共通部品。 */
 export function AppBrandMark({ className }: { className?: string }) {
     return (
@@ -38,10 +13,6 @@ export function AppBrandMark({ className }: { className?: string }) {
                 height={76}
                 priority
                 className="h-[76px] w-[76px] rounded-[19px]"
-                style={{
-                    boxShadow:
-                        "0 0 0 10px color-mix(in oklab, var(--primary) 16%, transparent), 0 10px 26px -6px color-mix(in oklab, var(--primary) 55%, transparent)",
-                }}
             />
             <div className="flex flex-col items-center gap-1.5">
                 <span className="text-xl font-semibold leading-none tracking-tight">

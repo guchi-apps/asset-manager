@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, Sparkles } from "lucide-react"
+import { CheckCheck, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -70,7 +70,7 @@ export function AiSuggestionAdopt({
                     setOpen(true)
                 }}
             >
-                <Sparkles />
+                <CheckCheck />
                 AIの候補をまとめて採用（{allLineIds.length}件）
             </Button>
             <Dialog open={open} onOpenChange={(next) => !saving && setOpen(next)}>

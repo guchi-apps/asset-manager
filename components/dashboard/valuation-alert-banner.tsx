@@ -59,10 +59,6 @@ export function ValuationAlertBanner({ alert, thresholds, onDismiss }: Valuation
     const accentClass = isDown
         ? "border-red-200 bg-red-50/70 dark:border-red-900/60 dark:bg-red-950/30"
         : "border-green-200 bg-green-50/70 dark:border-green-900/60 dark:bg-green-950/30"
-    // 枠線の色（4辺）を後から上書きされないよう、ダーク時も左辺の色を明示する
-    const railClass = isDown
-        ? "border-l-red-500 dark:border-l-red-500"
-        : "border-l-green-600 dark:border-l-green-500"
     const iconClass = isDown ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"
 
     const rows = [
@@ -73,7 +69,7 @@ export function ValuationAlertBanner({ alert, thresholds, onDismiss }: Valuation
     return (
         <div
             role="status"
-            className={`flex flex-col gap-2.5 rounded-lg border border-l-[3px] p-3 ${accentClass} ${railClass}`}
+            className={`flex flex-col gap-2.5 rounded-lg border p-3 ${accentClass}`}
         >
             <div className="flex items-start gap-2">
                 <AlertTriangle className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} aria-hidden="true" />

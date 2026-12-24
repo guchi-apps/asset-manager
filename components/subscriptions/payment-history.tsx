@@ -43,7 +43,7 @@ export function PaymentHistory({ subscriptionId, subscriptionName }: { subscript
     return (
         <div className="flex flex-col gap-2 border-t pt-4">
             <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                <span className="text-xs font-medium text-muted-foreground">
                     支払い履歴（家計簿）
                 </span>
                 <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>

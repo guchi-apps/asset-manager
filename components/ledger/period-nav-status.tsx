@@ -116,18 +116,19 @@ export function PeriodNavLink({
     )
 }
 
-/** 期間バーの下の細い進捗線。切り替え中でなければ高さだけ残して何も出さない（レイアウトを動かさない） */
+/** 期間バーの下の読み込み表示。高さは固定し、表示は重ねて出す（レイアウトを動かさない） */
 export function PeriodNavProgress({ className }: { className?: string }) {
     const { shown } = usePeriodNav()
     return (
-        <div className={cn("h-0.5 overflow-hidden rounded-full", shown && "bg-muted", className)}>
+        <div className={cn("relative h-0.5", className)}>
             {shown && (
-                <>
-                    <div className="h-full w-1/3 animate-pulse rounded-full bg-primary" />
-                    <span role="status" className="sr-only">
-                        読み込み中
-                    </span>
-                </>
+                <span
+                    role="status"
+                    className="absolute top-1/2 left-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-xs whitespace-nowrap text-muted-foreground"
+                >
+                    <Loader2 className="size-3 animate-spin" aria-hidden />
+                    読み込み中
+                </span>
             )}
         </div>
     )

@@ -60,7 +60,7 @@ export function CreditCardList({ data }: { data: CreditCardsPageData }) {
                         const account = accountName(card.accountId)
                         const withdrawal = formatWithdrawalSummary(data.accounts.find((a) => a.id === card.accountId)?.withdrawal ?? null)
                         return (
-                            <li key={card.id} className="rounded-xl border bg-gradient-to-br from-accent/60 to-card p-4">
+                            <li key={card.id} className="rounded-xl border bg-card p-4">
                                 <div className="flex items-center justify-between gap-2">
                                     <span className="min-w-0 truncate font-semibold">{card.name}</span>
                                     <div className="flex shrink-0 items-center gap-2">

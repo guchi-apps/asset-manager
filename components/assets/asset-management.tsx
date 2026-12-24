@@ -374,7 +374,7 @@ function CategoryForm({ initialData, tagGroups, allCategories, onSave, onCancel 
                 </div>
                 <div className="flex items-center gap-2 mt-1">
                     <div className="h-4 w-4 rounded-full border" style={{ backgroundColor: color }} />
-                    <span className="text-[10px] text-muted-foreground font-mono uppercase">{color}</span>
+                    <span className="text-[10px] text-muted-foreground font-mono">{color}</span>
                 </div>
             </div>
             <div className="grid gap-2">

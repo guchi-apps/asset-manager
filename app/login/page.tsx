@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { useSearchParams } from "next/navigation"
-import { AppBrandBackground, AppBrandMark, AppVersionFooter } from "@/components/app-brand"
+import { AppBrandMark, AppVersionFooter } from "@/components/app-brand"
 
 // app/auth/callback/route.ts・app/auth/account-link/route.ts が error に付ける値
 const LOGIN_ERROR_MESSAGES: Record<string, string> = {
@@ -41,9 +41,6 @@ export default function LoginPage() {
 
     return (
         <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background p-4">
-            {/* 起動画面と同じ背景。切り替わっても背景とロゴの位置が動かない */}
-            <AppBrandBackground />
-
             <Card className="relative z-10 w-full max-w-md overflow-hidden border-border/50 bg-card/70 shadow-2xl backdrop-blur-xl">
                 <CardContent className="flex flex-col items-center gap-6 px-8 py-8">
                     <AppBrandMark />

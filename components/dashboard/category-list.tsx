@@ -215,7 +215,7 @@ export function CategoryList({
                         <TooltipProvider>
                             <Tooltip>
                                 <TooltipTrigger asChild>
-                                    <AlertCircle className="h-3 w-3 text-destructive animate-pulse" />
+                                    <AlertCircle className="h-3 w-3 text-destructive" />
                                 </TooltipTrigger>
                                 <TooltipContent className="bg-destructive text-destructive-foreground border-none">
                                     <p className="font-bold text-xs">タグ重複の警告</p>

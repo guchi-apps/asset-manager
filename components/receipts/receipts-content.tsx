@@ -318,7 +318,7 @@ function ReceiptGroupList({ rows, busy, onSetAside, candidateFor, onLink, onDism
                 {rows.map((row, i) => (
                     <React.Fragment key={row.id}>
                         {(i === 0 || rows[i - 1].purchasedDate !== row.purchasedDate) && (
-                            <div className="flex items-center border-b border-l-[3px] border-l-orange-500 bg-slate-100 px-4 py-1.5 text-sm font-semibold text-foreground dark:bg-slate-700/70">{day(row.purchasedDate)}</div>
+                            <div className="flex items-center border-b bg-slate-100 px-4 py-1.5 text-sm font-semibold text-foreground dark:bg-slate-700/70">{day(row.purchasedDate)}</div>
                         )}
                         <ReceiptRow row={row} busy={busy} onSetAside={() => onSetAside(row.id)} candidate={candidateFor(row)} onLink={onLink} onDismiss={onDismiss} />
                     </React.Fragment>

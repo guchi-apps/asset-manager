@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Sparkles } from "lucide-react"
+import { Calculator } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -106,7 +106,7 @@ export function AiEstimateBox({
                 />
             </label>
             <Button type="button" variant="outline" size="sm" onClick={onEstimate} disabled={pending}>
-                <Sparkles className="size-3.5" />
+                <Calculator className="size-3.5" />
                 {pending ? "見積もり中…（数十秒かかることがあります）" : "AIで見積もる"}
             </Button>
             <p className="text-[11px] text-muted-foreground">{sentInfo}</p>

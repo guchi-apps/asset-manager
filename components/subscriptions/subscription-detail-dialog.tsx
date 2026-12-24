@@ -415,7 +415,7 @@ export function SubscriptionDetail({
 
                 <div className="flex flex-col gap-2 border-t pt-4">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                        <span className="text-xs font-medium text-muted-foreground">
                             料金・プランの変更履歴
                         </span>
                         {!isAdding && (
@@ -537,7 +537,7 @@ export function SubscriptionDetail({
 
                 <div className="flex flex-col gap-2 border-t pt-4">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                        <span className="text-xs font-medium text-muted-foreground">
                             支払い方法の変更履歴
                         </span>
                         {!isAddingPaymentMethod && (

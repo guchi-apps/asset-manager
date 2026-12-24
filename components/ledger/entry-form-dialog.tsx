@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Ban, CalendarDays, Camera, Check, ChevronDown, ChevronRight, Clock, Folder, Landmark, Loader2, Map, NotebookPen, Plus, Scale, Sparkles, Split, Star, Store, Tag, Trash2, UserRound, Users, type LucideIcon } from "lucide-react"
+import { Ban, CalendarDays, Camera, Check, ChevronDown, ChevronRight, Clock, Folder, Landmark, Loader2, Map, NotebookPen, Plus, Scale, Split, Star, Store, Tag, Trash2, UserRound, Users, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -97,7 +97,7 @@ function SuggestionHint({ line, loading = false, onUse }: { line: LineDraft; loa
             onClick={() => onUse(line.suggestedId as string)}
             className="inline-flex max-w-full items-center gap-1.5 self-start rounded-full border border-primary/30 bg-primary/10 px-3 py-1.5 text-sm font-medium text-foreground"
         >
-            <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden />
+            <Tag className="size-3.5 shrink-0 text-primary" aria-hidden />
             <span className="truncate">{line.suggestedLabel}</span>
         </button>
     )

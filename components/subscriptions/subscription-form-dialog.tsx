@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, Sparkles } from "lucide-react"
+import { Loader2, Tags } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -369,7 +369,7 @@ export function SubscriptionFormDialog({
                                 onClick={handleClassify}
                                 disabled={isClassifying || values.name.trim() === ""}
                             >
-                                {isClassifying ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                                {isClassifying ? <Loader2 className="size-4 animate-spin" /> : <Tags className="size-4" />}
                                 {isClassifying ? "判別中…" : suggestion ? "AIで判別し直す" : "AIでカテゴリを判別"}
                             </Button>
                         </div>
@@ -504,7 +504,7 @@ export function SubscriptionFormDialog({
 
                     {!isEdit && (
                         <div className="flex flex-col gap-3 border-t pt-4">
-                            <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                            <span className="text-xs font-medium text-muted-foreground">
                                 料金
                             </span>
                             <PriceFields

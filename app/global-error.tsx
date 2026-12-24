@@ -30,14 +30,6 @@ export default function GlobalError({
             <body className="antialiased bg-background text-foreground">
                 <title>Asset Manager</title>
                 <main className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10">
-                    <div
-                        aria-hidden
-                        className="pointer-events-none absolute inset-0"
-                        style={{
-                            background:
-                                "radial-gradient(90% 50% at 50% -10%, color-mix(in oklab, var(--primary) 20%, transparent) 0%, transparent 66%)",
-                        }}
-                    />
                     <ErrorFallback
                         error={error}
                         // ルートが描けていないので、描き直しで直らなければ読み込み直す

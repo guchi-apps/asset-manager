@@ -206,7 +206,7 @@ function RowHeader({
     return (
         <div
             className={cn(
-                "hidden border-b px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground md:grid md:gap-x-3",
+                "hidden border-b px-4 py-2 text-[10px] font-semibold text-muted-foreground md:grid md:gap-x-3",
                 gridClass
             )}
         >

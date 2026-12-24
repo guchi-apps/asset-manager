@@ -18,9 +18,9 @@ import {
     Plus,
     ReceiptText,
     RotateCcw,
-    Sparkles,
     Store,
     Tag,
+    Tags,
     Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -843,7 +843,7 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                                 disabled={aiClassifying}
                                 onClick={() => void classifyUnclassifiedWithAi()}
                             >
-                                {aiClassifying ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                                {aiClassifying ? <Loader2 className="animate-spin" /> : <Tags />}
                                 未分類をAIで分類
                             </Button>
                         )}
@@ -1113,7 +1113,7 @@ function ItemRow({
         (item.source.name !== item.rawName.trim() || item.source.amount !== Number(item.amount.replace(/,/g, "")))
 
     return (
-        <div className={cn("space-y-1 px-4 py-2.5 sm:px-3.5", (lowConfidence || needsCategory) && "shadow-[inset_3px_0_0_#f59e0b]")}>
+        <div className="space-y-1 px-4 py-2.5 sm:px-3.5">
             {detailUnresolved && (
                 <div className="space-y-1.5 rounded-md bg-red-500/5 px-2.5 py-2 text-xs">
                     <p className="flex items-center gap-1.5 font-medium text-red-700 dark:text-red-400">
