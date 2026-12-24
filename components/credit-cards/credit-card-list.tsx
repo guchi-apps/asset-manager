@@ -40,7 +40,7 @@ export function CreditCardList({ data }: { data: CreditCardsPageData }) {
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
             <div className="flex items-center justify-between gap-2">
                 <p className="text-sm text-muted-foreground">
-                    レシートやメールに載る「下4桁」から、支払いに使ったカードを見分けるための登録です。口座を選ぶ画面にも下4桁が出ます。
+                    下4桁で、支払いに使ったカードを見分けます。
                 </p>
                 <Button type="button" size="sm" className="shrink-0" onClick={() => setEditing("new")}>
                     <Plus />
@@ -60,7 +60,7 @@ export function CreditCardList({ data }: { data: CreditCardsPageData }) {
                         const account = accountName(card.accountId)
                         const withdrawal = formatWithdrawalSummary(data.accounts.find((a) => a.id === card.accountId)?.withdrawal ?? null)
                         return (
-                            <li key={card.id} className="rounded-xl border bg-gradient-to-br from-accent/60 to-card p-4">
+                            <li key={card.id} className="rounded-xl border bg-card p-4">
                                 <div className="flex items-center justify-between gap-2">
                                     <span className="min-w-0 truncate font-semibold">{card.name}</span>
                                     <div className="flex shrink-0 items-center gap-2">
@@ -224,7 +224,7 @@ function CardDialog({
             <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
                 <DialogHeader>
                     <DialogTitle>{card ? "カードを編集" : "カードを追加"}</DialogTitle>
-                    <DialogDescription>全桁の番号・セキュリティコードは入力できません（上4桁・下4桁だけ保存します）。</DialogDescription>
+                    <DialogDescription>保存するのは上4桁と下4桁だけです。</DialogDescription>
                 </DialogHeader>
                 <div className="flex min-w-0 flex-col gap-3">
                     <div className="flex flex-col gap-1.5">
@@ -232,7 +232,7 @@ function CardDialog({
                         <Input id="card-name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} placeholder="例: 三井住友カード ゴールド(NL)" />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                        <Label htmlFor="card-tail">カード番号（上4桁は任意・下4桁のみ保存）</Label>
+                        <Label htmlFor="card-tail">カード番号（上4桁は任意）</Label>
                         <div className="flex items-center gap-2">
                             <Input id="card-head" aria-label="上4桁" inputMode="numeric" autoComplete="off" value={head} onChange={(e) => setHead(digits4(e.target.value))} placeholder="上4桁" className="text-center" />
                             <span className="text-muted-foreground" aria-hidden>
@@ -283,7 +283,7 @@ function CardDialog({
                                     <div className="flex flex-col gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <span className="min-w-0">
-                                                振替履歴からの提案：<span className="font-semibold">{offer.paymentDay === 31 ? "月末" : `${offer.paymentDay}日`}払い</span>・
+                                                振替履歴からの提案：<span className="font-semibold">{offer.paymentDay === 31 ? "月末" : `${offer.paymentDay}日`}払い</span>、
                                                 <span className="font-semibold">{offer.withdrawalAccountName}</span>から
                                             </span>
                                             <Button type="button" size="sm" variant="outline" onClick={applyOffer}>
@@ -352,7 +352,7 @@ function CardDialog({
                                     </div>
                                 </div>
                                 <span className="text-xs text-muted-foreground">
-                                    3つ（締め日・引き落とし日・引き落とし口座）をそろえると、ホームに引き落とし口座の残高確認が出ます。引き落とし日が休日なら翌営業日で数えます
+                                    締め日、引き落とし日、口座をそろえると、ホームに残高確認が出ます。休日は翌営業日です
                                 </span>
                             </>
                         )}

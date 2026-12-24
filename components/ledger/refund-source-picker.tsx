@@ -10,6 +10,7 @@ import { formatDate, formatYen } from "@/components/ledger/format"
 import { getRefundCandidatesAction } from "@/app/actions/ledger"
 import { cn } from "@/lib/utils"
 import type { RefundCandidateView, RefundSourceView } from "@/lib/ledger-refund-service"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * 返金・受け取りの取引に「元の支払い」を選ぶ欄（#1259）。まとめて払った分をあとで受け取ったときも、その支払いを選ぶ（#1661）。
@@ -121,7 +122,8 @@ export function RefundSourcePicker({
                 </div>
             )}
             <p className="text-xs text-muted-foreground">
-                どの支払いへの返金か、まとめて払った支払いのうち受け取った分かを記録します。マイナスの支出なら、カテゴリが空の品目を元の支払いのカテゴリに合わせます。金額や集計は変わりません。
+                金額や集計は変わりません。{" "}
+                <HelpTip>どの支払いへの返金か、まとめて払った支払いのうち受け取った分かを記録します。マイナスの支出なら、カテゴリが空の品目を元の支払いのカテゴリに合わせます。</HelpTip>
             </p>
         </div>
     )

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, Sparkles } from "lucide-react"
+import { CheckCheck, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { adoptAiSuggestionsAction } from "@/app/actions/ledger"
 import { formatDate, formatYen } from "@/components/ledger/format"
 import type { AiSuggestionGroup } from "@/lib/ledger-ai-classify"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * AI（Jev）の候補をまとめて採用する（Issue #848）。候補が無いときは何も出さない。
@@ -70,7 +71,7 @@ export function AiSuggestionAdopt({
                     setOpen(true)
                 }}
             >
-                <Sparkles />
+                <CheckCheck />
                 AIの候補をまとめて採用（{allLineIds.length}件）
             </Button>
             <Dialog open={open} onOpenChange={(next) => !saving && setOpen(next)}>
@@ -78,7 +79,8 @@ export function AiSuggestionAdopt({
                     <DialogHeader>
                         <DialogTitle>AIの候補をまとめて採用</DialogTitle>
                         <DialogDescription>
-                            表示中の期間に限らず、候補が付いている未分類の品目すべてです。採用すると手で分類したものとして扱い、次から同じお店はAIを呼ばずに分類します。チェックを外した品目は候補のまま残ります。
+                            表示中の期間に限らず、すべての候補が対象です。{" "}
+                            <HelpTip>採用すると手で分類したものとして扱い、次から同じお店はAIを呼ばずに分類します。チェックを外した品目は候補のまま残ります。</HelpTip>
                         </DialogDescription>
                     </DialogHeader>
                     <div className="flex max-h-[50vh] min-w-0 flex-col gap-3 overflow-y-auto">
@@ -108,7 +110,7 @@ export function AiSuggestionAdopt({
                                                 <span className="truncate">{line.name || line.place || "（名前なし）"}</span>
                                                 <span className="truncate text-muted-foreground">
                                                     {formatDate(line.date)}
-                                                    {line.place && line.place !== line.name ? `・${line.place}` : ""}
+                                                    {line.place && line.place !== line.name && <span className="ml-2">{line.place}</span>}
                                                 </span>
                                             </span>
                                             <span className="shrink-0 tabular-nums">{formatYen(line.amount)}</span>

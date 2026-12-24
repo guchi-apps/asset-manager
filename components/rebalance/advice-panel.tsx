@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, RotateCcw, Send, Sparkles } from "lucide-react"
+import { Loader2, RotateCcw, Send } from "lucide-react"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { InvestmentProfileForm } from "@/components/rebalance/investment-profile-form"
@@ -146,7 +146,8 @@ function AllocationList({
                 })}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-                <span>合計 100% ・ {basis || "登録済みの項目の中で組んでいます"}</span>
+                <span>合計 100%</span>
+                <span>{basis || "登録済みの項目の中で組んでいます"}</span>
                 <Button
                     type="button"
                     variant="outline"
@@ -245,8 +246,7 @@ export function AdvicePanel({
 
     return (
         <Card className="gap-0 overflow-hidden border-indigo-500/35 py-0">
-            <CardHeader className="flex flex-row items-center gap-2 border-b bg-gradient-to-r from-indigo-500/10 to-transparent px-3 py-2.5 [.border-b]:pb-2.5 md:px-4">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-300" />
+            <CardHeader className="flex flex-row items-center gap-2 border-b bg-indigo-500/10 px-3 py-2.5 [.border-b]:pb-2.5 md:px-4">
                 <span className="text-xs font-bold">AIと根拠を考える</span>
                 <span className="ml-auto text-right text-[10px] text-muted-foreground">{DISCLAIMER}</span>
             </CardHeader>
@@ -264,13 +264,13 @@ export function AdvicePanel({
                         <p className="text-[13px] font-bold">いまリバランスすべきか、根拠から一緒に考えます</p>
                         <p className="max-w-[46ch] text-xs text-muted-foreground">
                             {aiAvailable
-                                ? `${axisLabel}のズレ・提案の内容・直近30日の値動き・投資プロフィールをClaudeに渡し、動く根拠と見送る理由、あなたに合う配分を整理します。足りない情報は質問として返ってきます。`
+                                ? `${axisLabel}のズレや投資プロフィールをもとに、Claudeが根拠と配分を整理します。`
                                 : `サーバーに ${aiCredentialName} が設定されていないため、この機能は使えません。`}
                         </p>
                         {isLoading ? (
                             <span className="flex items-center gap-2 text-xs text-muted-foreground">
                                 <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-                                {axisLabel}のズレ・提案と投資プロフィールを読んでいます…
+                                {axisLabel}の提案と投資プロフィールを読んでいます…
                             </span>
                         ) : (
                             <Button
@@ -281,7 +281,6 @@ export function AdvicePanel({
                                 onClick={() => void ask()}
                                 disabled={!aiAvailable}
                             >
-                                <Sparkles className="h-3 w-3" />
                                 根拠を考えてもらう
                             </Button>
                         )}
@@ -295,7 +294,6 @@ export function AdvicePanel({
                             <span
                                 className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${VERDICT_STYLE[advice.verdict]}`}
                             >
-                                <Sparkles className="h-3 w-3" />
                                 {advice.verdictLabel}
                             </span>
                             <p className="max-w-[72ch] text-[13px] font-semibold leading-relaxed">{advice.headline}</p>
@@ -397,9 +395,10 @@ export function AdvicePanel({
                             </div>
                             {error && <p className="text-[11px] text-red-500">{error}</p>}
                             <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
-                                <span>
-                                    使用モデル: {adviceModel} ・ 渡すのはこの画面の数値・直近30日の値動き・投資プロフィールだけ ・
-                                    やり取りは保存されません（ページを離れると消えます）
+                                <span className="flex flex-col gap-0.5">
+                                    <span>使用モデル: {adviceModel}</span>
+                                    <span>渡すのはこの画面の数値、直近30日の値動き、投資プロフィールだけです</span>
+                                    <span>やり取りはページを離れると消えます</span>
                                 </span>
                                 <button
                                     type="button"

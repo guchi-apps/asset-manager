@@ -311,8 +311,7 @@ export function ItemManager({
               )}
               {editingItem && (
                 <p className="text-xs text-muted-foreground">
-                  項目名・種別・課税対象を変更しても、すでに保存した給与・賞与の明細は保存時点の内容のまま集計されます。
-                  変更は今後保存する明細から使われます。
+                  変更は今後保存する明細に使います。保存済みの明細は変わりません。
                 </p>
               )}
               <Button type="submit" className="w-full" disabled={isSubmitting}>

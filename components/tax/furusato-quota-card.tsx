@@ -22,7 +22,7 @@ function formatSignedYen(value: number): string {
 }
 
 function formatMonths(months: number[]): string {
-  return months.map((month) => `${month}月`).join("・");
+  return months.map((month) => `${month}月`).join("、");
 }
 
 function DiffValue({ value }: { value: number }) {
@@ -82,7 +82,7 @@ export function FurusatoLimitSimulator({
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-muted-foreground">年収と社会保険料を変えて上限額を試せます。保存はされません。</p>
+      <p className="text-xs text-muted-foreground">試算の値は保存しません。</p>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <div className="min-w-0 space-y-1.5">
           <Label htmlFor={`quota-gross-${year}`} className="text-xs text-muted-foreground">
@@ -133,11 +133,9 @@ export function FurusatoLimitSimulator({
           </Button>
         </div>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
-          金額を書き換えると、初期値との差分と上限額・追加可能額への影響を表示します。
-          {isLimitOverridden &&
-            "（この年は上限額を手入力で固定しているため、試算しても上限額は変わりません）"}
-        </p>
+        isLimitOverridden && (
+          <p className="text-[11px] text-muted-foreground">この年は上限額を手入力で固定しているため、試算しても上限額は変わりません</p>
+        )
       )}
 
       <dl className="flex flex-wrap gap-x-8 gap-y-2" aria-live="polite">
@@ -197,7 +195,7 @@ export function FurusatoLimitSimulator({
             </dd>
           </div>
           <div className="flex flex-col gap-1 py-2 sm:flex-row sm:gap-3">
-            <dt className="shrink-0 font-semibold text-muted-foreground sm:w-28">年収・社会保険料</dt>
+            <dt className="shrink-0 font-semibold text-muted-foreground sm:w-28">年収と社会保険料</dt>
             <dd className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
               <span>年収 {formatYen(baseGrossIncome)}</span>
               <span>社会保険料 {formatYen(baseSocialInsuranceTotal)}</span>

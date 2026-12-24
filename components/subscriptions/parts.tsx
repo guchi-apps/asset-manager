@@ -102,11 +102,13 @@ export function NeedsEndDateBadge() {
  */
 export function EndInfoLine({ endInfo }: { endInfo: EndInfo }) {
     return (
-        <span>
-            契約終了日 {endInfo.contractEndDate ? formatDay(endInfo.contractEndDate) : "未入力"}
-            {" ・ "}最終請求日 {formatDay(endInfo.lastBillingDay)}
-            {" ・ "}利用期限 {formatDay(endInfo.usableUntil)}
-            {endInfo.usableUntil && endInfo.usableUntilIsEstimate ? "（見込み）" : ""}
+        <span className="flex flex-wrap gap-x-3">
+            <span>契約終了日 {endInfo.contractEndDate ? formatDay(endInfo.contractEndDate) : "未入力"}</span>
+            <span>最終請求日 {formatDay(endInfo.lastBillingDay)}</span>
+            <span>
+                利用期限 {formatDay(endInfo.usableUntil)}
+                {endInfo.usableUntil && endInfo.usableUntilIsEstimate ? "（見込み）" : ""}
+            </span>
         </span>
     )
 }
@@ -155,7 +157,7 @@ export function AccountHint({
 }
 
 /**
- * 分割払いの進み具合（Issue #1126）。「25/36回 ・ 残り11回 ・ 残額 43,780 円 ・ 最終 2027年9月30日」と進捗バー。
+ * 分割払いの進み具合（Issue #1126）。回数・残り回数・残額・最終支払日と進捗バー。
  * 完済後は「完済」だけにする。最終請求日が出せない（料金履歴が足りない）ときは省く。
  */
 export function InstallmentLine({ installment }: { installment: InstallmentProgress }) {
@@ -173,12 +175,17 @@ export function InstallmentLine({ installment }: { installment: InstallmentProgr
             >
                 <div className="h-full bg-primary" style={{ width: `${percent}%` }} />
             </div>
-            <span className="tabular-nums">
-                {installment.paidCount}/{installment.count}回
-                {done
-                    ? " ・ 完済"
-                    : ` ・ 残り${installment.remainingCount}回 ・ 残額 ${formatAmount(installment.remainingAmount, installment.currency)}`}
-                {installment.lastDay && ` ・ 最終 ${formatDayKeyJa(installment.lastDay)}`}
+            <span className="flex flex-wrap gap-x-3 tabular-nums">
+                <span>{installment.paidCount}/{installment.count}回</span>
+                {done ? (
+                    <span>完済</span>
+                ) : (
+                    <>
+                        <span>残り{installment.remainingCount}回</span>
+                        <span>残額 {formatAmount(installment.remainingAmount, installment.currency)}</span>
+                    </>
+                )}
+                {installment.lastDay && <span>最終 {formatDayKeyJa(installment.lastDay)}</span>}
             </span>
         </div>
     )

@@ -18,9 +18,9 @@ import {
     Plus,
     ReceiptText,
     RotateCcw,
-    Sparkles,
     Store,
     Tag,
+    Tags,
     Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -91,6 +91,7 @@ import { resolveReturnPath } from "@/lib/receipt-return-path"
 import { ReceiptBatchNav } from "@/components/receipts/receipt-batch-nav"
 import { useReceiptImport } from "@/components/receipts/receipt-import-provider"
 import type { DetailRefreshState } from "@/lib/detail-refresh-state"
+import { HelpTip } from "@/components/ui/help-tip"
 
 interface EditableItem {
     id?: number
@@ -647,7 +648,8 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                 <AmountApproximateNote accuracy={detail.amountAccuracy} yenMissing={totalAmount === ""} />
                 {pointSum > 0 && totalAmount !== "" && (
                     <p className="text-xs text-muted-foreground">
-                        うちアプリ外のポイント {formatYen(pointSum)}・家計簿には支払額 {formatYen(toNumber(totalAmount) - pointSum)} で記録
+                        <span className="mr-3">うちアプリ外のポイント {formatYen(pointSum)}</span>
+                        家計簿には支払額 {formatYen(toNumber(totalAmount) - pointSum)} で記録
                     </p>
                 )}
             </div>
@@ -779,9 +781,8 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                         </Button>
                         <RefreshStatus state={refresh} />
                         <p>
-                            押すと、定期巡回を待たずにZaimの最新の内訳を取得します（30〜60秒ほどかかります）。
-                            置き換わるのは、取得できていない行と、手を入れていない行だけです。
-                            修正した行は上書きしません。Zaimへの登録や元の明細の変更はしません。
+                            Zaimの最新の内訳を取得します（30〜60秒ほど）。{" "}
+                            <HelpTip>置き換わるのは、取得できていない行と手を入れていない行だけです。修正した行は上書きしません。Zaimや元の明細は変更しません。</HelpTip>
                         </p>
                     </div>
                 )}
@@ -843,7 +844,7 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                                 disabled={aiClassifying}
                                 onClick={() => void classifyUnclassifiedWithAi()}
                             >
-                                {aiClassifying ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                                {aiClassifying ? <Loader2 className="animate-spin" /> : <Tags />}
                                 未分類をAIで分類
                             </Button>
                         )}
@@ -1113,7 +1114,7 @@ function ItemRow({
         (item.source.name !== item.rawName.trim() || item.source.amount !== Number(item.amount.replace(/,/g, "")))
 
     return (
-        <div className={cn("space-y-1 px-4 py-2.5 sm:px-3.5", (lowConfidence || needsCategory) && "shadow-[inset_3px_0_0_#f59e0b]")}>
+        <div className="space-y-1 px-4 py-2.5 sm:px-3.5">
             {detailUnresolved && (
                 <div className="space-y-1.5 rounded-md bg-red-500/5 px-2.5 py-2 text-xs">
                     <p className="flex items-center gap-1.5 font-medium text-red-700 dark:text-red-400">

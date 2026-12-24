@@ -16,7 +16,7 @@ import {
     type DataFetchJobKey,
 } from "@/lib/data-fetch-view"
 import type { DataFetchItemView, DataFetchRunDetail } from "@/lib/data-fetch-log"
-import { TONE_BADGE_CLASS, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
+import { TONE_BADGE_CLASS, TONE_ICON, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
 
 /**
  * ジョブ1本ぶんの結果カード（Issue #269）。
@@ -24,6 +24,12 @@ import { TONE_BADGE_CLASS, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
  * まだ一度も動いていないジョブもカードを出す。「動いて何もしなかった」のか
  * 「そもそもまだ動いていない」のかは原因がまったく違うため、区別できるようにする。
  */
+/** 保存値の `AIDEの巡回 <ISO8601>`（`lib/ledger-zaim-review.ts` が解析する形式）は変えず、表示だけ言い換える */
+function displaySourceLabel(label: string): string {
+    const fetchedAt = label.match(/^AIDEの巡回 (\S+)$/)?.[1]
+    return fetchedAt ? `Zaimの読み取り ${formatDataFetchTimestamp(fetchedAt)}` : label
+}
+
 export function RunSummaryCard({
     job,
     run,
@@ -38,8 +44,7 @@ export function RunSummaryCard({
 
     if (!run) {
         return (
-            <Card className="relative gap-3 overflow-hidden p-4">
-                <div className="absolute inset-y-0 left-0 w-[3px] bg-border" />
+            <Card className="gap-3 p-4">
                 <div className="text-sm font-semibold">{title}</div>
                 <p className="text-sm text-muted-foreground">
                     まだ記録がありません。{describeDataFetchSchedule(job)}に実行され、次の実行から結果がここに出ます。
@@ -49,6 +54,7 @@ export function RunSummaryCard({
     }
 
     const status = describeDataFetchStatus(run.status, run)
+    const StatusIcon = TONE_ICON[status.tone]
     const trigger = describeDataFetchTrigger(run.trigger)
     const failedItems = run.items.filter((item) => item.outcome === "FAILED")
     // 積立は見送りを専用の欄（積立の自動登録）で出しているため、ここではZaim取得だけ内訳を出す
@@ -59,15 +65,13 @@ export function RunSummaryCard({
             : []
 
     return (
-        <Card className="relative gap-3 overflow-hidden p-4">
-            <div className={cn("absolute inset-y-0 left-0 w-[3px]", TONE_MARKER_CLASS[status.tone])} />
-
+        <Card className="gap-3 p-4">
             <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                     <div className="text-sm font-semibold">{title}</div>
                     <div className="mt-0.5 text-xs tabular-nums text-muted-foreground">
                         {formatDataFetchTimestamp(run.startedAt)} 実行
-                        {run.targetDay && ` · 対象日 ${formatRecordDay(run.targetDay)}`}
+                        {run.targetDay && <span className="ml-3">対象日 {formatRecordDay(run.targetDay)}</span>}
                     </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-1">
@@ -83,10 +87,11 @@ export function RunSummaryCard({
                     )}
                     <span
                         className={cn(
-                            "rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+                            "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
                             TONE_BADGE_CLASS[status.tone]
                         )}
                     >
+                        <StatusIcon className="size-3 shrink-0" aria-hidden />
                         {status.label}
                     </span>
                 </div>
@@ -113,7 +118,7 @@ export function RunSummaryCard({
             {(trigger || run.sourceLabel || run.message || failedItems.length > 0) && (
                 <div className="space-y-1 border-t pt-2.5 text-xs text-muted-foreground">
                     {trigger && <p>{trigger.note}</p>}
-                    {run.sourceLabel && <p className="tabular-nums">{run.sourceLabel}</p>}
+                    {run.sourceLabel && <p className="tabular-nums">{displaySourceLabel(run.sourceLabel)}</p>}
                     {run.message && <p>{run.message}</p>}
                     {failedItems.map((item) => (
                         <p key={item.id} className="flex items-start gap-1.5">
@@ -205,7 +210,7 @@ function Stat({
 }) {
     return (
         <div>
-            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            <div className="text-[10px] font-medium text-muted-foreground">
                 {label}
             </div>
             <div

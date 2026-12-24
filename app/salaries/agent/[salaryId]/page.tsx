@@ -45,7 +45,7 @@ export default async function AgentSalaryPage({ params }: { params: Promise<{ sa
                         </div>
                     </dl>
                     <p className="text-xs text-muted-foreground">
-                        支給日 {salary.salaryDate.slice(0, 10).replaceAll("-", "/")} ・ 給与に登録済み
+                        <span className="mr-3">支給日 {salary.salaryDate.slice(0, 10).replaceAll("-", "/")}</span>給与に登録済み
                     </p>
                 </CardContent>
             </Card>

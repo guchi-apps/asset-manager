@@ -113,14 +113,14 @@ export function PriceFields({
                   billingDay: Number(values.billingDay) || 1,
                   billingMonth: Number(values.billingMonth) || 1,
                   billingInterval: interval,
-              })} ・ 月あたり ${formatAmount(
+              })}（月あたり ${formatAmount(
                   getMonthlyAmount({
                       amount,
                       billingCycle: values.billingCycle,
                       billingInterval: interval,
                   }),
                   values.currency
-              )}`
+              )}）`
             : null
 
     return (
@@ -247,7 +247,7 @@ export function PriceFields({
             </div>
 
             {variableAmount && (
-                <p className="text-xs text-muted-foreground">支払いの明細が紐づくまでは、目安額を使います。</p>
+                <p className="text-xs text-muted-foreground">支払いの明細が紐付くまでは、目安額を使います。</p>
             )}
             {preview && <p className="text-xs text-muted-foreground">{preview}</p>}
             {Number(values.billingDay) > 28 && (
@@ -265,7 +265,6 @@ export function PriceFields({
                     onChange={(event) => set("planName", event.target.value)}
                     placeholder="例: Pro"
                 />
-                <p className="text-xs text-muted-foreground">一覧と詳細の「プラン」に表示されます。</p>
             </div>
 
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -277,7 +276,6 @@ export function PriceFields({
                     onChange={(event) => set("memo", event.target.value)}
                     placeholder="例: 学割適用 / 値上げ / 用途が増えたため"
                 />
-                <p className="text-xs text-muted-foreground">この履歴の行にだけ表示されます。</p>
             </div>
         </div>
     )

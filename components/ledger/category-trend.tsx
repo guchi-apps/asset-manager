@@ -12,6 +12,7 @@ import { formatYen } from "@/components/ledger/format"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { buildCategoryTrend, findUnusualCategories, heatLevel, selectTrendRow, type CategoryTrendRow, type UnusualCategory } from "@/lib/ledger-category-trend"
 import { cn } from "@/lib/utils"
+import { HelpTip } from "@/components/ui/help-tip"
 
 type Kind = "expense" | "income"
 
@@ -173,10 +174,9 @@ export function CategoryTrend({
                         </div>
                     </CardHeader>
                     <CardContent className="@container flex min-w-0 flex-col gap-2 px-4">
-                        <p className="text-xs text-muted-foreground">
-                            {isMobile ? "行をタップすると詳細が開きます。" : "行を選ぶと詳細が出ます。"}
-                            色はそのカテゴリの月平均と比べた多さです。
-                            {averageNote && `月平均は締まった期間（${averageNote}）だけで出しています。`}
+                        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                            色は月平均と比べた多さです
+                            {averageNote && <HelpTip>月平均は締まった期間（{averageNote}）だけで出しています。</HelpTip>}
                         </p>
                         {failed && <p className="text-sm text-destructive">推移を読み込めませんでした。</p>}
                         {!failed && !series && <p className="text-sm text-muted-foreground">読み込み中…</p>}

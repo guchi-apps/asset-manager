@@ -136,8 +136,9 @@ function ExcludedRow({ row }: { row: AllocationRow }) {
                     </div>
                 </div>
                 <div className="text-[10px] tabular-nums text-muted-foreground">
-                    {formatAmount(row.currentValue)}円 ・ 総資産の {formatRatio(row.currentRatio)}%
-                    ／ 母数に含めていません
+                    <span className="mr-2">{formatAmount(row.currentValue)}円</span>
+                    <span className="mr-2">総資産の {formatRatio(row.currentRatio)}%</span>
+                    合計に含めていません
                 </div>
             </div>
         </div>
@@ -184,7 +185,7 @@ export function DriftTable({ rows, threshold }: DriftTableProps) {
                 <div className="hidden grid-cols-[minmax(96px,1.1fr)_minmax(104px,1fr)_minmax(120px,2fr)_64px_104px_66px] items-center gap-3 border-b px-4 py-2 md:grid">
                     <span className="text-[9px] font-bold tracking-wider text-muted-foreground">項目</span>
                     <span className="text-right text-[9px] font-bold tracking-wider text-muted-foreground">評価額</span>
-                    <span className="text-[9px] font-bold tracking-wider text-muted-foreground">現在 ／ 目標</span>
+                    <span className="text-[9px] font-bold tracking-wider text-muted-foreground">現在と目標</span>
                     <span className="text-right text-[9px] font-bold tracking-wider text-muted-foreground">ズレ</span>
                     <span className="text-right text-[9px] font-bold tracking-wider text-muted-foreground">金額差</span>
                     <span />
@@ -201,8 +202,8 @@ export function DriftTable({ rows, threshold }: DriftTableProps) {
                                     <span className="ml-0.5 text-[9px] opacity-65">円</span>
                                 </div>
                                 <div className="text-right text-[9px] tabular-nums text-muted-foreground">
-                                    {formatRatio(row.currentRatio)}% ／{" "}
-                                    {row.targetRatio != null ? `${formatRatio(row.targetRatio)}%` : "--"}
+                                    <span className="mr-2">{formatRatio(row.currentRatio)}%</span>
+                                    目標 {row.targetRatio != null ? `${formatRatio(row.targetRatio)}%` : "--"}
                                 </div>
                                 {row.monthlyDeposit != null && (
                                     <div className="text-right text-[9px] font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
@@ -236,10 +237,10 @@ export function DriftTable({ rows, threshold }: DriftTableProps) {
                             </div>
                             <Bar row={row} scaleMax={scaleMax} />
                             <div className="text-[10px] tabular-nums text-muted-foreground">
-                                {formatAmount(row.currentValue)}円 ・ {formatRatio(row.currentRatio)}%
+                                <span className="mr-2">{formatAmount(row.currentValue)}円</span>{formatRatio(row.currentRatio)}%
                                 {row.targetRatio != null && (
                                     <>
-                                        {" ／ 目標 "}
+                                        <span className="ml-2">目標 </span>
                                         {formatRatio(row.targetRatio)}%
                                         <span className={`ml-1 font-semibold ${driftColorClass(row.diffValue != null ? -row.diffValue : null)}`}>
                                             {formatSignedAmount(row.diffValue ?? 0)}円
@@ -248,7 +249,7 @@ export function DriftTable({ rows, threshold }: DriftTableProps) {
                                 )}
                                 {row.monthlyDeposit != null && (
                                     <span className="ml-1 font-semibold text-emerald-600 dark:text-emerald-400">
-                                        ・積立 {formatAmount(row.monthlyDeposit)}円/月
+                                        積立 {formatAmount(row.monthlyDeposit)}円/月
                                     </span>
                                 )}
                             </div>
@@ -263,7 +264,7 @@ export function DriftTable({ rows, threshold }: DriftTableProps) {
                                 リバランス対象外
                             </span>
                             <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
-                                {excludedRows.length}件 ・ {formatAmount(excludedValue)}円（母数に含めない）
+                                <span className="mr-2">{excludedRows.length}件</span>{formatAmount(excludedValue)}円（合計に含めない）
                             </span>
                         </div>
                         {excludedRows.map((row) => (

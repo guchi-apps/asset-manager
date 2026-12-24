@@ -15,7 +15,7 @@
  */
 
 import * as React from "react"
-import { Check, ChevronRight, ChevronsUpDown, Loader2, Search, Sparkles } from "lucide-react"
+import { Check, ChevronRight, ChevronsUpDown, Loader2, Search } from "lucide-react"
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -322,7 +322,6 @@ function AiSuggestions({
         <div className="border-primary/40 bg-primary/5 mx-3 my-2.5 rounded-lg border p-2.5">
             <div className="flex items-center justify-between gap-2">
                 <span className={cn("text-primary flex items-center gap-1 font-medium text-xs")}>
-                    <Sparkles className="size-3.5" />
                     AIのおすすめ
                 </span>
                 {state.status !== "loading" && (

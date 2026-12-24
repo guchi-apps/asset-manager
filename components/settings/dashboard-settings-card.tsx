@@ -6,7 +6,6 @@ import { Clock } from "lucide-react"
 import {
     Card,
     CardContent,
-    CardDescription,
     CardHeader,
     CardTitle,
 } from "@/components/ui/card"
@@ -84,7 +83,6 @@ export function DashboardSettingsCard() {
                     <Clock className="h-5 w-5" />
                     ダッシュボード設定
                 </CardTitle>
-                <CardDescription>ダッシュボードの表示設定を管理します。</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
                 <div className="grid w-full max-w-sm items-center gap-1.5">
@@ -100,9 +98,6 @@ export function DashboardSettingsCard() {
                             <SelectItem value="ALL">全期間</SelectItem>
                         </SelectContent>
                     </Select>
-                    <p className="text-sm text-muted-foreground">
-                        開いたときに最初に表示される期間を設定します。
-                    </p>
                 </div>
 
                 <div className="grid w-full max-w-sm items-center gap-1.5 border-t pt-4">
@@ -123,7 +118,7 @@ export function DashboardSettingsCard() {
                         </SelectContent>
                     </Select>
                     <p className="text-sm text-muted-foreground">
-                        直近の記録と比べた変動率がこの値を超えたとき、ダッシュボードの一番上で知らせます。入出金による増減は差し引きます。
+                        直近の記録と比べて超えたら知らせます。入出金は除きます。
                     </p>
                 </div>
 
@@ -145,7 +140,7 @@ export function DashboardSettingsCard() {
                         </SelectContent>
                     </Select>
                     <p className="text-sm text-muted-foreground">
-                        変動率とあわせて、この金額を超えたときだけ知らせます。金額の小さい項目のわずかな上下で表示されるのを防ぎます。
+                        この金額も超えたときだけ知らせます。
                     </p>
                 </div>
             </CardContent>

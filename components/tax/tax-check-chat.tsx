@@ -331,7 +331,7 @@ export function TaxCheckChat({
                 </div>
                 {rows.length > 0 && duplicated.length > 0 && (
                   <p className="text-xs text-amber-700 dark:text-amber-400">
-                    申告で追加する控除に{duplicated.join("・")}が登録されています。この票に含まれている場合は、記録を削除してください。
+                    申告で追加する控除に{duplicated.join("、")}が登録されています。この票に含まれている場合は、記録を削除してください。
                   </p>
                 )}
                 {manualCount > 0 && (

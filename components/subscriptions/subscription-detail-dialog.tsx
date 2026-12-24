@@ -302,7 +302,7 @@ export function SubscriptionDetail({
 
                     <span className="text-muted-foreground">請求</span>
                     <span>
-                        {formatBillingDay(subscription.currentPrice)} ・ 1回{" "}
+                        <span className="mr-3">{formatBillingDay(subscription.currentPrice)}</span>1回{" "}
                         {subscription.variableAmount && "約 "}
                         {formatAmount(subscription.expectedAmount, subscription.currentPrice.currency)}
                     </span>
@@ -314,7 +314,7 @@ export function SubscriptionDetail({
                                 {subscription.estimate.basis === "PAYMENTS"
                                     ? `直近12か月の支払い${subscription.estimate.count}件の平均（目安額 ${formatAmount(subscription.currentPrice.amount, subscription.currentPrice.currency)}）`
                                     : subscription.currentPrice.currency === "JPY"
-                                      ? "目安額（直近12か月に紐づいた支払いがありません）"
+                                      ? "目安額（直近12か月に紐付いた支払いがありません）"
                                       : "目安額（外貨建ては支払いの平均を使いません）"}
                             </span>
                         </>
@@ -415,7 +415,7 @@ export function SubscriptionDetail({
 
                 <div className="flex flex-col gap-2 border-t pt-4">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                        <span className="text-xs font-medium text-muted-foreground">
                             料金・プランの変更履歴
                         </span>
                         {!isAdding && (
@@ -512,7 +512,7 @@ export function SubscriptionDetail({
                                             </span>
                                         </span>
                                         <span className="text-xs text-muted-foreground">
-                                            {formatBillingDay(entry)} ・ {formatDay(entry.effectiveFrom)}〜
+                                            <span className="mr-3">{formatBillingDay(entry)}</span>{formatDay(entry.effectiveFrom)}〜
                                             {isCurrent && index === 0 ? "（適用中）" : ""}
                                         </span>
                                         {entry.memo && (
@@ -537,7 +537,7 @@ export function SubscriptionDetail({
 
                 <div className="flex flex-col gap-2 border-t pt-4">
                     <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                        <span className="text-xs font-medium text-muted-foreground">
                             支払い方法の変更履歴
                         </span>
                         {!isAddingPaymentMethod && (
@@ -675,7 +675,7 @@ export function SubscriptionDetail({
                             <DialogDescription>
                                 {pendingDelete
                                     ? `${formatDay(pendingDelete.effectiveFrom)}〜の料金（${
-                                          pendingDelete.planName ? `${pendingDelete.planName}・` : ""
+                                          pendingDelete.planName ? `${pendingDelete.planName} ` : ""
                                       }${formatAmount(pendingDelete.amount, pendingDelete.currency)}）を削除します。この操作は取り消せません。`
                                     : ""}
                             </DialogDescription>

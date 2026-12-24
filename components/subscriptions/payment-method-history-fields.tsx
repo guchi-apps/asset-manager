@@ -92,7 +92,6 @@ export function PaymentMethodHistoryFields({
                     onChange={(event) => set("memo", event.target.value)}
                     placeholder="例: カードの更新 / Gmail請求メールとZaimの支出が一致"
                 />
-                <p className="text-xs text-muted-foreground">この履歴の行にだけ表示されます。</p>
             </div>
         </div>
     )

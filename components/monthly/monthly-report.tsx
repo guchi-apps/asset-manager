@@ -72,7 +72,7 @@ export function MonthlyReport({ report }: { report: PayPeriodReport }) {
         <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-end justify-between gap-2">
                 <p className="text-sm text-muted-foreground">
-                    給料日（毎月{dayLabel}・{WEEKDAY_RULE_LABEL[settings.rule]}）で区切った期間ごとの推移です。
+                    給料日（毎月{dayLabel}、{WEEKDAY_RULE_LABEL[settings.rule]}）で区切っています。
                     <Link href="/ledger/settings" className="ml-1 underline underline-offset-2">区切りを変更</Link>
                 </p>
                 <div className="flex gap-1.5" role="group" aria-label="表示期間">
@@ -122,9 +122,6 @@ export function MonthlyReport({ report }: { report: PayPeriodReport }) {
             <Card>
                 <CardHeader className="pb-2">
                     <CardTitle className="text-base">入金額と評価損益の増減</CardTitle>
-                    <CardDescription>
-                        入金額より評価損益の増減が大きい期間は、運用で資産が増えた期間です。
-                    </CardDescription>
                 </CardHeader>
                 <CardContent>
                     <div className="h-64 w-full md:h-80">
@@ -155,7 +152,7 @@ export function MonthlyReport({ report }: { report: PayPeriodReport }) {
                 <CardHeader className="pb-2">
                     <CardTitle className="text-base">期間ごとの内訳</CardTitle>
                     <CardDescription>
-                        実現損益は、含み損益から売却で確定へ移った分です。評価損益の増減には合算していません。
+                        実現損益は評価損益の増減に含めません。
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="overflow-x-auto">

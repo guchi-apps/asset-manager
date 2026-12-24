@@ -10,6 +10,7 @@ import { formatYen } from "@/components/ledger/format"
 import { splitEntryBySubscriptionsAction } from "@/app/actions/ledger"
 import { SPLIT_MAX_PARTS, validateSplitParts } from "@/lib/ledger-subscription-split"
 import type { LedgerSubscriptionState } from "@/lib/ledger-subscription-service"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * まとめて請求されたカード明細を、定期払いごとの支出に分けて紐付ける（Issue #2003）。
@@ -64,8 +65,9 @@ export function SubscriptionSplitSection({
                 <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => setOpen(true)}>
                     定期払いに分けて紐付ける
                 </Button>
-                <p className="text-xs text-muted-foreground">
-                    まとめて請求された明細（例: {formatYen(3360)}＝{formatYen(3000)}＋{formatYen(360)}）を、定期払いごとの支払いに分けます。
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    まとめて請求された明細向け
+                    <HelpTip>まとめて請求された明細（例: {formatYen(3360)}＝{formatYen(3000)}＋{formatYen(360)}）を、定期払いごとの支払いに分けます。</HelpTip>
                 </p>
             </div>
         )
@@ -105,7 +107,9 @@ export function SubscriptionSplitSection({
                 })}
             </ul>
             <p className={`text-xs tabular-nums ${invalid ? "text-destructive" : "text-muted-foreground"}`}>
-                合計 {formatYen(sum)} ／ 明細 {formatYen(total)}（残り {formatYen(total - sum)}）{invalid ? `　${invalid}` : ""}
+                <span className="mr-3">合計 {formatYen(sum)}</span>
+                <span className="mr-3">明細 {formatYen(total)}</span>
+                残り {formatYen(total - sum)}{invalid ? `　${invalid}` : ""}
             </p>
             <div className="flex gap-1.5">
                 <Button type="button" size="sm" disabled={busy || parts.length === 0 || invalid !== null} onClick={() => void run()}>

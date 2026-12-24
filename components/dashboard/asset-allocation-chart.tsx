@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { Loader2 } from "lucide-react"
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, ReferenceLine } from "recharts"
 
 import {
@@ -246,7 +247,8 @@ export function AssetAllocationChart({
                 <div className="flex-1 flex flex-col py-4 border-l max-h-full overflow-y-auto overflow-x-hidden scrollbar-hide gap-y-2">
                     <div className="flex flex-col gap-y-1.5 px-4">
                         {!activePoint ? (
-                            <span className="text-[10px] text-muted-foreground animate-pulse font-medium">
+                            <span className="flex items-center gap-1 text-[10px] text-muted-foreground font-medium">
+                                <Loader2 className="size-3 animate-spin" aria-hidden />
                                 計算中...
                             </span>
                         ) : (

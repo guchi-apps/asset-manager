@@ -116,8 +116,8 @@ export function MergeTransferPanel({
                                                 <span className="ml-1.5 rounded-full border px-1.5 text-[10.5px] text-muted-foreground">集計に含めない</span>
                                             )}
                                         </span>
-                                        <span className="truncate text-[11px] leading-snug text-muted-foreground sm:text-xs">
-                                            {[accountsLabel(c), c.place, c.imported ? "取り込み" : "手入力"].filter(Boolean).join(" ・ ")}
+                                        <span className="flex gap-x-3 overflow-hidden text-[11px] leading-snug whitespace-nowrap text-muted-foreground sm:text-xs">
+                                            {[accountsLabel(c), c.place, c.imported ? "取り込み" : "手入力"].filter(Boolean).map((part, i) => <span key={i} className="truncate">{part}</span>)}
                                         </span>
                                     </span>
                                 </button>

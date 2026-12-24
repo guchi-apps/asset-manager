@@ -754,7 +754,7 @@ export function buildRecurringDepositFetchItems(
     return result.entries.map((entry) => ({
         outcome: entry.outcome,
         label: entry.categoryName,
-        source: `${entry.targetMonth} · ${describeWindow(entry.windowFrom, entry.windowTo)}`,
+        source: `${entry.targetMonth}（${describeWindow(entry.windowFrom, entry.windowTo)}）`,
         amount: entry.outcome === "REFLECTED" ? entry.amount : null,
         previousValue: entry.previousValue,
         recordDay: entry.detectedDay,
@@ -987,7 +987,7 @@ export async function reconcileRecurringDepositLink(
                 decidedAt: now,
             })
         } else if (record && record.status === "REGISTERED") {
-            // 紐づけていた入金が消えた。記録は残し、未検出へ戻す。
+            // 紐付けていた入金が消えた。記録は残し、未検出へ戻す。
             await saveMonthRecord(prisma, userId, categoryId, month, {
                 ruleId: record.ruleId,
                 amount: record.amount,
@@ -997,7 +997,7 @@ export async function reconcileRecurringDepositLink(
                 detectedDay: null,
                 transactionId: null,
                 reason: "depositRemoved",
-                detail: "紐づけていた入金が見つからなくなりました。",
+                detail: "紐付けていた入金が見つからなくなりました。",
                 decidedAt: now,
             })
         }

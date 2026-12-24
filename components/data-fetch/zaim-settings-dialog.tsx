@@ -154,7 +154,7 @@ export function ZaimSettingsDialog({
                 return
             }
             if (result.freshness.empty) {
-                toast.warning("AIDE側にZaimの取得結果がまだありません")
+                toast.warning("Zaimの読み取り結果がまだありません")
             }
             setTestResult({ entries: result.entries, unmatched: result.unmatched })
         } finally {

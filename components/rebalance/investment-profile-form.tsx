@@ -92,7 +92,7 @@ export function InvestmentProfileForm({ profile, monthlyDeposit, onSaved }: Inve
         return (
             <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-dashed px-2.5 py-2">
                 <span className="w-full text-[10px] font-bold text-muted-foreground">
-                    投資プロフィール（保存済み。配分の提案に使います）
+                    投資プロフィール（保存済み）
                 </span>
                 {profile.birthYear != null && (
                     <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold">
@@ -132,7 +132,7 @@ export function InvestmentProfileForm({ profile, monthlyDeposit, onSaved }: Inve
     return (
         <div className="flex flex-col gap-2 rounded-md border border-dashed px-2.5 py-2">
             <span className="text-[10px] font-bold text-muted-foreground">
-                投資プロフィール（任意。保存すると次回から入力不要）
+                投資プロフィール（任意）
             </span>
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
                 <label className="flex flex-col gap-1">
@@ -193,7 +193,7 @@ export function InvestmentProfileForm({ profile, monthlyDeposit, onSaved }: Inve
             </div>
             <div className="flex items-center gap-2">
                 <span className="text-[10px] text-muted-foreground">
-                    年齢とリタイアまでの年数、リスク許容度から配分を提案します。積立額は「積立設定」の値を使います。
+                    積立額は「積立設定」の値を使います。
                 </span>
                 <div className="ml-auto flex shrink-0 gap-1.5">
                     {hasInvestmentProfile(profile) && (

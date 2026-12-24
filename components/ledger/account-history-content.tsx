@@ -219,7 +219,7 @@ function HoldingsPanel({ holdings }: { holdings: AccountHoldings }) {
                     </li>
                 ))}
             </ul>
-            <p className="text-xs text-muted-foreground">投資資産の画面と同じ、最新の記録の評価額です</p>
+            <p className="text-xs text-muted-foreground">最新の記録の評価額です</p>
         </div>
     )
 }

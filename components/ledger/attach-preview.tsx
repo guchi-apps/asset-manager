@@ -58,7 +58,7 @@ export type AttachPanelSelection = AttachSelection & { category?: boolean }
 export function receiptPanelPreview(view: AttachPreviewView): AttachPanelPreview {
     return {
         key: `receipt-${view.receipt.id}`,
-        badge: `${view.receipt.label}${view.receipt.storeName ? `・${view.receipt.storeName}` : ""}`,
+        badge: `${view.receipt.label}${view.receipt.storeName ? `（${view.receipt.storeName}）` : ""}`,
         source: "receipt",
         entryDate: view.entryDate,
         amount: view.amount,
@@ -70,7 +70,7 @@ export function receiptPanelPreview(view: AttachPreviewView): AttachPanelPreview
 export function subscriptionPanelPreview(view: SubscriptionAttachPreviewView): AttachPanelPreview {
     return {
         key: `subscription-${view.subscription.id}`,
-        badge: `定期払い・${view.subscription.name}`,
+        badge: `定期払い ${view.subscription.name}`,
         source: "subscription",
         entryDate: view.entryDate,
         amount: view.amount,

@@ -147,7 +147,13 @@ export function RecurringDepositDetailDialog({
                     <DialogTitle>{target?.categoryName} の積立</DialogTitle>
                     <DialogDescription>
                         {target &&
-                            `毎月 ${Math.round(target.amount).toLocaleString()}円 · 予定日 ${formatRecordDay(target.expectedDate)} · ${formatMonthTitle(target.month)}ぶん（${STATE_SUMMARY[target.state] ?? ""}）`}
+                            (
+                                <span className="flex flex-wrap gap-x-3">
+                                    <span>毎月 {Math.round(target.amount).toLocaleString()}円</span>
+                                    <span>予定日 {formatRecordDay(target.expectedDate)}</span>
+                                    <span>{formatMonthTitle(target.month)}ぶん（{STATE_SUMMARY[target.state] ?? ""}）</span>
+                                </span>
+                            )}
                     </DialogDescription>
                 </DialogHeader>
 
@@ -237,7 +243,7 @@ export function RecurringDepositDetailDialog({
                                     />
                                     <p className="text-xs text-muted-foreground">
                                         選べるのは {formatRecordDay(ready.windowFrom)}〜
-                                        {formatRecordDay(ready.selectableTo)} です（今日より先は選べません）。登録すると夜の自動判定より優先され、この月は判定しません。
+                                        {formatRecordDay(ready.selectableTo)} です。登録すると、この月の自動判定はしません。
                                     </p>
                                 </div>
                             </>

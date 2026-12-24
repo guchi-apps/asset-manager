@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label"
 import type { MileageProgress, MileageSnapshot } from "@/lib/etc-mileage"
 import { jstTodayKey } from "@/lib/date-field"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /** `YYYY-MM-DD` を「11/20」にする */
 function formatMonthDay(date: string): string {
@@ -72,10 +73,12 @@ export function MileageCard({ accountId, mileage }: { accountId: number; mileage
                     "ETCマイレージサービスで見た還元の残高を入れると、以降の使用分を引いて残高を推定します"
                 )}
             </p>
-            <p className="text-xs text-muted-foreground">
-                使用分は、この口座の出金（ポイントを使う前の利用実績）からカードの振替（使った後の請求額）を引いた差です。
-                {mileage.cutoff ? `${formatDate(mileage.cutoff)}の振替までで数え、` : ""}
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 請求待ちの利用 {formatYen(mileage.unbilled)} は含めません
+                <HelpTip>
+                    使用分は、この口座の出金（ポイントを使う前の利用実績）からカードの振替（使った後の請求額）を引いた差です。
+                    {mileage.cutoff ? `${formatDate(mileage.cutoff)}の振替まで数えています。` : ""}
+                </HelpTip>
             </p>
             <div className="flex justify-end">
                 <Button type="button" variant="outline" size="sm" className="max-sm:w-full" onClick={() => setInputOpen(true)}>
@@ -149,7 +152,7 @@ function MileageSnapshotDialog({
                     <DialogHeader>
                         <DialogTitle>還元の残高を入力</DialogTitle>
                         <DialogDescription>
-                            ETCマイレージサービスの「還元額」の残高（円分）と、その値がいつ時点かを入れます。以降に使った分をこの家計簿の記録から引いて、残高を推定します。同じ日付で入れ直すと上書きします。
+                            ETCマイレージサービスの「還元額」の残高と、その日付を入れます。同じ日付で入れ直すと上書きします。
                         </DialogDescription>
                     </DialogHeader>
                     <form className="flex flex-col gap-4" onSubmit={handleSubmit}>

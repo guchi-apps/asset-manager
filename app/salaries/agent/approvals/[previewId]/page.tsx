@@ -66,7 +66,7 @@ export default async function SalaryAgentApprovalPage({ params }: { params: Prom
                     <Badge variant={status === "pending" ? "default" : "secondary"}>{STATUS_LABELS[status]}</Badge>
                 </CardHeader>
                 <CardContent className="space-y-1 text-sm text-muted-foreground">
-                    <p>AIDEが読み取った内容です。承認するとすぐに給与へ登録し、支給日前でも明細を表示できます。承認するまで登録されません。</p>
+                    <p>AIDEが読み取った内容です。承認すると給与へ登録します。</p>
                     <p>有効期限: {new Date(data.expiresAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</p>
                 </CardContent>
             </Card>

@@ -237,7 +237,7 @@ Zaimの明細を読む操作は、**どれも定期実行しない**（押した
 | 変数 | 用途 |
 | --- | --- |
 | `ANTHROPIC_API_KEY` | レシート解析。未設定だと撮影ボタンが押せない |
-| `ANTHROPIC_RECEIPT_MODEL` | 任意。未設定なら `claude-opus-5` |
+| `ANTHROPIC_RECEIPT_MODEL` | 任意。未設定なら `claude-opus-5-6` |
 | `RECEIPT_STORAGE_DIR` | 任意。未設定なら `<リポジトリ>/storage/receipts` |
 | `AIDE_ZAIM_WRITE_SECRET` | **Web版登録（#302）に必須。** AIDE側の同名の値。`AIDE_READ_SECRET` とは別物 |
 | `AIDE_BASE_URL` | 任意。未設定なら `http://127.0.0.1:3114` |

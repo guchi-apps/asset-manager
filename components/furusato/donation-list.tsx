@@ -111,7 +111,7 @@ export function FurusatoDonationList({ donations, isFiltered }: { donations: Fur
                     <thead>
                         <tr className="border-b text-left text-xs text-muted-foreground">
                             <th className="px-3 py-2 font-medium">受領日</th>
-                            <th className="px-3 py-2 font-medium">自治体 / 返礼品</th>
+                            <th className="px-3 py-2 font-medium">自治体と返礼品</th>
                             <th className="px-3 py-2 text-right font-medium">金額</th>
                             <th className="px-3 py-2 font-medium">ワンストップ</th>
                             <th className="px-3 py-2 font-medium">証明書</th>
@@ -126,7 +126,7 @@ export function FurusatoDonationList({ donations, isFiltered }: { donations: Fur
                                 <td className="px-3 py-3">
                                     <p className="font-medium">{donation.municipality}</p>
                                     <p className="text-xs text-muted-foreground">
-                                        {[donation.returnItem, donation.category, donation.portalSite].filter(Boolean).join("・")}
+                                        {[donation.returnItem, donation.category, donation.portalSite].filter(Boolean).map((part, i) => <span key={i} className="mr-3">{part}</span>)}
                                     </p>
                                     {donation.memo && <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{donation.memo}</p>}
                                 </td>
@@ -152,8 +152,8 @@ export function FurusatoDonationList({ donations, isFiltered }: { donations: Fur
                             <div className="min-w-0">
                                 <p className="font-medium">{donation.municipality}</p>
                                 <p className="break-words text-xs text-muted-foreground">
-                                    {formatDay(donation.donatedAt)}
-                                    {donation.returnItem ? `・${donation.returnItem}` : ""}
+                                    <span className="mr-3">{formatDay(donation.donatedAt)}</span>
+                                    {donation.returnItem}
                                 </p>
                             </div>
                             <p className="shrink-0 font-semibold tabular-nums">{yen(donation.amount)}</p>

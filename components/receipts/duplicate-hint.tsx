@@ -203,7 +203,7 @@ function CounterpartLine({
                 <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{counterpart.storeName ?? "店舗名なし"}</span>
                     <span className="block text-[11px] text-muted-foreground">
-                        {formatDayKey(counterpart.date)}・
+                        <span className="mr-3">{formatDayKey(counterpart.date)}</span>
                         {RECEIPT_STATUS_LABEL[counterpart.status] ?? counterpart.status}
                     </span>
                 </span>
@@ -225,7 +225,7 @@ function CounterpartLine({
                     {account && <span className="font-normal text-muted-foreground">（{account}）</span>}
                 </span>
                 <span className="block text-[11px] text-muted-foreground">
-                    {formatDayKey(counterpart.date)}・Zaimに記録済み
+                    <span className="mr-3">{formatDayKey(counterpart.date)}</span>Zaimに記録済み
                     {counterpart.moneyIds.length > 1 && `（${counterpart.moneyIds.length}件の合計）`}
                 </span>
             </span>
@@ -252,7 +252,7 @@ export function DuplicateNotice({
         : duplicates.error
           ? "重複を確認できませんでした: " + duplicates.error
           : zaim?.checked
-            ? `Zaimの明細 ${zaim.count}件とも照合済み（${formatCheckedAt(zaim.checkedAt)}にAIDEが読んだ一覧）`
+            ? `Zaimの明細 ${zaim.count}件とも照合済み（${formatCheckedAt(zaim.checkedAt)}に読み取った一覧）`
             : (zaim?.reason ?? "")
 
     if (count === 0) {

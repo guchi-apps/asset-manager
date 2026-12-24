@@ -73,7 +73,7 @@ export function AppSidebar({
                                     <Image src="/icon.svg" alt="App Logo" className="size-4" width={16} height={16} />
                                 </div>
                                 <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
-                                    <span className="truncate font-semibold uppercase tracking-widest">
+                                    <span className="truncate font-semibold">
                                         Asset Manager
                                     </span>
                                     <span className="truncate text-xs text-muted-foreground">

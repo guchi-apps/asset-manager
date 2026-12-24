@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Check, Loader2, Sparkles, Undo2 } from "lucide-react"
+import { Check, ListPlus, Loader2, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -53,7 +53,7 @@ function sampleText(sample: RuleSuggestion["samples"][number]): string {
     const parts = [sample.place ?? "（お店なし）"]
     if (sample.memo) parts.push(sample.memo)
     if (sample.name && sample.name !== sample.place) parts.push(sample.name)
-    return parts.join("・")
+    return parts.join("　")
 }
 
 /**
@@ -130,7 +130,7 @@ export function RuleSuggestions({
                     </span>
                 </div>
                 <Button size="sm" className="w-full sm:w-auto" disabled={busy || unclassifiedCount === 0} onClick={suggest}>
-                    {loading ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                    {loading ? <Loader2 className="animate-spin" /> : <ListPlus />}
                     {items ? "提案を作り直す" : "ルールを提案してもらう"}
                 </Button>
             </div>

@@ -50,7 +50,7 @@ export function MatchReview({
                         カード明細が届かないもの {unmatched.length > 0 && <Badge variant="secondary">{unmatched.length}</Badge>}
                     </CardTitle>
                     <CardDescription>
-                        口座を決めずに登録してから{UNMATCHED_PENDING_DAYS}日たっても、カード明細と結び付いていません。払った口座を決めるか、取り消してください。
+                        口座を決めずに登録してから{UNMATCHED_PENDING_DAYS}日たっても、カード明細と紐付いていません。払った口座を決めるか、取り消してください。
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col">
@@ -89,8 +89,8 @@ function UnmatchedRow({
             </div>
             <span className="truncate text-xs text-muted-foreground">
                 {formatDate(item.date)}
-                {item.items.length > 0 ? `・${item.items.join("、")}` : ""}
-                {item.evidence.length > 0 ? `（${item.evidence.join("・")}）` : ""}
+                {item.items.length > 0 && <span className="ml-3">{item.items.join("、")}</span>}
+                {item.evidence.length > 0 ? `（${item.evidence.join("、")}）` : ""}
             </span>
             <div className="flex flex-wrap items-center gap-2">
                 <Select value={accountId} onValueChange={setAccountId}>

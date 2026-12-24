@@ -315,7 +315,7 @@ export function PayslipPdfImport({
           <div>
             <p className="font-medium">PDFから読み取る</p>
             <p className="text-xs text-muted-foreground">
-              {documentName}のPDFから金額を読み取り、下のフォームに入れます。PDFはサーバーに保存しません。
+              {documentName}のPDFを読み取ります。PDFは保存しません。
             </p>
           </div>
           <Button

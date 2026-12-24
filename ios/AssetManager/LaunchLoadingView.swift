@@ -18,17 +18,9 @@ struct LaunchLoadingView: View {
     var body: some View {
         ZStack {
             Color("HeaderBand")
-            glow
-
             Image("LaunchLogo")
                 .resizable()
                 .frame(width: Self.iconSize, height: Self.iconSize)
-                .background(
-                    RoundedRectangle(cornerRadius: 29)
-                        .fill(Color.accentColor.opacity(0.16))
-                        .padding(-10)
-                )
-                .shadow(color: Color.accentColor.opacity(0.4), radius: 13, y: 10)
                 .accessibilityHidden(true)
                 // 下の文字はアイコンの位置に影響させない（overlayで下へ垂らす）
                 .overlay(alignment: .top) {
@@ -51,27 +43,6 @@ struct LaunchLoadingView: View {
             guard (try? await Task.sleep(for: Self.slowAfter)) != nil else { return }
             isSlow = true
         }
-    }
-
-    private var glow: some View {
-        GeometryReader { proxy in
-            ZStack {
-                EllipticalGradient(
-                    colors: [Color.accentColor.opacity(0.26), .clear],
-                    center: .center
-                )
-                .frame(width: proxy.size.width * 1.8, height: proxy.size.height * 0.82)
-                .position(x: proxy.size.width / 2, y: -proxy.size.height * 0.1)
-
-                EllipticalGradient(
-                    colors: [Color.accentColor.opacity(0.12), .clear],
-                    center: .center
-                )
-                .frame(width: proxy.size.width * 2.4, height: proxy.size.height * 0.87)
-                .position(x: proxy.size.width / 2, y: proxy.size.height * 1.2)
-            }
-        }
-        .accessibilityHidden(true)
     }
 
     private var details: some View {

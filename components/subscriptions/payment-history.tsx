@@ -43,7 +43,7 @@ export function PaymentHistory({ subscriptionId, subscriptionName }: { subscript
     return (
         <div className="flex flex-col gap-2 border-t pt-4">
             <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                <span className="text-xs font-medium text-muted-foreground">
                     支払い履歴（家計簿）
                 </span>
                 <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
@@ -97,7 +97,7 @@ export function PaymentHistory({ subscriptionId, subscriptionName }: { subscript
                                 <span className="min-w-0">
                                     <span className="block truncate">{row.place || "（相手先なし）"}</span>
                                     <span className="block truncate text-xs text-muted-foreground">
-                                        {row.accountName && <>{row.accountName} · </>}
+                                        {row.accountName && <span className="mr-3">{row.accountName}</span>}
                                         <span className={row.uncategorized ? "italic" : "text-foreground/80"}>{row.categoryText}</span>
                                     </span>
                                     {row.accountMismatch && (

@@ -35,7 +35,8 @@ import {
     reconcileRecurringDepositsAction,
 } from "@/app/actions/recurring-deposits"
 import { RecurringDepositDetailDialog } from "./recurring-deposit-detail-dialog"
-import { TONE_BADGE_CLASS, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
+import { TONE_BADGE_CLASS, TONE_ICON, TONE_TEXT_CLASS } from "./tone"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * 「積立の自動登録」の欄（Issue #343・#696）。
@@ -82,17 +83,15 @@ function describeEntry(entry: RecurringDepositMonthEntry): string[] {
         case "autoRegistered":
         case "manualRegistered":
         case "registeredUnknown":
-            lines.push(`${formatRecordDay(entry.detectedDay)} に入金 · ${describeMethod(entry)}`)
+            lines.push(`${formatRecordDay(entry.detectedDay)} に入金（${describeMethod(entry)}）`)
             if (entry.needsLink) {
-                lines.push("入金は確認できましたが、月別の記録へはまだ紐づけていません")
+                lines.push("入金は確認できましたが、月別の記録へはまだ紐付けていません")
             } else if (decided) {
                 lines.push(decided)
             }
             break
         case "pending":
-            lines.push(
-                `毎晩 23:10 に「今日は入金日か」を判定 · 入金日の予測 ${formatRecordDay(entry.predictedDate)}`
-            )
+            lines.push(`入金日の予測 ${formatRecordDay(entry.predictedDate)}`)
             lines.push(`曖昧なときは ${formatDecisionAt(entry.decisionAt)} に窓内でいちばん近い日を選びます`)
             break
         case "upcoming":
@@ -196,7 +195,7 @@ export function RecurringDepositSection({
                 toast.error(result.error ?? "確認に失敗しました")
                 return
             }
-            toast.success("既存の入金を確認して、月別の記録へ紐づけました")
+            toast.success("既存の入金を確認して、月別の記録へ紐付けました")
             reload()
         } finally {
             setIsLinking(false)
@@ -205,24 +204,23 @@ export function RecurringDepositSection({
 
     return (
         <section className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <div className="flex items-center gap-1.5">
                 <h2 className="text-sm font-semibold">積立の自動登録</h2>
-                <span className="text-xs text-muted-foreground">
-                    毎日 23:10 に「今日は入金日か」を判定します（予測日の前後7日が対象）
-                </span>
+                <HelpTip>
+                    毎日 23:10 に「今日は入金日か」を判定します（予測日の前後7日が対象）。対象月は予定日の月です。
+                    入金額は設定した金額を使います。評価額の記録が無い日は飛ばし、4日以上あいた区間は候補にしません。
+                </HelpTip>
             </div>
 
             {rules.length === 0 || !view || !month || !thisMonth ? (
-                <Card className="relative gap-3 overflow-hidden p-4">
-                    <div className="absolute inset-y-0 left-0 w-[3px] bg-border" />
+                <Card className="gap-3 p-4">
                     <div className="text-sm font-semibold">まだ設定がありません</div>
                     <p className="text-sm text-muted-foreground">
-                        「積立設定」から資産ごとの毎月の入金額を登録すると、評価額が増えた日を見つけて入金として自動で登録します。
-                        入金日が月によってずれても構いません。
+                        「積立設定」で資産ごとの毎月の入金額を登録すると、入金を自動で登録します。
                     </p>
                 </Card>
             ) : (
-                <Card className="relative gap-3 overflow-hidden p-4">
+                <Card className="gap-3 p-4">
                     <div className="flex items-center justify-center gap-1.5">
                         <Button
                             variant="outline"
@@ -280,7 +278,7 @@ export function RecurringDepositSection({
                     {view.counts.needsLink > 0 && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
                             <span>
-                                すでに入金のある月が{view.counts.needsLink}件あります。確認して月別の記録へ紐づけると、判定履歴にも反映されます（取引は増えません）。
+                                すでに入金のある月が{view.counts.needsLink}件あります。確認して月別の記録へ紐付けると、判定履歴にも反映されます（取引は増えません）。
                             </span>
                             <Button
                                 variant="outline"
@@ -294,7 +292,7 @@ export function RecurringDepositSection({
                                 ) : (
                                     <Link2 className="size-3" />
                                 )}
-                                既存の入金を確認して紐づける
+                                既存の入金を確認して紐付ける
                             </Button>
                         </div>
                     )}
@@ -302,17 +300,12 @@ export function RecurringDepositSection({
                     <div className={cn("flex flex-col", isLoading && "opacity-60")}>
                         {view.entries.map((entry) => {
                             const state = STATE_LABEL[entry.state]
+                            const StateIcon = TONE_ICON[state.tone]
                             return (
                                 <div
                                     key={entry.ruleId}
-                                    className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 border-t py-2.5 pl-3 md:grid-cols-[minmax(0,12rem)_9rem_minmax(0,1fr)]"
+                                    className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 border-t py-2.5 md:grid-cols-[minmax(0,12rem)_9rem_minmax(0,1fr)]"
                                 >
-                                    <span
-                                        className={cn(
-                                            "absolute inset-y-2.5 left-0 w-[3px] rounded-full",
-                                            TONE_MARKER_CLASS[state.tone]
-                                        )}
-                                    />
                                     <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
                                         <span
                                             className="size-2 shrink-0 rounded-[2px]"
@@ -322,16 +315,17 @@ export function RecurringDepositSection({
                                     </div>
                                     <span
                                         className={cn(
-                                            "h-fit w-fit rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+                                            "inline-flex h-fit w-fit items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
                                             TONE_BADGE_CLASS[state.tone]
                                         )}
                                     >
+                                        <StateIcon className="size-3 shrink-0" aria-hidden />
                                         {state.label}
                                     </span>
                                     <div className="col-span-2 flex min-w-0 flex-col gap-1 text-xs text-muted-foreground md:col-span-1">
                                         <span className="tabular-nums">
-                                            毎月 {Math.round(entry.amount).toLocaleString()}円 · 予定日{" "}
-                                            {formatRecordDay(entry.expectedDate)}
+                                            <span className="mr-3">毎月 {Math.round(entry.amount).toLocaleString()}円</span>
+                                            予定日 {formatRecordDay(entry.expectedDate)}
                                         </span>
                                         {describeEntry(entry).map((line) => (
                                             <span key={line} className="break-words text-foreground/80">
@@ -377,16 +371,10 @@ export function RecurringDepositSection({
                     </div>
 
                     <div className="flex flex-col gap-1.5 border-t pt-2.5 text-xs text-muted-foreground">
-                        <span>
-                            対象月は「予定日が属する月」です。判定が翌月にずれても、予定日の月に表示します。月を切り替えるだけでは登録も判定もしません。
-                        </span>
-                        <span>
-                            入金額は設定した金額をそのまま使います。評価額の記録が無い日は飛ばして直近の記録と比べ、4日以上あいた区間は値動きが混ざるため候補にしません。
-                        </span>
                         {run && status && trigger && (
                             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
                                 最新の判定実行 {formatDataFetchTimestamp(run.startedAt)}
-                                {run.targetDay ? ` · 対象月 ${run.targetDay}` : ""}
+                                {run.targetDay ? <span>対象月 {run.targetDay}</span> : null}
                                 <span
                                     className={cn(
                                         "rounded-full border px-2 py-0 text-[11px] font-semibold",
@@ -424,9 +412,9 @@ export function RecurringDepositSection({
                             {cancelTarget && (
                                 <>
                                     {cancelTarget.categoryName} の{formatMonthTitle(cancelTarget.month)}ぶん
-                                    （{formatRecordDay(cancelTarget.detectedDay)} の入金・
+                                    （{formatRecordDay(cancelTarget.detectedDay)} の入金、
                                     {Math.round(cancelTarget.amount).toLocaleString()}円）を削除します。
-                                    手入力した入金を紐づけている場合も削除されます。他の月の入金は変わりません。
+                                    手入力した入金を紐付けている場合も削除されます。他の月の入金は変わりません。
                                     その日の評価額は残ります。
                                 </>
                             )}
@@ -464,7 +452,7 @@ function Stat({
 }) {
     return (
         <div>
-            <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            <div className="text-[10px] font-medium text-muted-foreground">
                 {label}
             </div>
             <div

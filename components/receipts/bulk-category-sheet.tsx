@@ -69,7 +69,7 @@ export function BulkCategorySheet({
                     <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border" aria-hidden />
                     <SheetTitle className="text-center text-base">カテゴリを一括変更</SheetTitle>
                     <SheetDescription className="text-center text-xs">
-                        チェックした商品のカテゴリをまとめて変えます。保存するまで確定しません。
+                        保存するまで確定しません。
                     </SheetDescription>
                 </div>
                 <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-5 [&>*]:shrink-0">

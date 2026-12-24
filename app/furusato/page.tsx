@@ -28,19 +28,15 @@ function StatTile({
     value: number
     unit: string
     note: string
-    tone?: "neutral" | "primary" | "attention"
+    tone?: "neutral" | "attention"
 }) {
     return (
-        <Card
-            className={cn(
-                "gap-0 border-l-[3px] py-4",
-                tone === "primary" && "border-l-primary",
-                tone === "attention" && "border-l-amber-500",
-                tone === "neutral" && "border-l-border"
-            )}
-        >
+        <Card className="gap-0 py-4">
             <CardContent className="min-w-0 space-y-1 px-4">
-                <p className="text-xs font-medium text-muted-foreground">{label}</p>
+                <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                    {tone === "attention" && <TriangleAlert className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="注意" />}
+                    {label}
+                </p>
                 <p className={cn("text-xl font-bold tabular-nums sm:text-2xl", tone === "attention" && "text-amber-700 dark:text-amber-300")}>
                     {Math.round(value).toLocaleString()}
                     <span className="ml-0.5 text-sm font-medium">{unit}</span>
@@ -109,7 +105,6 @@ export default async function FurusatoPage({
                             ? `寄付明細${summary.donationCount}件の合計`
                             : `明細${summary.donationCount}件 ${Math.round(summary.total).toLocaleString()}円 ＋ 調整額 ${Math.round(summary.adjustment).toLocaleString()}円`
                     }
-                    tone="primary"
                 />
                 <StatTile
                     label="寄付先自治体数"

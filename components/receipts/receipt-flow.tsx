@@ -180,7 +180,7 @@ export function DeleteReceiptDialog({
                 {target && (
                     <div className="flex items-center justify-between gap-3 rounded-md bg-muted px-3 py-2 text-sm">
                         <span className="min-w-0 truncate">
-                            {target.storeName ?? "店舗名なし"}・{target.dateLabel}
+                            <span className="mr-3">{target.storeName ?? "店舗名なし"}</span>{target.dateLabel}
                         </span>
                         <span className="font-semibold tabular-nums">{formatYen(target.totalAmount)}</span>
                     </div>
@@ -237,7 +237,7 @@ export function RegisterWithoutLinkDialog({
                 {target && (
                     <div className="flex items-center justify-between gap-3 rounded-md bg-muted px-3 py-2 text-sm">
                         <span className="min-w-0 truncate">
-                            {target.storeName ?? "店舗名なし"}・{target.dateLabel}
+                            <span className="mr-3">{target.storeName ?? "店舗名なし"}</span>{target.dateLabel}
                         </span>
                         <span className="font-semibold tabular-nums">{formatYen(target.totalAmount)}</span>
                     </div>

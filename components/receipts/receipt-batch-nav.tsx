@@ -154,7 +154,7 @@ export function ReceiptAnalyzingView({ receiptId, hasImage, stalled }: { receipt
                             <Loader2 className="size-8 animate-spin text-violet-600" aria-hidden />
                             <p className="font-semibold">AIが読み取っています</p>
                             <p className="max-w-xs text-xs text-muted-foreground">
-                                20〜40秒ほどかかります。終わるとこの画面が確認画面に切り替わります。ほかの画面へ移っても読み取りは続きます。
+                                20〜40秒ほどで確認画面に切り替わります。ほかの画面へ移っても読み取りは続きます。
                             </p>
                         </>
                     )}

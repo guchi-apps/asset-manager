@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ChevronDown, ChevronUp, Loader2, Plus, Sparkles } from "lucide-react"
+import { ChevronDown, ChevronUp, Loader2, Plus } from "lucide-react"
 import { toast } from "sonner"
 
 import { dismissSubscriptionSuggestionAction } from "@/app/actions/subscriptions"
@@ -65,7 +65,7 @@ function formatSince(suggestion: SubscriptionSuggestion): string {
 
 function formatBillingTiming(suggestion: SubscriptionSuggestion): string {
     if (suggestion.cycle === "YEARLY") return `毎年${suggestion.billingMonth}月${suggestion.billingDay}日ごろ`
-    if (suggestion.interval > 1) return `${suggestion.interval}か月ごと・${suggestion.billingDay}日ごろ`
+    if (suggestion.interval > 1) return `${suggestion.interval}か月ごと ${suggestion.billingDay}日ごろ`
     return `毎月${suggestion.billingDay}日ごろ`
 }
 
@@ -141,7 +141,9 @@ function SuggestionRow({
                     )}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                    {[suggestion.accountName, formatBillingTiming(suggestion), formatSince(suggestion)].filter(Boolean).join(" · ")}{" "}
+                    {[suggestion.accountName, formatBillingTiming(suggestion), formatSince(suggestion)].filter(Boolean).map((part) => (
+                        <span key={part} className="mr-3">{part}</span>
+                    ))}
                     <button
                         type="button"
                         className="text-blue-600 hover:underline dark:text-blue-400"
@@ -233,16 +235,13 @@ export function SubscriptionSuggestions({
     return (
         <section aria-labelledby="subscription-suggestions-title" className="rounded-xl border border-blue-200 bg-blue-50/40 dark:border-blue-900 dark:bg-blue-950/20">
             <div className="flex items-start gap-2.5 px-3 py-3 md:px-4">
-                <span className="grid size-7 flex-none place-items-center rounded-md bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-400">
-                    <Sparkles className="size-4" />
-                </span>
                 <div className="min-w-0 flex-1">
                     <h2 id="subscription-suggestions-title" className="font-bold">
                         定期払いかもしれない支払い {visible.length}件
                     </h2>
                     {!collapsed && (
                         <p className="text-xs text-muted-foreground">
-                            家計簿の明細から、毎月・毎年同じように払っているものを見つけました。定期払いなら登録しておきましょう。
+                            家計簿で繰り返し払っているものです。
                         </p>
                     )}
                 </div>

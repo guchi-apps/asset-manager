@@ -26,15 +26,20 @@ import { ZaimOperationsGuide } from "./zaim-operations-guide"
 const FLAT_CARD = "[&_[data-slot=card]]:border-0 [&_[data-slot=card]]:shadow-none [&_[data-slot=card]]:bg-transparent"
 
 /** 見出し行に出す、直近の実行の1行要約 */
-function runSummary(run: DataFetchRunDetail): string {
-    const base = `${formatDataFetchTimestamp(run.startedAt)} · ${describeDataFetchStatus(run.status, run).label}`
+function runSummary(run: DataFetchRunDetail): React.ReactNode {
     // 閉じたままでも、反映しなかったものが何件あるかを読めるようにする（#1227）
     const counts = [
         run.alreadyRecorded > 0 ? `記録済み${run.alreadyRecorded}` : null,
         run.resolved > 0 ? `確認済み${run.resolved}` : null,
         run.skipped > 0 ? `見送り${run.skipped}` : null,
     ].filter(Boolean)
-    return counts.length > 0 ? `${base} · ${counts.join("・")}` : base
+    return (
+        <span className="flex flex-wrap justify-end gap-x-3">
+            <span>{formatDataFetchTimestamp(run.startedAt)}</span>
+            <span>{describeDataFetchStatus(run.status, run).label}</span>
+            {counts.map((count) => <span key={count as string}>{count}</span>)}
+        </span>
+    )
 }
 
 /**
@@ -94,9 +99,7 @@ export function DataFetchContent({
                 `Zaimから取り込みました（${result.recordDayKey}ぶん）`,
                 {
                     description:
-                        `反映 ${result.updated}件 / 見送り ${result.skipped}件` +
-                        ` / 未対応 ${result.unmatched}件` +
-                        `。明細は下の「実行履歴」の先頭（手動）にあります。`,
+                        `反映 ${result.updated}件、見送り ${result.skipped}件、未対応 ${result.unmatched}件。明細は「実行履歴」の先頭にあります。`,
                 }
             )
             router.refresh()
@@ -109,9 +112,6 @@ export function DataFetchContent({
     return (
         <div className="flex flex-col gap-4 px-1 py-2 md:px-2 md:py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-                <p className="text-sm text-muted-foreground">
-                    毎日自動で動く取得と登録が、何を反映し、何を反映しなかったかを確認できます。
-                </p>
                 <div className="flex flex-wrap items-center gap-2">
                     {data.canUseZaim && (
                         <>
@@ -194,7 +194,7 @@ export function DataFetchContent({
                         この欄は変わらないため、失敗したと読まれないよう明記する。 */}
                     {data.canUseZaim && (
                         <p className="mb-2 text-xs text-muted-foreground">
-                            毎晩の定期実行だけを表示します（手動の取り込みは「実行履歴」へ）
+                            毎晩の定期実行の結果です。手動の取り込みは「実行履歴」にあります
                         </p>
                     )}
                     <ZaimRunDetail
@@ -224,7 +224,7 @@ export function DataFetchContent({
                     <AccordionSection
                         id="zaim-guide"
                         title="こんなときは"
-                        summary="Zaimで口座を連携・削除した、銘柄を買った・売ったときの手順"
+                        summary="口座や銘柄を変えたときの手順"
                         defaultOpen={openSection === "zaim-guide"}
                     >
                         <ZaimOperationsGuide />
@@ -236,7 +236,6 @@ export function DataFetchContent({
                     summary={`直近${data.history.length}件`}
                     defaultOpen={openSection === "history"}
                 >
-                    <p className="mb-2 text-xs text-muted-foreground">行を開くとその実行の明細を表示します</p>
                     <RunHistory history={data.history} />
                 </AccordionSection>
 
@@ -246,7 +245,7 @@ export function DataFetchContent({
                         <AccordionSection
                             id="zaim-sync"
                             title="Zaimからの取り込み"
-                            summary="取り込み開始日・直近の実行・要対応"
+                            summary="開始日と直近の実行"
                             badge={
                                 ledger.sync.review.length > 0 ? (
                                     <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
@@ -266,7 +265,7 @@ export function DataFetchContent({
                         <AccordionSection
                             id="zaim-csv"
                             title="ZaimのCSVから移行"
-                            summary="CSVの下見と取り込み・取り消し"
+                            summary="過去の明細を移す"
                             defaultOpen={openSection === "zaim-csv"}
                             className={FLAT_CARD}
                         >
@@ -279,7 +278,7 @@ export function DataFetchContent({
                         <AccordionSection
                             id="zaim-mapping"
                             title="Zaimとの対応（口座・カテゴリ）"
-                            summary="取り込み元の名前と家計簿の口座・カテゴリの対応"
+                            summary="口座とカテゴリの割り当て"
                             badge={
                                 unmappedCount > 0 ? (
                                     <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">

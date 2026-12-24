@@ -392,7 +392,7 @@ function AppliedChips({
     if (filters.accountIds.length > 0 || filters.unassigned) {
         const names = data.accounts.filter((a) => filters.accountIds.includes(a.id)).map((a) => accountDisplayName(a))
         if (filters.unassigned) names.push("口座未定")
-        chips.push({ label: names.join("・") || "口座", next: { ...filters, accountIds: [], unassigned: false } })
+        chips.push({ label: names.join("、") || "口座", next: { ...filters, accountIds: [], unassigned: false } })
     }
     if (filters.category !== null) {
         const byId = new Map(data.categories.map((c) => [c.id, c]))
@@ -400,7 +400,7 @@ function AppliedChips({
         chips.push({ label, next: { ...filters, category: null } })
     }
     if (filters.kinds.length > 0) {
-        chips.push({ label: filters.kinds.map((k) => SEARCH_KIND_LABELS[k]).join("・"), next: { ...filters, kinds: [] } })
+        chips.push({ label: filters.kinds.map((k) => SEARCH_KIND_LABELS[k]).join("、"), next: { ...filters, kinds: [] } })
     }
     if (chips.length === 0) return null
 

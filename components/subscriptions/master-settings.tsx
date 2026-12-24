@@ -39,6 +39,7 @@ import {
     updateLabelAction,
     updatePaymentMethodAction,
 } from "@/app/actions/subscriptions"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * 支払い方法とラベルの管理（Issue #491）。
@@ -150,7 +151,7 @@ function LegacyAccountButton({
                 open={open}
                 onOpenChange={setOpen}
                 title={`「${method.name}」の引き落とし先`}
-                description="選んだ口座の支払い方法へ、このサブスクの履歴をまとめます。"
+                description="選んだ口座の支払い方法へ、この定期払いの履歴をまとめます。"
                 groups={[
                     {
                         label: "家計簿の口座",
@@ -216,10 +217,12 @@ function PaymentMethodPanel({
     return (
         <Card>
             <CardHeader>
-                <CardTitle className="text-base">支払い方法（定期払い独自）</CardTitle>
+                <CardTitle className="flex items-center gap-1.5 text-base">
+                    支払い方法（定期払い独自）
+                    <HelpTip>家計簿の口座は自動で選べるため、ここには出ません。口座は家計簿で管理します。</HelpTip>
+                </CardTitle>
                 <CardDescription>
-                    請求書払い・給与天引きなど、定期払いにだけ存在する支払い方法です。追加・改名・削除・並び替えができます。
-                    家計簿の口座は登録時に自動で選べるので、ここには出ません（口座は家計簿で管理します）。
+                    請求書払いや給与天引きなど、定期払いだけの支払い方法です。
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -362,7 +365,7 @@ function LabelPanel({ labels, onChanged }: { labels: LabelView[]; onChanged: () 
             <CardHeader>
                 <CardTitle className="text-base">ラベル</CardTitle>
                 <CardDescription>
-                    定期払いに付けた名前がそのまま辞書になります。色は16色から選べます。
+                    定期払いに付けた名前が並びます。
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">

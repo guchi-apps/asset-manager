@@ -337,7 +337,7 @@ export function describeDepositCandidate(candidate: DepositCandidate): string {
         `${describeGap(candidate.gapDays)}の記録 ${candidate.previousDayKey}` +
         `（${Math.round(candidate.previousValue).toLocaleString()}円）から` +
         ` ${sign}${Math.round(Math.abs(candidate.increase)).toLocaleString()}円` +
-        ` · 入金額との差 ${Math.round(candidate.difference).toLocaleString()}円`
+        `、入金額との差 ${Math.round(candidate.difference).toLocaleString()}円`
     )
 }
 

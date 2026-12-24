@@ -374,24 +374,24 @@ function CategoryForm({ initialData, tagGroups, allCategories, onSave, onCancel 
                 </div>
                 <div className="flex items-center gap-2 mt-1">
                     <div className="h-4 w-4 rounded-full border" style={{ backgroundColor: color }} />
-                    <span className="text-[10px] text-muted-foreground font-mono uppercase">{color}</span>
+                    <span className="text-[10px] text-muted-foreground font-mono">{color}</span>
                 </div>
             </div>
             <div className="grid gap-2">
-                <Label htmlFor="parent">親アセット（合算先）</Label>
+                <Label htmlFor="parent">合算先の資産</Label>
                 <Select value={parentId?.toString() || "0"} onValueChange={(v) => setParentId(v === "0" ? null : parseInt(v))}>
                     <SelectTrigger>
                         <SelectValue placeholder="なし" />
                     </SelectTrigger>
                     <SelectContent>
-                        <SelectItem value="0">なし（単独アセット）</SelectItem>
+                        <SelectItem value="0">なし（合算しない）</SelectItem>
                         {possibleParents.map((p: Category) => (
                             <SelectItem key={p.id} value={p.id.toString()}>{p.name}</SelectItem>
                         ))}
                     </SelectContent>
                 </Select>
                 <p className="text-[10px] text-muted-foreground">
-                    指定すると、この資産の額は親アセットに合算されて表示されます。
+                    金額は合算先の資産に足して表示します。
                 </p>
             </div>
             <div className="space-y-3 pt-4 border-t">
@@ -553,7 +553,6 @@ function TagGroupManagement({ tagGroups, categories, onRefresh }: { tagGroups: T
         <Card>
             <CardHeader className="space-y-1">
                 <CardTitle>分類</CardTitle>
-                <p className="text-sm text-muted-foreground">分類の種類は固定です。選択肢と、どの資産をどこに入れるかを編集できます。</p>
             </CardHeader>
             <CardContent>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -595,7 +594,7 @@ function TagGroupManagement({ tagGroups, categories, onRefresh }: { tagGroups: T
                 <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto w-[95vw]">
                     <DialogHeader>
                         <DialogTitle>{editingGroup?.name} の編集</DialogTitle>
-                        <DialogDescription>選択肢と、各資産をどの選択肢に入れるかを編集します。</DialogDescription>
+                        <DialogDescription className="sr-only">選択肢と、各資産の選択肢を編集します。</DialogDescription>
                     </DialogHeader>
                     {editingGroup && (
                         <TagGroupForm

@@ -1,4 +1,4 @@
-import { AppBrandBackground, AppBrandMark, AppVersionFooter } from "@/components/app-brand";
+import { AppBrandMark, AppVersionFooter } from "@/components/app-brand";
 
 /**
  * 最初の描画が遅れている間だけ出す起動画面。
@@ -10,8 +10,6 @@ import { AppBrandBackground, AppBrandMark, AppVersionFooter } from "@/components
 export function AppStartupFallback() {
     return (
         <div className="relative flex min-h-screen animate-in items-center justify-center overflow-hidden bg-background fade-in fill-mode-both delay-[400ms] duration-300">
-            <AppBrandBackground />
-
             <div className="relative z-10 flex flex-col items-center gap-4">
                 <AppBrandMark />
 

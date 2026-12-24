@@ -108,7 +108,7 @@ export function ZaimRunDetail({
                         reflected.map((item) => <ReflectedRow key={item.id} item={item} />)
                     )}
                     <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
-                        記録日は項目ごとに違います。巡回時刻までに当日の残高が載らない口座は、その値が属する日へ書き戻します。
+                        記録日は項目ごとに違います。読み取りの時刻までに当日の残高が載らない口座は、その値が属する日へ書き戻します。
                     </p>
                 </Card>
             </TabsContent>
@@ -121,20 +121,19 @@ export function ZaimRunDetail({
                 <div className="flex flex-col gap-3">
                     <Card className="gap-0 overflow-hidden py-0">
                         <p className="border-b px-4 py-2.5 text-xs text-muted-foreground">
-                            投資に限らず、Zaimにはあるが資産（評価額）のどのカテゴリにも対応付いておらず、
-                            家計簿の口座でも扱っていない項目です。資産として残したいものは、この画面の
+                            Zaimにあって、資産にも家計簿の口座にも対応付いていない項目です。
                             <span className="mx-1 font-medium text-foreground">「Zaim対応付け設定」</span>
-                            でZaim表示名を登録すると、次回から反映されます。
+                            で表示名を登録すると反映されます。
                         </p>
                         {/* 取得元を見られるアカウント（Zaim連携の利用者）だけに出す。登録はZaimの認可を通る */}
                         {source && unmatchedHoldingCount > 0 && (
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
                                 <p className="text-xs text-muted-foreground">
-                                    保有銘柄が{unmatchedHoldingCount}件あります。選んでアセットとしてまとめて登録できます。
+                                    保有銘柄が{unmatchedHoldingCount}件あります。選んで資産としてまとめて登録できます。
                                 </p>
                                 <Button variant="outline" size="sm" onClick={() => setIsHoldingRegisterOpen(true)}>
                                     <PlusCircle className="size-4" />
-                                    銘柄からアセットを登録
+                                    銘柄から資産を登録
                                 </Button>
                             </div>
                         )}
@@ -206,7 +205,7 @@ function RowHeader({
     return (
         <div
             className={cn(
-                "hidden border-b px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground md:grid md:gap-x-3",
+                "hidden border-b px-4 py-2 text-[10px] font-semibold text-muted-foreground md:grid md:gap-x-3",
                 gridClass
             )}
         >
@@ -363,7 +362,7 @@ function UnmatchedRow({ item, ledgerAccount }: { item: DataFetchItemView; ledger
                 {/* 証券口座の銘柄。口座は家計簿にあるが、銘柄ごとの評価額は資産のカテゴリで持つ（#964） */}
                 {ledgerAccount && (
                     <div className="mt-0.5 text-xs text-muted-foreground">
-                        口座は家計簿（{ledgerAccount}）・銘柄は資産で管理
+                        <span className="mr-3">口座は家計簿（{ledgerAccount}）</span>銘柄は資産で管理
                     </div>
                 )}
             </div>
@@ -433,20 +432,20 @@ function SourceTables({
 
     return (
         <div className="flex flex-col gap-3">
-            {/* 現金・負債をアセットとして持っていないと資産全体が出せない。ここから作れるようにする（#344） */}
+            {/* 現金・負債を資産として持っていないと資産全体が出せない。ここから作れるようにする（#344） */}
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted-foreground">
-                    まだアセットになっていない口座・カード・保有銘柄は、ここからまとめて登録できます。
+                    まだ資産になっていない口座・カード・保有銘柄は、ここからまとめて登録できます。
                 </p>
                 <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" onClick={() => setIsRegisterOpen(true)}>
                         <PlusCircle className="size-4" />
-                        残高からアセットを登録
+                        残高から資産を登録
                     </Button>
                     {/* 証券口座の銘柄（#1726） */}
                     <Button variant="outline" size="sm" onClick={() => setIsHoldingRegisterOpen(true)}>
                         <PlusCircle className="size-4" />
-                        銘柄からアセットを登録
+                        銘柄から資産を登録
                     </Button>
                 </div>
             </div>

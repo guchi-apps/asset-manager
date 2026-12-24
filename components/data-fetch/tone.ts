@@ -1,10 +1,12 @@
+import { CircleCheck, CircleX, Info, TriangleAlert, type LucideIcon } from "lucide-react"
+
 import type { DataFetchTone } from "@/lib/data-fetch-view"
 
 /**
  * 状態の意味（良い・注意・失敗・補足）を色へ落とす（Issue #269）。
  *
  * 意味の判定は `lib/data-fetch-view.ts` が持ち、ここは見た目だけを持つ。
- * 色だけに頼らず、バッジの文言と行頭の四角を必ず併せて出す。
+ * 色だけに頼らず、バッジの文言とアイコンを併せて出す。
  */
 export const TONE_BADGE_CLASS: Record<DataFetchTone, string> = {
     ok: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
@@ -13,7 +15,15 @@ export const TONE_BADGE_CLASS: Record<DataFetchTone, string> = {
     info: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-400",
 }
 
-/** カードの左端・行頭に出す帯。バッジより彩度を落とさず、面積で伝える。 */
+/** 状態バッジの先頭に出すアイコン */
+export const TONE_ICON: Record<DataFetchTone, LucideIcon> = {
+    ok: CircleCheck,
+    warn: TriangleAlert,
+    bad: CircleX,
+    info: Info,
+}
+
+/** 行頭に出す四角 */
 export const TONE_MARKER_CLASS: Record<DataFetchTone, string> = {
     ok: "bg-emerald-500",
     warn: "bg-amber-500",

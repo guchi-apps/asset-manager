@@ -141,7 +141,7 @@ export function ErrorFallback({ error, onRetry, title, showHomeLink = false, cla
 
             {explanation.kind === "chunk" && (
                 <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-                    このエラーは通常、自動で1回だけ再読み込みして直します。それでも出たときだけこの画面になります。
+                    自動の再読み込みでは直りませんでした。
                 </p>
             )}
 
