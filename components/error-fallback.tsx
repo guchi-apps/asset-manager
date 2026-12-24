@@ -71,6 +71,11 @@ export function ErrorFallback({ error, onRetry, title, showHomeLink = false, cla
     const [occurredAt] = useState(formatNow)
     const [copied, setCopied] = useState(false)
     const [reloading, setReloading] = useState(false)
+    // 直近に自動で再読み込みしたのにまた起きたか。下の useEffect が時刻を書く前の、最初の描画で求める
+    const [autoReloadFailed] = useState(() => {
+        const last = readLastReloadAt()
+        return last !== null && explanation.kind === "chunk" && !shouldAutoReload(explanation.kind, last, Date.now())
+    })
 
     useEffect(() => {
         console.error(error)
@@ -139,7 +144,7 @@ export function ErrorFallback({ error, onRetry, title, showHomeLink = false, cla
                 </div>
             </div>
 
-            {explanation.kind === "chunk" && (
+            {autoReloadFailed && (
                 <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
                     自動の再読み込みでは直りませんでした。
                 </p>

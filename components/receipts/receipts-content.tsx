@@ -69,7 +69,7 @@ function dateTime(value: string): string {
 const FILTERS: Array<{ value: Exclude<LedgerStateFilter, "attached">; label: string }> = [
     { value: "all", label: "すべて" },
     { value: "unregistered", label: "未登録" },
-    { value: "matchPending", label: "確認待ち" },
+    { value: "matchPending", label: "紐付け待ち" },
     { value: "pending", label: "反映待ち" },
 ]
 
@@ -415,7 +415,7 @@ function LedgerStateLine({ state, blocker }: { state: LedgerReceiptState; blocke
         case "pending":
             return <span className={`${BADGE_STYLE.pending} ${badge}`}>{state.accountName ? `反映待ち（${state.accountName}）` : "反映待ち（口座未定）"}</span>
         case "matchPending":
-            return <><span className={`${BADGE_STYLE.matchPending} ${badge}`}>確認待ち</span><Link className="relative z-10 truncate text-xs text-primary underline underline-offset-4" href="/ledger/zaim-review">確かめる</Link></>
+            return <><span className={`${BADGE_STYLE.matchPending} ${badge}`}>紐付け待ち</span><Link className="relative z-10 truncate text-xs text-primary underline underline-offset-4" href="/ledger/zaim-review">確かめる</Link></>
         case "attached":
             return <><span className={`${BADGE_STYLE.attached} ${badge}`}>取引に付けた</span><span className={note}>{state.accountName ?? "口座未定"}</span></>
     }

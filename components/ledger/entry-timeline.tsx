@@ -326,7 +326,7 @@ function StatusBadges({
         badges.push({ label: isUnassigned(entry) ? "口座未定のカード明細待ち" : "カード明細待ち", className: "bg-violet-100 font-semibold text-violet-700 dark:bg-violet-950/60 dark:text-violet-300" })
     }
     if (entry.status === "MATCH_PENDING") {
-        badges.push({ label: "確認待ち（集計外）", className: "bg-amber-100 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300" })
+        badges.push({ label: "紐付け待ち（集計外）", className: "bg-amber-100 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300" })
     }
     // 振替は種類だけで収支に入らない。フラグが効くのは証券口座宛ての「投資へ」の計上だけ（lib/ledger-summary.ts）
     if (entry.excludeFromTotals) badges.push({ label: "集計に含めない", className: "border text-muted-foreground" })

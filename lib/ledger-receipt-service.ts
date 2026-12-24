@@ -1210,7 +1210,7 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
         where: { id: entryId, userId, status: "MATCH_PENDING" },
         include: { lines: { select: { name: true }, orderBy: [{ order: "asc" }, { id: "asc" }], take: 1 } },
     })
-    if (!statement) throw new Error("照合待ちの取引が見つかりません")
+    if (!statement) throw new Error("紐付け待ちの取引が見つかりません")
     if (choice === "separate") {
         await prisma.ledgerEntry.update({ where: { id: entryId }, data: { status: "CONFIRMED" } })
         return
@@ -1306,7 +1306,7 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
 /** 照合待ちのカード明細の候補から、人が「違う」と言った取引を外す。候補が尽きたら別の支払いとして確定に戻す */
 export async function rejectMatchCandidate(userId: string, entryId: number, candidateId: number): Promise<void> {
     const statement = await prisma.ledgerEntry.findFirst({ where: { id: entryId, userId, status: "MATCH_PENDING" }, select: { matchRejectedIds: true } })
-    if (!statement) throw new Error("照合待ちの取引が見つかりません")
+    if (!statement) throw new Error("紐付け待ちの取引が見つかりません")
     const rejected = [...new Set([...readRejectedIds(statement.matchRejectedIds), candidateId])]
     await prisma.ledgerEntry.update({ where: { id: entryId }, data: { matchRejectedIds: rejected } })
     await releaseOrphanedMatches(userId)

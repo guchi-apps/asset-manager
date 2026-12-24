@@ -53,7 +53,7 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
     const notes: string[] = []
     if (excludedBonus > 0) notes.push(`賞与 ${formatYen(excludedBonus)} を収入と収支から除いています`)
     if (s.excluded > 0) notes.push(`集計に含めない ${formatYen(s.excluded)}`)
-    if (s.matchPendingCount > 0) notes.push(`確認待ち ${s.matchPendingCount}件 ${formatYen(s.matchPending)}（集計外）`)
+    if (s.matchPendingCount > 0) notes.push(`紐付け待ち ${s.matchPendingCount}件 ${formatYen(s.matchPending)}（集計外）`)
     if (s.adjustmentIncrease > 0 || s.adjustmentDecrease > 0) {
         const parts = [
             s.adjustmentIncrease > 0 ? `+${formatYen(s.adjustmentIncrease)}` : null,

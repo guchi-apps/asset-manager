@@ -215,7 +215,7 @@ export function TaxYearSection({
           <TaxDisclosure
             title="控除の入力"
             summary={
-              <span className="flex flex-wrap justify-end gap-x-3">
+              <span className="flex flex-wrap gap-x-3">
                 <span>生命保険料 {formatYen(premiumTotal)}</span>
                 <span>ふるさと納税 {formatYen(donationSummary.total + (amounts.furusatoNozei ?? 0))}</span>
               </span>
