@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { RESIDENT_TAX_BREAKDOWN_FIELDS, type AnnualResidentTaxBreakdown } from "@/lib/tax/annual-tax";
 import { CHECK_TOPICS, CHECK_TOPIC_LABELS, type CheckTopic } from "@/lib/tax/check";
 import type { TaxYearData } from "@/lib/tax/data";
+import { ADDITIONAL_DEDUCTION_LABELS } from "@/lib/tax/types";
 import { TaxCheckChat } from "./tax-check-chat";
 
 const EMPTY_HINTS: Record<CheckTopic, string> = {
@@ -128,7 +129,15 @@ export function TaxCheckCard({
               ) : (
                 items.map((item) => (
                   <div key={item.id} className="flex items-start justify-between gap-2">
-                    <p className="min-w-0 break-words text-xs text-muted-foreground">{item.summary}</p>
+                    <div className="min-w-0 break-words text-xs text-muted-foreground">
+                      <p>{item.summary}</p>
+                      {item.deduction && (
+                        <p className="font-medium text-foreground tabular-nums">
+                          計算に追加: {ADDITIONAL_DEDUCTION_LABELS[item.deduction.key]}{" "}
+                          {item.deduction.amount.toLocaleString("ja-JP")}円
+                        </p>
+                      )}
+                    </div>
                     <button
                       type="button"
                       aria-label={`記録を削除: ${item.summary}`}
