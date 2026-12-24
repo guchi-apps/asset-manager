@@ -238,7 +238,7 @@ function LedgerContentInner({
                                 ["uncategorized", `未分類 ${data.entries.filter(isUncategorizedEntry).length}`],
                                 ["unassigned", `口座未定 ${data.entries.filter(isUnassignedEntry).length}`],
                                 ["pending", `反映待ち ${data.entries.filter((e) => e.status === "PENDING_STATEMENT").length}`],
-                                ["match", `確認待ち ${data.entries.filter((e) => e.status === "MATCH_PENDING").length}`],
+                                ["match", `紐付け待ち ${data.entries.filter((e) => e.status === "MATCH_PENDING").length}`],
                                 ["receipt", `レシート候補 ${data.entries.filter((e) => receiptCandidates[e.id]).length}`],
                             ] as const
                         ).map(([value, label]) => (
@@ -394,7 +394,7 @@ const BANNER_CLASS =
     "flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
 
 /**
- * カード明細との確認待ちの案内。紐付けは「Zaimの確認」の紐付け候補、口座未定のまま届かないものは「照合の確認」で扱う（#1480）
+ * カード明細との紐付け待ちの案内。紐付けは「Zaimの確認」の紐付け候補、口座未定のまま届かないものは「照合の確認」で扱う（#1480）
  */
 function MatchBanners({ matches, unmatched }: { matches: number; unmatched: number }) {
     return (

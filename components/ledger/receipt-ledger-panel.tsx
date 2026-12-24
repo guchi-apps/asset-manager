@@ -28,7 +28,7 @@ import { HelpTip } from "@/components/ui/help-tip"
 const STATUS_LABELS: Record<string, string> = {
     CONFIRMED: "確定",
     PENDING_STATEMENT: "反映待ち",
-    MATCH_PENDING: "確認待ち",
+    MATCH_PENDING: "紐付け待ち",
 }
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>

@@ -1230,7 +1230,7 @@ async function writeEntryUpdateInTx(
 export async function updateEntry(userId: string, entryId: number, parsed: ParsedEntry): Promise<void> {
     const existing = await loadEntryForUpdate(prisma, userId, entryId)
     if (existing.status === "MATCH_PENDING" && parsed.payments.length > 0) {
-        throw new Error("照合待ちのカード明細は支払いを分けられません。先に照合を済ませてください")
+        throw new Error("紐付け待ちのカード明細は支払いを分けられません。先に紐付けを確認してください")
     }
     await assertCategoriesUsable(userId, parsed.kind, parsed.lines)
     const input = await resolvePaymentAccounts(userId, parsed)

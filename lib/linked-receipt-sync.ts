@@ -35,7 +35,7 @@ export function describeLinkedReceiptSync(result: LinkedReceiptSyncResult): stri
     if (imported.updated > 0) parts.push(`明細を追加 ${imported.updated}件`)
     if (registered.created > 0) parts.push(`家計簿へ反映待ちで登録 ${registered.created}件`)
     if (registered.attached > 0) parts.push(`家計簿の取引に付けた ${registered.attached}件`)
-    if (registered.heldStatements > 0) parts.push(`カード明細を照合待ちに ${registered.heldStatements}件`)
+    if (registered.heldStatements > 0) parts.push(`カード明細を紐付け待ちに ${registered.heldStatements}件`)
     if (registered.choose > 0) parts.push(`付け先の候補が複数 ${registered.choose}件`)
     if (registered.failed.length > 0) parts.push(`登録に失敗 ${registered.failed.length}件`)
     if (parts.length === 0) return "スマートレシート・Amazon: 新しい明細はありません"

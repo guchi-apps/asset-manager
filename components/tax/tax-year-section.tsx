@@ -142,10 +142,10 @@ export function TaxYearSection({
     editingField,
     onEditingFieldChange: setEditingField,
   };
+  // 年末の確認で追加した分も、計算と同じ合わせ方で足す
+  const premiums = mergeDeductionInput(amounts, data.additional);
   const premiumTotal =
-    (amounts.lifeInsuranceGeneral ?? 0) +
-    (amounts.lifeInsuranceCareMedical ?? 0) +
-    (amounts.lifeInsurancePension ?? 0);
+    premiums.lifeInsuranceGeneral + premiums.lifeInsuranceCareMedical + premiums.lifeInsurancePension;
   // 年収が無い年は均等割だけの税額になるため、要約にも金額を出さない
   const hasIncome = isLocked || breakdown.annualGrossIncome.value !== 0;
 
@@ -215,8 +215,8 @@ export function TaxYearSection({
           <TaxDisclosure
             title="控除の入力"
             summary={
-              <span className="flex flex-wrap justify-end gap-x-3">
-                <span>生命保険料 {formatYen(premiumTotal)}</span>
+              <span className="flex flex-wrap gap-x-3">
+                <span>生命保険料（支払額） {formatYen(premiumTotal)}</span>
                 <span>ふるさと納税 {formatYen(donationSummary.total + (amounts.furusatoNozei ?? 0))}</span>
               </span>
             }

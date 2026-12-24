@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  describeDonation,
   normalizeRecord,
   normalizeReply,
   normalizeSlip,
@@ -88,4 +89,11 @@ test("追加する控除は種類と正の金額がそろったときだけ残�
   assert.deepEqual(withAmount.uncovered, ["housingLoan"]);
   assert.equal(normalizeRecord({ ...record, deduction: { key: "medical", amount: 0 } })!.deduction, null);
   assert.equal(normalizeRecord({ ...record, deduction: { key: "unknown", amount: 1 } })!.deduction, null);
+});
+
+test("アプリで管理しているふるさと納税の金額をAIの文脈へ入れる", () => {
+  const text = describeDonation(2026, { donated: 35000, total: 30000, donationCount: 2, municipalityCount: 1 });
+  assert.match(text, /寄付済額: 35,000円/);
+  assert.match(text, /2件・1自治体・合計30,000円/);
+  assert.match(describeDonation(2026, { donated: 0, total: 0, donationCount: 0, municipalityCount: 0 }), /登録なし/);
 });

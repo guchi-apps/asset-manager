@@ -238,6 +238,8 @@ export const TAX_CHECK_SYSTEM_PROMPT = [
   "deduction に入れられるのは生命保険料3種（新制度）・医療費・地震保険料の年間支払額だけです。同じ種類は1件で、登録し直すと置き換わるので、追加があるときは登録済みの金額との合計を入れます。票に入っている分は含めません。",
   "医療費は、支払った額から保険金・高額療養費などの補てんを引いた額です。医療費の金額を聞くときは補てんの有無と金額も確かめ、引いた後の額を deduction に入れます。補てんの有無が分からないうちは deduction を null にします。",
   "この画面の計算は扶養親族なしが前提で、配偶者控除・扶養控除・住宅ローン控除・副収入・旧制度の生命保険料は反映されません。該当する記録には uncovered を付け、反映されないことを伝えます。金額を deduction に入れた控除には uncovered を付けません。",
+  "ふるさと納税の寄付額は、このアプリの寄付の一覧で管理しています。文脈の値を使い、金額や寄付の有無を利用者に聞かず、records にも残しません。過去の記録に「合計額は未確認」などがあっても、文脈の値を正とします。",
+  "利用者が寄付の漏れや金額の違いを伝えたときは、ふるさと納税の画面の寄付の一覧で直すよう案内します。確定申告をする場合は、ワンストップ特例を申請した分も含めて全額を申告することを伝えます。",
   "税制の改正点は文脈に書かれた内容を使い、書かれていない数字は作りません。",
   "源泉徴収票は書かれている数字だけを使います。空欄や読めない項目は null にし、推測や計算で埋めません。生命保険料は内訳欄の支払額を読み、控除額の欄は使いません。",
   "源泉徴収票の uncovered には、配偶者や扶養親族の記載があれば dependents、住宅借入金等特別控除があれば housingLoan を入れます。",
@@ -254,6 +256,7 @@ export function buildCheckContext(input: {
   previousItems: TaxCheckItemView[];
   isWithholdingReflected: boolean;
   isLocked: boolean;
+  donation: CheckDonation;
 }): string {
   const list = (items: TaxCheckItemView[]) =>
     items.length === 0
@@ -271,12 +274,35 @@ export function buildCheckContext(input: {
     `源泉徴収票の値: ${input.isWithholdingReflected ? "反映済み" : "未反映"}`,
     input.isLocked ? "この年は確定済みで、源泉徴収票の金額は反映できません。" : "",
     describeTaxRules(input.year),
+    describeDonation(input.year, input.donation),
     `${input.year}年の記録:\n${list(input.items)}`,
     `${input.year - 1}年の記録:\n${list(input.previousItems)}`,
     "確認を始めてください。",
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** このアプリで管理しているふるさと納税。AIが利用者へ金額を聞かなくて済むように渡す（#2069） */
+export type CheckDonation = {
+  /** 計算に使っている寄付済額（明細の合計＋調整額。手入力の上書きがあればその値） */
+  donated: number;
+  /** 寄付明細の合計・件数・自治体数 */
+  total: number;
+  donationCount: number;
+  municipalityCount: number;
+};
+
+export function describeDonation(year: number, donation: CheckDonation): string {
+  const yen = (value: number) => `${value.toLocaleString("ja-JP")}円`;
+  const lines = [
+    `${year}年のふるさと納税（このアプリで管理している値。記録より優先する）:`,
+    `- 計算に使っている寄付済額: ${yen(donation.donated)}`,
+    donation.donationCount > 0
+      ? `- 寄付の一覧: ${donation.donationCount}件・${donation.municipalityCount}自治体・合計${yen(donation.total)}`
+      : "- 寄付の一覧: 登録なし",
+  ];
+  return lines.join("\n");
 }
 
 /** AIが改正点を推測しないように、計算が使っている値を渡す */
