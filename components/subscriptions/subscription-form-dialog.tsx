@@ -312,7 +312,7 @@ export function SubscriptionFormDialog({
                               ? "明細の内容を入れてあります。支払い周期などを確認してから登録してください。"
                             : fromCandidate
                               ? "家計簿の明細から見つけた候補の内容を入れてあります。違うところは直してから登録してください。"
-                              : "金額は「いつから いくら」で記録します。あとから値上げを足しても、前の金額は履歴に残ります。"}
+                              : "値上げは、登録後に追加できます。"}
                     </DialogDescription>
                 </DialogHeader>
 
@@ -336,7 +336,7 @@ export function SubscriptionFormDialog({
                             <p className="text-xs text-muted-foreground">
                                 {isInstallment
                                     ? "分割払いは金額が決まっているため、選べません。"
-                                    : "電気・ガス・水道など。紐づけた明細の平均を見込み額にします。"}
+                                    : "紐付けた明細の平均を見込み額にします。"}
                             </p>
                         </div>
                         <Switch
@@ -356,7 +356,7 @@ export function SubscriptionFormDialog({
                             onChange={(value) => set("ledgerCategoryId", value)}
                         />
                         <p className="text-xs text-muted-foreground">
-                            この定期払いに紐づけた明細の品目へ、このカテゴリを付けられます（手で分類済みの品目は変えません）。
+                            この定期払いに紐付けた明細の品目へ、このカテゴリを付けられます（手で分類済みの品目は変えません）。
                         </p>
                     </div>
 
@@ -404,7 +404,7 @@ export function SubscriptionFormDialog({
                             onChange={(value) => set("paymentMethodId", value)}
                         />
                         <p className="text-xs text-muted-foreground">
-                            請求書払い・給与天引きなどは、設定の「支払い方法」から追加できます。
+                            支払い方法は、設定の「支払い方法」から追加できます。
                         </p>
                     </div>
 
@@ -458,7 +458,7 @@ export function SubscriptionFormDialog({
                             placeholder="36"
                         />
                         <p className="text-xs text-muted-foreground">
-                            入れると分割払いとして、残り回数・残額・最終支払日を開始日と回数から自動で出します。
+                            入れると残り回数・残額・最終支払日を出します。
                         </p>
                     </div>
 

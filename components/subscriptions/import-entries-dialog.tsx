@@ -93,8 +93,8 @@ export function ImportEntriesDialog({
                 <DialogHeader>
                     <DialogTitle>明細を取り込む — {subscriptionName}</DialogTitle>
                     <DialogDescription>
-                        家計簿の確定済みの支出から、この定期払いに一致しそうな明細です（支払い予定日の前後7日・未紐付けのみ）。
-                        選んだ明細にこの定期払いの印を付けます。金額・日付は変えません。
+                        支払い予定日の前後7日の、未紐付けの支出です。
+                        金額・日付は変えません。
                         {categoryLabel !== null
                             ? "品目は、下のチェックを入れたときだけ、未分類のものにカテゴリを付けます。"
                             : "品目は変えません。"}
@@ -143,7 +143,7 @@ export function ImportEntriesDialog({
                                             </span>
                                             <span className="block truncate text-xs text-muted-foreground">
                                                 {c.date.replaceAll("-", "/")}
-                                                {c.accountName ? ` · ${c.accountName}` : ""}
+                                                {c.accountName && <span className="ml-3">{c.accountName}</span>}
                                             </span>
                                         </span>
                                         <span className="font-medium tabular-nums">{formatAmount(c.amount, "JPY")}</span>

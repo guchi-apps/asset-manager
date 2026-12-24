@@ -105,7 +105,7 @@ function Bar({
   const hoveredDescription =
     hoveredSegment?.description ??
     (hasRest && restLabel && hovered === restLabel
-      ? `${restLabel} ${restValue.toLocaleString()}円 ・ ${formatShare(restValue, total)}`
+      ? `${restLabel} ${restValue.toLocaleString()}円（${formatShare(restValue, total)}）`
       : null);
   const hoveredCenter = hovered ? centers.get(hovered) : undefined;
 
@@ -415,22 +415,22 @@ export function DetailBreakdownChart({
               大分類へ戻る
             </button>
             <span className="text-xs text-muted-foreground">
-              {drilldown.side === "earning" ? "支給" : "控除"} ／{" "}
+              <span className="mr-2">{drilldown.side === "earning" ? "支給" : "控除"}</span>
               <span className="font-semibold text-foreground">{drilldown.category}</span>
             </span>
           </div>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <span className="text-sm font-semibold">{drilldown.category}の内訳</span>
             <span className="text-xs text-muted-foreground tabular-nums">
-              横軸の最大値 = {drilldownTotal.toLocaleString()}円（100%）・支給総額の{" "}
-              {formatShare(drilldownTotal, grossTotal)}
+              <span className="mr-3">横軸の最大値 {drilldownTotal.toLocaleString()}円</span>
+              支給総額の {formatShare(drilldownTotal, grossTotal)}
             </span>
           </div>
           <Bar
             segments={drilldownSlices.map((slice) => ({
               ...slice,
               onClick: () => handleSelectItem(drilldown.side, drilldown.category, slice.name),
-              description: `${slice.name} ${slice.value.toLocaleString()}円 ・ ${drilldown.category}の ${formatShare(slice.value, drilldownTotal)}`,
+              description: `${slice.name} ${slice.value.toLocaleString()}円（${drilldown.category}の ${formatShare(slice.value, drilldownTotal)}）`,
             }))}
             total={drilldownTotal}
             selectedName={selectedItemName}
@@ -469,14 +469,14 @@ export function DetailBreakdownChart({
                 <span className="text-xs font-semibold">{group.label}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">
                   <span className="font-semibold text-foreground">{group.total.toLocaleString()}</span> 円
-                  {group.side === "deduction" && ` ・ 支給総額の ${formatShare(group.total, grossTotal)}`}
+                  {group.side === "deduction" && <span className="ml-3">支給総額の {formatShare(group.total, grossTotal)}</span>}
                 </span>
               </div>
               <Bar
                 segments={group.slices.map((slice) => ({
                   ...slice,
                   onClick: () => handleSelectCategory(group.side, slice.name),
-                  description: `${slice.name} ${slice.value.toLocaleString()}円 ・ 支給総額の ${formatShare(slice.value, grossTotal)}${
+                  description: `${slice.name} ${slice.value.toLocaleString()}円（支給総額の ${formatShare(slice.value, grossTotal)}）${
                     isDrillable(group.side, slice.name) ? "（クリックで内訳へ）" : ""
                   }`,
                 }))}

@@ -31,6 +31,7 @@ import { AiSuggestionAdopt } from "@/components/ledger/ai-suggestion-adopt"
 import { RuleSuggestions } from "@/components/ledger/rule-suggestions"
 import { CONFIDENT_THRESHOLD, LOW_CONFIDENCE_BELOW } from "@/lib/ledger-ai-classify"
 import { RULE_FIELD_LABELS, RULE_FIELDS, type RuleField } from "@/lib/ledger-rules"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const TRANSFER_IN = "transfer-in"
 /** 振替にする（入金先の口座）の値の頭（`to:<口座id>`。#822） */
@@ -49,7 +50,7 @@ function resultMessage(result: Extract<RuleActionResult, { success: true }>): st
     if (transferred > 0) parts.push(`支出${transferred}件を振替にしました`)
     if (removed > 0) parts.push(`振替の受け側として取引${removed}件を消しました`)
     if (excluded > 0) parts.push(`手直し済みの${excluded}件は集計から外しました`)
-    return parts.join("・")
+    return parts.join("、")
 }
 
 /**
@@ -185,9 +186,11 @@ export function RuleSettings({
                 <div className="flex flex-col gap-1">
                     <CardTitle>分類ルール</CardTitle>
                     <CardDescription>
-                        お店（振込名）・メモ・品目名に決めた文字を含む取引を、そのカテゴリに分類します。Zaimから続けて取り込む明細は、Zaimで付いた分類を使わず、ルール → 同じお店を前に手で分類したカテゴリ の順で決めます。
-                        「|」で区切ると、いずれかを含むものに当たります。上のルールほど先に当てます。
-                        どれにも当たらない品目は、取り込みのあとにAI（Jev）が分類します（確信が低いものは候補として明細の編集画面に出て、まとめて採用もできます）。
+                        お店（振込名）・メモ・品目名に決めた文字を含む取引を分類します。「|」で区切ると、いずれかを含むものに当たります。{" "}
+                        <HelpTip>
+                            上のルールほど先に当てます。Zaimから取り込む明細は、ルール、同じお店を前に手で分類したカテゴリの順で決めます。
+                            どれにも当たらない品目はAIが分類し、確信が低いものは候補として明細の編集画面に出ます（まとめて採用もできます）。
+                        </HelpTip>
                     </CardDescription>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -205,8 +208,11 @@ export function RuleSettings({
             <CardContent className="flex flex-col gap-4 text-sm">
                 {overview.aiConfidence.total > 0 && (
                     <p className="text-xs text-muted-foreground">
-                        AIの判定 {overview.aiConfidence.total}件（{CONFIDENT_THRESHOLD}以上 {overview.aiConfidence.high}件・{LOW_CONFIDENCE_BELOW}〜{CONFIDENT_THRESHOLD}{" "}
-                        {overview.aiConfidence.middle}件・{LOW_CONFIDENCE_BELOW}未満 {overview.aiConfidence.low}件・該当なし {overview.aiConfidence.noMatch}件）
+                        <span className="mr-3">AIの判定 {overview.aiConfidence.total}件</span>
+                        <span className="mr-3">確信度{CONFIDENT_THRESHOLD}以上 {overview.aiConfidence.high}件</span>
+                        <span className="mr-3">{LOW_CONFIDENCE_BELOW}〜{CONFIDENT_THRESHOLD} {overview.aiConfidence.middle}件</span>
+                        <span className="mr-3">{LOW_CONFIDENCE_BELOW}未満 {overview.aiConfidence.low}件</span>
+                        <span>該当なし {overview.aiConfidence.noMatch}件</span>
                     </p>
                 )}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-[10rem_minmax(0,1fr)_14rem] sm:items-end">
@@ -280,7 +286,7 @@ export function RuleSettings({
                             <div key={index} className="flex justify-between gap-2 text-muted-foreground">
                                 <span className="min-w-0 truncate">
                                     {formatDate(sample.date)} {sample.place ?? "（お店なし）"}
-                                    {sample.memo ? `・${sample.memo}` : ""}
+                                    {sample.memo && <span className="ml-2">{sample.memo}</span>}
                                     {sample.kind === "INCOME" ? "（収入）" : ""}
                                 </span>
                                 <span className="shrink-0 tabular-nums">{formatYen(sample.amount)}</span>

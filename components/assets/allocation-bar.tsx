@@ -22,7 +22,7 @@ export function AllocationBar({ categories }: { categories: Category[] }) {
     return (
         <Card className="gap-0 py-0">
             <CardHeader className="flex flex-row items-baseline justify-between gap-3 px-3 pt-3 pb-2">
-                <CardTitle className="text-sm">アセット割合（評価額）</CardTitle>
+                <CardTitle className="text-sm">資産の割合（評価額）</CardTitle>
                 {total > 0 && (
                     <span className="shrink-0 text-xs text-muted-foreground">
                         総評価額

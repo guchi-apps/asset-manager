@@ -184,7 +184,7 @@ export function ProposalPanel({
 
                         {proposal.skippedCount > 0 && (
                             <p className="px-1 text-[10px] text-muted-foreground">
-                                金額が1,000円未満になる{proposal.skippedCount}件は「変更しない」に寄せています。
+                                金額が1,000円未満になる{proposal.skippedCount}件は「変更しない」にしています。
                             </p>
                         )}
                     </div>

@@ -69,7 +69,7 @@ function dateTime(value: string): string {
 const FILTERS: Array<{ value: Exclude<LedgerStateFilter, "attached">; label: string }> = [
     { value: "all", label: "すべて" },
     { value: "unregistered", label: "未登録" },
-    { value: "matchPending", label: "照合待ち" },
+    { value: "matchPending", label: "確認待ち" },
     { value: "pending", label: "反映待ち" },
 ]
 
@@ -380,7 +380,7 @@ function LinkDialog({ target, busy, onClose, onLink }: { target: LinkTarget | nu
             <DialogContent>
                 <DialogHeader>
                     <DialogTitle>同じ支払いとして紐付けます</DialogTitle>
-                    <DialogDescription>残す明細を選んでください。もう一方は「使わない明細」に移ります。残した明細を家計簿の取引へ付けると（付いていれば同時に）、もう一方も同じ取引に一緒に付きます（あとで戻せます）。</DialogDescription>
+                    <DialogDescription>残す明細を選んでください。もう一方は「使わない明細」に移り、同じ取引に一緒に付きます（あとで戻せます）。</DialogDescription>
                 </DialogHeader>
                 <div className="space-y-2 text-sm">
                     {options.map((option) => {
@@ -415,7 +415,7 @@ function LedgerStateLine({ state, blocker }: { state: LedgerReceiptState; blocke
         case "pending":
             return <span className={`${BADGE_STYLE.pending} ${badge}`}>{state.accountName ? `反映待ち（${state.accountName}）` : "反映待ち（口座未定）"}</span>
         case "matchPending":
-            return <><span className={`${BADGE_STYLE.matchPending} ${badge}`}>照合待ち</span><Link className="relative z-10 truncate text-xs text-primary underline underline-offset-4" href="/ledger/zaim-review">確かめる</Link></>
+            return <><span className={`${BADGE_STYLE.matchPending} ${badge}`}>確認待ち</span><Link className="relative z-10 truncate text-xs text-primary underline underline-offset-4" href="/ledger/zaim-review">確かめる</Link></>
         case "attached":
             return <><span className={`${BADGE_STYLE.attached} ${badge}`}>取引に付けた</span><span className={note}>{state.accountName ?? "口座未定"}</span></>
     }
@@ -442,7 +442,7 @@ function SetAsideList({ onChanged }: { onChanged: () => Promise<void> }) {
     if (rows === null) return <div className="flex min-h-24 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 animate-spin" />読み込んでいます…</div>
     return (
         <div className="space-y-2">
-            <p className="text-xs text-muted-foreground">使わないにした取り込み明細です。データは残しているので、再取り込みしても一覧には戻りません。</p>
+            <p className="text-xs text-muted-foreground">使わないにした明細は、再取り込みしても一覧に戻りません。</p>
             {rows.length === 0 ? <EmptyCard>使わないにした取り込み明細はありません。</EmptyCard> : (
                 <div className="divide-y rounded-lg border bg-card">
                     {rows.map((row) => {

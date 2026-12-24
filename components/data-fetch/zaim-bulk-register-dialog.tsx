@@ -23,7 +23,7 @@ import {
 } from "@/app/actions/zaim"
 
 /**
- * Zaimの残高一覧から、まだアセットになっていない口座・カードをまとめて登録する（Issue #344）。
+ * Zaimの残高一覧から、まだ資産になっていない口座・カードをまとめて登録する（Issue #344）。
  *
  * 口座を1件ずつ手で作り、そのうえでZaim表示名を貼るのは手間が大きく、
  * 「そもそも登録されていないから資産全体が見えない」状態になりやすい。ここでは名称を
@@ -114,7 +114,7 @@ export function ZaimBulkRegisterDialog({
                 toast.error(result.error)
                 return
             }
-            toast.success(`${result.created}件のアセットを登録しました`, {
+            toast.success(`${result.created}件の資産を登録しました`, {
                 description:
                     result.skipped.length > 0
                         ? `${result.skipped.length}件は既に登録済みのため見送りました`
@@ -131,9 +131,9 @@ export function ZaimBulkRegisterDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-[620px]">
                 <DialogHeader>
-                    <DialogTitle>Zaimの残高からアセットを登録</DialogTitle>
+                    <DialogTitle>Zaimの残高から資産を登録</DialogTitle>
                     <DialogDescription>
-                        どのアセットにも対応付いていない残高です。チェックした項目をアセットとして作り、
+                        どの資産にも対応付いていない残高です。チェックした項目を資産として作り、
                         名称をそのままZaim表示名（対応付け）に設定します。いまの残高も評価額として記録します。
                     </DialogDescription>
                 </DialogHeader>
@@ -147,7 +147,7 @@ export function ZaimBulkRegisterDialog({
                     <p className="py-6 text-sm text-muted-foreground">{error}</p>
                 ) : rows.length === 0 ? (
                     <p className="py-6 text-sm text-muted-foreground">
-                        Zaimの残高一覧はすべてアセットに対応付いています。
+                        Zaimの残高一覧はすべて資産に対応付いています。
                     </p>
                 ) : (
                     <>
@@ -203,7 +203,7 @@ export function ZaimBulkRegisterDialog({
 
                         <p className="text-[11px] leading-relaxed text-muted-foreground">
                             保有銘柄は証券口座の内訳にあたり、口座と二重に数えてしまうためここには出ません
-                            （「銘柄からアセットを登録」から登録します）。
+                            （「銘柄から資産を登録」から登録します）。
                             「反映待ち」のようなZaim内部の項目も、必要なければ選ばずに残してください。
                         </p>
                     </>

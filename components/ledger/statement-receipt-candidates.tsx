@@ -162,8 +162,9 @@ export function StatementCandidateList({
                             <span className="shrink-0 text-sm font-semibold tabular-nums">{formatYen(c.amount)}</span>
                         </div>
                         <span className="truncate text-xs text-muted-foreground">
-                            {formatDate(c.date)}・{stateLabel(c)}
-                            {items ? `・${items}` : ""}
+                            <span className="mr-3">{formatDate(c.date)}</span>
+                            <span className="mr-3">{stateLabel(c)}</span>
+                            {items}
                         </span>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <StrengthBadges strength={c.strength} />
@@ -264,8 +265,9 @@ function PendingStatementList({
                             <span className="shrink-0 text-sm font-semibold tabular-nums">{formatYen(statement.amount)}</span>
                         </div>
                         <span className="truncate text-xs text-muted-foreground">
-                            {formatDate(statement.date)}・カード明細（確定済み）
-                            {statement.itemName && statement.itemName !== statement.place ? `・${statement.itemName}` : ""}
+                            <span className="mr-3">{formatDate(statement.date)}</span>
+                            <span className="mr-3">カード明細（確定済み）</span>
+                            {statement.itemName && statement.itemName !== statement.place ? statement.itemName : ""}
                         </span>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <StrengthBadges strength={candidate.strength} />
@@ -297,7 +299,7 @@ function PendingStatementList({
                                     {shown.candidate.type === "part" ? (
                                         <>
                                             <span>
-                                                この取引（{formatDate(shown.candidate.date)}・{formatYen(shown.candidate.amount)}）を、{formatDate(shown.statement.date)}の
+                                                {formatDate(shown.candidate.date)}のこの取引（{formatYen(shown.candidate.amount)}）を、{formatDate(shown.statement.date)}の
                                                 {shown.statement.accountName ?? "カード"}の明細（{formatYen(shown.statement.amount)}）の一部として確定します。
                                             </span>
                                             <span>・日付 {formatDate(shown.candidate.date)} → {formatDate(shown.statement.date)}</span>
@@ -371,9 +373,9 @@ function SubscriptionCandidateCard({
                 <span className="shrink-0 text-sm font-semibold tabular-nums">{subscriptionAmount(candidate)}</span>
             </div>
             <span className="truncate text-xs text-muted-foreground">
-                {candidate.billing}
-                {candidate.planName ? `・${candidate.planName}` : ""}
-                {candidate.ended ? "・解約済み" : candidate.nextBillingDay ? `・次回 ${formatDate(candidate.nextBillingDay)}` : ""}
+                <span className="mr-3">{candidate.billing}</span>
+                {candidate.planName && <span className="mr-3">{candidate.planName}</span>}
+                {candidate.ended ? "解約済み" : candidate.nextBillingDay ? `次回 ${formatDate(candidate.nextBillingDay)}` : ""}
             </span>
             {candidate.accountMismatch && (
                 <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
@@ -593,9 +595,9 @@ export function StatementReceiptPanel({
                         <span className="shrink-0 text-sm font-semibold tabular-nums">{subscriptionAmount(linked)}</span>
                     </div>
                     <span className="truncate text-xs text-muted-foreground">
-                        {linked.billing}
-                        {linked.planName ? `・${linked.planName}` : ""}
-                        {linked.ended ? "・解約済み" : linked.nextBillingDay ? `・次回 ${formatDate(linked.nextBillingDay)}` : ""}
+                        <span className="mr-3">{linked.billing}</span>
+                        {linked.planName && <span className="mr-3">{linked.planName}</span>}
+                        {linked.ended ? "解約済み" : linked.nextBillingDay ? `次回 ${formatDate(linked.nextBillingDay)}` : ""}
                     </span>
                     {linked.accountMismatch && (
                         <span className="text-xs font-medium text-amber-600 dark:text-amber-400">

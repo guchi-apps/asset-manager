@@ -38,7 +38,7 @@ export async function syncZaimLedger(
             response = await requestAideConditional(AIDE_MONEY_TRANSACTIONS_PATH, null)
         }
         if (response.notModified) {
-            const message = "AIDEの巡回が前回の取り込みから変わっていないため、取り込みを見送りました"
+            const message = "Zaimの読み取りが前回の取り込みから更新されていないため、取り込みを見送りました"
             await recordDataFetchRun({
                 userId,
                 job: "LEDGER_TRANSACTIONS",

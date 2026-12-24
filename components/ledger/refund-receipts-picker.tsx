@@ -10,11 +10,12 @@ import { formatDate, formatYen } from "@/components/ledger/format"
 import { getReceiptCandidatesAction, linkReceiptToPaymentAction, unlinkReceiptFromPaymentAction } from "@/app/actions/ledger"
 import { netBurden } from "@/lib/ledger-refund"
 import type { ReceiptCandidateView, RefundView } from "@/lib/ledger-refund-service"
+import { HelpTip } from "@/components/ui/help-tip"
 
 /**
- * 支払い（プラスの支出）に紐づいた返金・受け取りと、「先に受け取った分を紐づける」欄（#1259・#1661）。
- * まとめて払った分を先に受け取り、カードの請求があとから来たときに、支払いの側から受け取りを紐づける。
- * 紐づけ・解除はその場で保存する（取引の保存を待たない）。金額・集計は変わらない
+ * 支払い（プラスの支出）に紐づいた返金・受け取りと、「先に受け取った分を紐付ける」欄（#1259・#1661）。
+ * まとめて払った分を先に受け取り、カードの請求があとから来たときに、支払いの側から受け取りを紐付ける。
+ * 紐付け・解除はその場で保存する（取引の保存を待たない）。金額・集計は変わらない
  */
 export function RefundReceiptsPicker({
     paymentId,
@@ -62,13 +63,13 @@ export function RefundReceiptsPicker({
         setBusyId(null)
         if (!result.success) {
             toast.error(result.error)
-            // 候補が古い（別の画面で紐づけ・変更された）ことがあるので読み直す（#1671）
+            // 候補が古い（別の画面で紐付け・変更された）ことがあるので読み直す（#1671）
             setReloadKey((k) => k + 1)
             return
         }
         setLinked((prev) => [{ id: c.id, date: c.date, amount: c.amount, label: c.label }, ...prev].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id))
         setCandidates((prev) => prev.filter((x) => x.id !== c.id))
-        toast.success("受け取りを紐づけました")
+        toast.success("受け取りを紐付けました")
         onChanged()
     }
 
@@ -102,7 +103,7 @@ export function RefundReceiptsPicker({
                                     variant="ghost"
                                     size="icon"
                                     className="size-7"
-                                    aria-label={`${formatDate(r.date)}の${r.label}の紐づけを外す`}
+                                    aria-label={`${formatDate(r.date)}の${r.label}の紐付けを外す`}
                                     disabled={busyId !== null}
                                     onClick={() => unlink(r)}
                                 >
@@ -120,7 +121,7 @@ export function RefundReceiptsPicker({
             <div>
                 <Button type="button" variant="outline" size="sm" onClick={() => setOpen((v) => !v)}>
                     <HandCoins className="size-4" />
-                    {open ? "候補を閉じる" : "先に受け取った分を紐づける"}
+                    {open ? "候補を閉じる" : "先に受け取った分を紐付ける"}
                 </Button>
             </div>
             {open && (
@@ -171,7 +172,8 @@ export function RefundReceiptsPicker({
                 </div>
             )}
             <p className="text-xs text-muted-foreground">
-                どの支払いにも紐づいていないマイナスの支出・収入（支払いの前後60日）から選べます。選ぶとその場で紐づけ、カテゴリが空ならこの支払いのカテゴリに合わせます。金額や集計は変わりません。
+                支払いの前後60日の、未紐付けの返金・受け取りから選べます。{" "}
+                <HelpTip>選ぶとその場で紐付けます。カテゴリが空ならこの支払いのカテゴリに合わせます。金額や集計は変わりません。</HelpTip>
             </p>
         </div>
     )

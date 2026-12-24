@@ -88,7 +88,7 @@ export async function canUseZaimAction(): Promise<boolean> {
 /** AIDE側の状態（未設定・鍵違い・接続不可）は原因が分かれば直せるため、そのまま画面へ出す。 */
 function describeZaimError(error: unknown): string {
     if (error instanceof ZaimAideError) {
-        return `Zaimの取得元（AIDE）から受け取れません: ${error.message}`
+        return `Zaimの取得元から受け取れません: ${error.message}`
     }
     return "Zaimからの取得に失敗しました"
 }

@@ -39,7 +39,7 @@ export function ChangelogDialog({ trigger }: ChangelogDialogProps) {
                         <History className="h-5 w-5" />
                         更新履歴
                     </DialogTitle>
-                    <DialogDescription>
+                    <DialogDescription className="sr-only">
                         過去のアップデート内容を確認できます。
                     </DialogDescription>
                 </DialogHeader>

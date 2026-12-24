@@ -20,7 +20,7 @@ export function TaxDisclosure({
   id?: string;
   title: string;
   /** 閉じたままでも分かるように出す1行の要約 */
-  summary: string;
+  summary: React.ReactNode;
   badge?: React.ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;

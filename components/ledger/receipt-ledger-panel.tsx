@@ -23,11 +23,12 @@ import { parseYen } from "@/lib/ledger-input"
 import { pointsFor } from "@/lib/point-accrual"
 import { buildReceiptPointEarnings, receiptAutoPoint } from "@/lib/receipt-points"
 import { buildReceiptSplit, type ReceiptSplitDraft } from "@/lib/receipt-payment-split"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const STATUS_LABELS: Record<string, string> = {
     CONFIRMED: "確定",
     PENDING_STATEMENT: "反映待ち",
-    MATCH_PENDING: "照合待ち",
+    MATCH_PENDING: "確認待ち",
 }
 
 type Setter<T> = React.Dispatch<React.SetStateAction<T>>
@@ -411,9 +412,11 @@ export function ReceiptLedgerRegister({ ctrl }: { ctrl: ReceiptLedgerController 
         return (
             <div className="flex flex-col gap-2 text-sm">
                 <p>
-                    家計簿に登録済み：{formatDate(state.entry.date)}・{formatYen(state.entry.amount)}・
+                    <span className="mr-3">家計簿に登録済み</span>
+                    <span className="mr-3">{formatDate(state.entry.date)}</span>
+                    <span className="mr-3">{formatYen(state.entry.amount)}</span>
                     {state.entry.status === "PENDING_STATEMENT" && state.entry.fromAccountId == null
-                        ? "口座未定・カード明細待ち"
+                        ? "口座未定のカード明細待ち"
                         : (STATUS_LABELS[state.entry.status] ?? state.entry.status)}
                     {state.entry.origin === "SOURCE" ? "（Zaimのカード明細の内訳）" : ""}
                 </p>
@@ -441,7 +444,12 @@ export function ReceiptLedgerRegister({ ctrl }: { ctrl: ReceiptLedgerController 
                     : split
                       ? splitDescription(split, state.accounts)
                       : !account
-                      ? "現金・PayPayなど、明細の届かない口座で払ったときだけ支払い方法を選んでください。カードで払ったものは、カード明細が届いたときに確認して口座を決めます。Zaimへは送りません。"
+                      ? (
+                      <>
+                          明細の届かない口座（現金・PayPayなど）で払ったときだけ選んでください。{" "}
+                          <HelpTip>カードで払ったものは、カード明細が届いたときに確認して口座を決めます。</HelpTip>
+                      </>
+                  )
                       : account.hasStatementFeed
                         ? "明細が届く口座です。「反映待ち」で登録し、明細が届いたら同じ支払いか確認します。"
                         : "明細が届かない口座（現金・PayPayなど）です。このまま確定で登録します。"}
@@ -461,7 +469,7 @@ export function ReceiptLedgerRegister({ ctrl }: { ctrl: ReceiptLedgerController 
                         {formatDate(splitTarget.date)} {splitTarget.accountName ?? "口座未定"}「{splitTarget.place ?? ""}」{formatYen(splitTarget.amount)} にこのレシートを付けます。品目はレシートの内容になります。
                         {splitTarget.split
                             ? "支払いの分け方は、この取引のまま変えません。"
-                            : `取引の金額と支払いは、いま入力した分け方になります（${split.payments.map((p) => `${state.accounts.find((a) => a.id === p.accountId)?.name ?? "口座"} ${formatYen(p.amount)}`).join("・")}${split.later ? "・残りはこの取引の口座かあとで決める" : ""}）。`}
+                            : `取引の金額と支払いは、いま入力した分け方になります（${split.payments.map((p) => `${state.accounts.find((a) => a.id === p.accountId)?.name ?? "口座"} ${formatYen(p.amount)}`).join("、")}${split.later ? "、残りはこの取引の口座かあとで決める" : ""}）。`}
                     </p>
                     <div className="flex gap-2">
                         <Button size="sm" variant="ghost" disabled={busy} onClick={() => ctrl.setSplitTarget(null)}>

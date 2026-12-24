@@ -143,7 +143,7 @@ export function AccountPickerPane({
                 item(
                     String(a.id),
                     a.name,
-                    [cardLast4Hint(a.creditCards ?? []), feedHint && a.hasStatementFeed ? "明細が届く口座（反映待ちになります）" : null].filter(Boolean).join(" ／ ") || undefined
+                    [cardLast4Hint(a.creditCards ?? []), feedHint && a.hasStatementFeed ? "明細が届く口座（反映待ちになります）" : null].filter(Boolean).join("　") || undefined
                 )
             )}
         </PickerFrame>

@@ -100,7 +100,7 @@ export function PayrollTimeline({
                     <span className="text-xs">支給額 </span>
                     {entry.gross.toLocaleString()}
                     <span className="text-xs">円</span>
-                    {" / "}
+                    <span className="ml-3" />
                     <span className="text-xs">手取額 </span>
                     {entry.net.toLocaleString()}
                     <span className="text-xs">円</span>

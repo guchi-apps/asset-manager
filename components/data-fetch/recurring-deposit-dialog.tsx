@@ -162,7 +162,7 @@ export function RecurringDepositDialog({
                 <DialogHeader>
                     <DialogTitle>積立設定</DialogTitle>
                     <DialogDescription>
-                        毎月の入金額を登録しておくと、評価額が増えた日を見つけて入金として自動で登録します。日付が月によってずれても構いません。
+                        評価額が増えた日を見つけて、入金として自動で登録します。
                     </DialogDescription>
                 </DialogHeader>
 

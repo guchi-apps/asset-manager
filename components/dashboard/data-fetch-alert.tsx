@@ -51,8 +51,8 @@ export function DataFetchAlertBanner({ alert }: { alert: DataFetchAlert }) {
                     <span className="flex min-w-0 items-center gap-2">
                         <AlertTriangle className="h-4 w-4 shrink-0" />
                         {isError
-                            ? `データ取得でエラーが出ています（${alert.failedJobs.join("・")}）`
-                            : `一部反映されなかった項目があります（${alert.partialJobs.join("・")}）`}
+                            ? `データ取得でエラーが出ています（${alert.failedJobs.join("、")}）`
+                            : `一部反映されなかった項目があります（${alert.partialJobs.join("、")}）`}
                     </span>
                     <Link href="/data-fetch" className="shrink-0 font-medium underline underline-offset-2">
                         取得状況を見る

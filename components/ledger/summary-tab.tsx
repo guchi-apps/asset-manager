@@ -53,13 +53,13 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
     const notes: string[] = []
     if (excludedBonus > 0) notes.push(`賞与 ${formatYen(excludedBonus)} を収入と収支から除いています`)
     if (s.excluded > 0) notes.push(`集計に含めない ${formatYen(s.excluded)}`)
-    if (s.matchPendingCount > 0) notes.push(`照合待ち ${formatYen(s.matchPending)}・${s.matchPendingCount}件（集計外）`)
+    if (s.matchPendingCount > 0) notes.push(`確認待ち ${s.matchPendingCount}件 ${formatYen(s.matchPending)}（集計外）`)
     if (s.adjustmentIncrease > 0 || s.adjustmentDecrease > 0) {
         const parts = [
             s.adjustmentIncrease > 0 ? `+${formatYen(s.adjustmentIncrease)}` : null,
             s.adjustmentDecrease > 0 ? `−${formatYen(s.adjustmentDecrease)}` : null,
         ].filter(Boolean)
-        notes.push(`残高調整 ${parts.join(" / ")}（収支に含めない）`)
+        notes.push(`残高調整 ${parts.join(" ")}（収支に含めない）`)
     }
     const average = Math.round(s.expense / Math.max(data.monthsElapsed, 1))
 
@@ -153,7 +153,7 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
                                 </div>
                             </div>
                             <YearCashflowChart months={data.months} />
-                            <p className="text-xs text-muted-foreground">各月の左が収入、右が支出に投資を積んだ棒です。折れ線は収支の累積で、点線が0円です。</p>
+                            <p className="text-xs text-muted-foreground">左が収入、右が支出と投資。折れ線は収支の累積です</p>
                         </CardContent>
                     </Card>
                 ) : (

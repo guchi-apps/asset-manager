@@ -8,6 +8,7 @@ import { KIND_COLOR, KIND_FILL, KIND_LABEL, KIND_STROKE } from "@/components/das
 import { BREAKDOWN_KEYS, type BreakdownKey } from "@/lib/asset-breakdown"
 import type { BreakdownTrendPoint } from "@/lib/breakdown-trend"
 import { groupByYear } from "@/lib/monthly-history"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const PLOT_HEIGHT = 280
 const CHART_TOP = 8
@@ -232,7 +233,8 @@ export function AssetTrendContent({ points }: { points: BreakdownTrendPoint[] })
             </div>
 
             <p className="text-[11px] text-muted-foreground">
-                月は給料日区切りで、値は期間末の時点です。過去の月も現在の口座の用途で分けています。記録が始まる前は0になります。
+                給料日区切りの期間末の値です{" "}
+                <HelpTip>過去の月も現在の口座の用途で分けます。記録が始まる前は0になります。</HelpTip>
             </p>
         </>
     )

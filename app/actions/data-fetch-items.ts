@@ -84,7 +84,7 @@ async function loadItem(
         where: { id: item.categoryId, userId },
         select: { id: true, name: true, isCash: true },
     })
-    if (!category) return { ok: false, error: "対象のアセットが見つかりません" }
+    if (!category) return { ok: false, error: "対象の資産が見つかりません" }
 
     // 古い明細の値で上書きしない（`isSkippedItemOutdated`）。
     const { end } = getJstDayBounds(item.recordDay)

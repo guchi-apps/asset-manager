@@ -82,7 +82,7 @@ export function VerifyWarnings({ verify }: { verify: ReceiptVerifyResult }) {
                             : "text-muted-foreground"
                     }
                 >
-                    ・{warning.message}
+                    {warning.message}
                 </li>
             ))}
         </ul>

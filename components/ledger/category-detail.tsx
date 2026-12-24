@@ -83,7 +83,7 @@ export function CategoryDetailBody({
             <>
                 <h3 className="truncate text-base font-bold">{row.name}</h3>
                 <p className="text-sm text-muted-foreground">
-                    直近{labels.length}か月（{labels[0]}〜{labels[labels.length - 1]}）の支出はありません。見直しの月平均には、それより前の締まった月の支出が入っています。
+                    直近{labels.length}か月（{labels[0]}〜{labels[labels.length - 1]}）の支出はありません。月平均には、それより前の支出が入っています。
                 </p>
                 <Link href={allHref} className="self-end text-sm font-semibold text-orange-700 hover:underline dark:text-orange-300">
                     {row.name}の取引を検索で見る ›

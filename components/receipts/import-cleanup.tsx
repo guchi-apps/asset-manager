@@ -101,7 +101,8 @@ function RowHeader({ row }: { row: ImportedReceiptRow }) {
                 <span className="font-semibold tabular-nums">{formatYen(row.totalAmount)}</span>
             </div>
             <p className="mt-1 break-words text-xs text-muted-foreground">
-                {day(row.purchasedDate)}{row.itemNames.length > 0 ? " ・ " + row.itemNames.join(" / ") : ""}
+                <span className="mr-3">{day(row.purchasedDate)}</span>
+                {row.itemNames.join("、")}
             </p>
         </div>
     )

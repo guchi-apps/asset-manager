@@ -97,7 +97,7 @@ export function PaymentHistory({ subscriptionId, subscriptionName }: { subscript
                                 <span className="min-w-0">
                                     <span className="block truncate">{row.place || "（相手先なし）"}</span>
                                     <span className="block truncate text-xs text-muted-foreground">
-                                        {row.accountName && <>{row.accountName} · </>}
+                                        {row.accountName && <span className="mr-3">{row.accountName}</span>}
                                         <span className={row.uncategorized ? "italic" : "text-foreground/80"}>{row.categoryText}</span>
                                     </span>
                                     {row.accountMismatch && (

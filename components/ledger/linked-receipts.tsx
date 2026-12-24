@@ -72,7 +72,7 @@ export function LinkedReceiptsPanel({ entryId, onChanged }: { entryId: number; o
                         </div>
                         <span className="truncate text-xs text-muted-foreground">
                             {item.date ? formatDate(item.date) : "日付なし"}
-                            {names ? `・${names}` : ""}
+                            {names && <span className="ml-3">{names}</span>}
                         </span>
                         {confirming === item.id ? (
                             <div className="flex flex-col gap-2 rounded-md bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">

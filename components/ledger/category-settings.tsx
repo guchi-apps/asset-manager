@@ -19,7 +19,7 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
     Dialog,
     DialogContent,
@@ -49,6 +49,7 @@ import { STAT_GROUPS } from "@/lib/household-stats"
 import { guessStatGroup, STAT_GROUP_NONE } from "@/lib/spending-review"
 import type { LedgerCategoryView } from "@/lib/ledger-service"
 import { cn } from "@/lib/utils"
+import { HelpTip } from "@/components/ui/help-tip"
 
 type Kind = "EXPENSE" | "INCOME"
 const NONE = "none"
@@ -168,10 +169,10 @@ export function CategorySettings({ categories, onChanged }: { categories: Ledger
         <Card>
             <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex flex-col gap-1">
-                    <CardTitle>カテゴリ</CardTitle>
-                    <CardDescription>
-                        大分類と中分類の2階層です。使わなくなったカテゴリは、編集から非表示にするか、別のカテゴリへ統合してください（統合すると過去の品目も付け替わります）。
-                    </CardDescription>
+                    <CardTitle className="flex items-center gap-1.5">
+                        カテゴリ
+                        <HelpTip>使わなくなったカテゴリは、編集から非表示にするか、別のカテゴリへ統合します。統合すると過去の品目も付け替わります。</HelpTip>
+                    </CardTitle>
                 </div>
                 <div className="flex flex-wrap gap-2">
                     {sorting ? (
@@ -203,7 +204,7 @@ export function CategorySettings({ categories, onChanged }: { categories: Ledger
                 </Tabs>
                 {sorting && (
                     <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-                        左のつまみをつかんで動かします。同じ大分類の中で並び替えられます（大分類を動かすと中分類もついていきます）。
+                        ドラッグして、同じ大分類の中で並び替えます。
                     </p>
                 )}
                 {tops.length === 0 ? (

@@ -207,7 +207,8 @@ export function NearbyPlaceSheet({
                                 <span className="block text-[11px] font-semibold text-orange-600 dark:text-orange-400">いまいるお店？</span>
                                 <span className="block truncate text-base font-bold">{nearest.name}</span>
                                 <span className="block text-xs text-muted-foreground">
-                                    {[nearest.category, formatDistance(nearest.distanceMeters)].filter(Boolean).join("・")}
+                                    {nearest.category && <span className="mr-3">{nearest.category}</span>}
+                                    {formatDistance(nearest.distanceMeters)}
                                 </span>
                             </span>
                             <span className="shrink-0 rounded-lg bg-orange-700 px-3.5 py-2 text-sm font-semibold text-white">これにする</span>

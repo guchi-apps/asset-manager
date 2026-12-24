@@ -75,7 +75,7 @@ export function BottomNav() {
                     <SheetDragHandle className="-mb-3" />
                     <SheetHeader className="pt-2">
                         <SheetTitle>取引を追加</SheetTitle>
-                        <SheetDescription>追加のしかたを選んでください</SheetDescription>
+                        <SheetDescription className="sr-only">追加のしかたを選んでください</SheetDescription>
                     </SheetHeader>
                     <div className="grid gap-2 px-4">
                         {canReceipt !== false && (
@@ -92,7 +92,7 @@ export function BottomNav() {
                                 <Camera className="size-6" />
                                 <span>
                                     <span className="block font-medium">レシートから読み込む</span>
-                                    <span className="block text-xs text-muted-foreground">続けて何枚でも撮れます。AIが裏で明細を作ります</span>
+                                    <span className="block text-xs text-muted-foreground">続けて撮れます。AIが明細を作ります</span>
                                 </span>
                             </button>
                         )}
@@ -107,7 +107,6 @@ export function BottomNav() {
                             <PenLine className="size-6" />
                             <span>
                                 <span className="block font-medium">手入力で追加</span>
-                                <span className="block text-xs text-muted-foreground">金額・カテゴリを入力します</span>
                             </span>
                         </button>
                     </div>

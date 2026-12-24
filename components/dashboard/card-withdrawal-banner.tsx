@@ -7,6 +7,7 @@ import { formatYen } from "@/components/ledger/format"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { balanceStatus, isGroupPaid, lowestRemainingGroup, withdrawalTimeline, type WithdrawalGroup, type WithdrawalItem, type WithdrawalStatus } from "@/lib/ledger-card-withdrawal"
 import type { CardWithdrawalView } from "@/lib/ledger-card-withdrawal-service"
+import { HelpTip } from "@/components/ui/help-tip"
 
 const CHIP: Record<WithdrawalStatus, string> = {
     ok: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
@@ -87,7 +88,7 @@ function CardRow({ item }: { item: WithdrawalItem }) {
             </div>
             {item.paidAmount > 0 && !paid && (
                 <div className="text-right text-xs tabular-nums">
-                    引き落とし済み {formatYen(item.paidAmount)}・残り {formatYen(item.amount)}
+                    <span className="mr-3">引き落とし済み {formatYen(item.paidAmount)}</span>残り {formatYen(item.amount)}
                 </div>
             )}
             {item.confirmationId != null && (
@@ -163,7 +164,8 @@ export function CardWithdrawalBanner({ data }: { data: CardWithdrawalView }) {
                         </div>
                     ))}
                     <p className="py-2 text-xs text-muted-foreground">
-                        今後30日の引き落とし合計 {formatYen(total)}。残高予定と給与は家計簿からの推計です。「確定」はカード会社の請求額、「引き落とし済み」は残高に反映済みで合計に含みません。{" "}
+                        今後30日の引き落とし合計 {formatYen(total)}{" "}
+                        <HelpTip>残高予定と給与は家計簿からの推計です。「確定」はカード会社の請求額です。「引き落とし済み」は残高に反映済みで、合計に含みません。</HelpTip>{" "}
                         <Link href="/credit-cards" className="whitespace-nowrap underline underline-offset-2">
                             引き落とし設定
                         </Link>

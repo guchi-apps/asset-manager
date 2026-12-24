@@ -53,7 +53,7 @@ function sampleText(sample: RuleSuggestion["samples"][number]): string {
     const parts = [sample.place ?? "（お店なし）"]
     if (sample.memo) parts.push(sample.memo)
     if (sample.name && sample.name !== sample.place) parts.push(sample.name)
-    return parts.join("・")
+    return parts.join("　")
 }
 
 /**

@@ -39,7 +39,7 @@ test("未紐づけの受け取りは紐づけて、空のカテゴリを補う",
 
 test("別の支払いに紐づけ済みの受け取りは上書きせず、競合エラーにする（#1671）", async () => {
     const { receipt, lineWrites } = stubReceipt(9)
-    await assert.rejects(linkReceiptToPayment("u", 1, 2), /別の支払いに紐づけ済み/)
+    await assert.rejects(linkReceiptToPayment("u", 1, 2), /別の支払いに紐付け済み/)
     assert.equal(receipt.refundOfEntryId, 9)
     assert.equal(lineWrites.length, 0)
 })

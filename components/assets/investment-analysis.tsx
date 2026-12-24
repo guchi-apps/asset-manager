@@ -59,7 +59,7 @@ export function InvestmentAnalysis({
             </section>
             <section>
                 <CategoryList
-                    title="アセット構成"
+                    title="資産構成"
                     categories={investmentCategories}
                     onRefresh={fetchData}
                     isRefreshing={isLoading}

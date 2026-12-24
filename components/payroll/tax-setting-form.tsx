@@ -121,7 +121,7 @@ export function TaxSettingForm({
 
       {!taxSetting && applicableTaxSetting && (
         <p className="text-xs text-muted-foreground">
-          {year}年{month}月時点の設定はまだありません。直近で適用されている料率を初期値として表示しています。
+          {year}年{month}月の設定が無いため、直近の料率を表示しています。
         </p>
       )}
 

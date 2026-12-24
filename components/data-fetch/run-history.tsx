@@ -93,8 +93,12 @@ export function RunHistory({ history }: { history: DataFetchRunView[] }) {
                                     </span>
                                 )}
                             </span>
-                            <span className="col-span-2 text-xs tabular-nums text-muted-foreground md:order-3 md:col-span-1 md:text-right">
-                                {`反映 ${run.reflected}${run.alreadyRecorded > 0 ? ` / 記録済み ${run.alreadyRecorded}` : ""}${run.resolved > 0 ? ` / 確認済み ${run.resolved}` : ""} / 見送り ${run.skipped} / 未対応 ${run.unmatched}`}
+                            <span className="col-span-2 flex flex-wrap gap-x-3 text-xs tabular-nums text-muted-foreground md:order-3 md:col-span-1 md:justify-end">
+                                <span>反映 {run.reflected}</span>
+                                {run.alreadyRecorded > 0 && <span>記録済み {run.alreadyRecorded}</span>}
+                                {run.resolved > 0 && <span>確認済み {run.resolved}</span>}
+                                <span>見送り {run.skipped}</span>
+                                <span>未対応 {run.unmatched}</span>
                             </span>
                             <ChevronDown
                                 className={cn(

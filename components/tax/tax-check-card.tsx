@@ -58,7 +58,7 @@ export function TaxCheckCard({
       // 票の一部しか読めなかった、または手入力の途中
       if (!done && (items.length > 0 || missingWithholding.length < 3)) {
         badge = "一部反映";
-        note = `未反映: ${missingWithholding.join("・")}`;
+        note = `未反映: ${missingWithholding.join("、")}`;
       }
       // 手で入力した場合と、記録だけを消した場合（反映した金額は残る）
       if (done && items.length === 0) {

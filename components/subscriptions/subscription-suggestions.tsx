@@ -65,7 +65,7 @@ function formatSince(suggestion: SubscriptionSuggestion): string {
 
 function formatBillingTiming(suggestion: SubscriptionSuggestion): string {
     if (suggestion.cycle === "YEARLY") return `毎年${suggestion.billingMonth}月${suggestion.billingDay}日ごろ`
-    if (suggestion.interval > 1) return `${suggestion.interval}か月ごと・${suggestion.billingDay}日ごろ`
+    if (suggestion.interval > 1) return `${suggestion.interval}か月ごと ${suggestion.billingDay}日ごろ`
     return `毎月${suggestion.billingDay}日ごろ`
 }
 
@@ -141,7 +141,9 @@ function SuggestionRow({
                     )}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                    {[suggestion.accountName, formatBillingTiming(suggestion), formatSince(suggestion)].filter(Boolean).join(" · ")}{" "}
+                    {[suggestion.accountName, formatBillingTiming(suggestion), formatSince(suggestion)].filter(Boolean).map((part) => (
+                        <span key={part} className="mr-3">{part}</span>
+                    ))}
                     <button
                         type="button"
                         className="text-blue-600 hover:underline dark:text-blue-400"
@@ -239,7 +241,7 @@ export function SubscriptionSuggestions({
                     </h2>
                     {!collapsed && (
                         <p className="text-xs text-muted-foreground">
-                            家計簿の明細から、毎月・毎年同じように払っているものを見つけました。定期払いなら登録しておきましょう。
+                            家計簿で繰り返し払っているものです。
                         </p>
                     )}
                 </div>

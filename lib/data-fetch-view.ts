@@ -193,7 +193,7 @@ export function describeDataFetchTrigger(
         case "DEPLOY":
             return {
                 label: "デプロイ直後",
-                note: "デプロイでプロセスが登録された直後の1回です。前回の巡回結果を読むため、反映が0件でも異常ではありません。",
+                note: "デプロイでプロセスが登録された直後の1回です。前回の読み取り結果を読むため、反映が0件でも異常ではありません。",
                 tone: "info",
             }
         case "MANUAL":
@@ -321,7 +321,7 @@ export function describeDataFetchReason(
         case "staleSnapshot":
             return {
                 badge: "取得元が古い",
-                advice: detail ?? "取得元の巡回結果が古い・まだ無いため、何も保存していません。",
+                advice: detail ?? "取得元の読み取り結果が古い・まだ無いため、何も保存していません。",
                 tone: "warn",
             }
         case "noNearDay":

@@ -185,13 +185,13 @@ function EntryRow({
         const category = entryCategoryText(entry.lines, categoriesById)
         const place = entry.place || entry.lines[0]?.name || null
         sub = (
-            <>
-                <span className={cn(category.uncategorized ? "font-semibold text-amber-700 dark:text-amber-400" : "text-foreground/80")}>
+            <span className="flex min-w-0 gap-x-3 md:grid md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_3rem]">
+                <span className={cn("truncate", category.uncategorized ? "font-semibold text-amber-700 dark:text-amber-400" : "text-foreground/80")}>
                     {category.text}
                 </span>
-                {place && <span> · {place}</span>}
-                {entry.time && <span className="tabular-nums"> · {formatTimeLabel(entry.time)}</span>}
-            </>
+                <span className="truncate">{place}</span>
+                <span className="shrink-0 tabular-nums">{entry.time && formatTimeLabel(entry.time)}</span>
+            </span>
         )
     }
 
@@ -238,7 +238,10 @@ function EntryRow({
                 <div className="truncate text-xs text-muted-foreground">{sub}</div>
                 {focusPart && (
                     <div className="truncate text-xs text-muted-foreground tabular-nums">
-                        全体 {formatYen(entry.amount)}（ほか {otherPayments.map((p) => `${accountDisplayName(accountOf(p.accountId))} ${formatYen(p.amount)}`).join("・")}）
+                        <span className="mr-3">全体 {formatYen(entry.amount)}</span>
+                        {otherPayments.map((p) => (
+                            <span key={p.accountId} className="mr-3">{accountDisplayName(accountOf(p.accountId))} {formatYen(p.amount)}</span>
+                        ))}
                     </div>
                 )}
                 {entry.memo && <div className="line-clamp-2 whitespace-pre-line text-xs text-muted-foreground">✎ {entry.memo}</div>}
@@ -308,19 +311,19 @@ function StatusBadges({
         const total = entry.advances.reduce((acc, a) => acc + a.amount, 0)
         badges.push(
             entry.advanceRemaining > 0
-                ? { label: `立替 ${formatYen(total)} · 未回収 ${formatYen(entry.advanceRemaining)}`, className: lend }
-                : { label: `立替 ${formatYen(total)} · 回収済み`, className: done }
+                ? { label: `立替 ${formatYen(total)}（未回収 ${formatYen(entry.advanceRemaining)}）`, className: lend }
+                : { label: `立替 ${formatYen(total)}（回収済み）`, className: done }
         )
     }
     if (isPayLater(entry)) {
         badges.push(
             entry.payLaterRemaining > 0
-                ? { label: `後払い · ${entry.counterparty}に未払い ${formatYen(entry.payLaterRemaining)}`, className: owe }
-                : { label: `後払い · ${entry.counterparty}に支払い済み`, className: done }
+                ? { label: `後払い（${entry.counterparty}に未払い ${formatYen(entry.payLaterRemaining)}）`, className: owe }
+                : { label: `後払い（${entry.counterparty}に支払い済み）`, className: done }
         )
     }
     if (entry.status === "PENDING_STATEMENT") {
-        badges.push({ label: isUnassigned(entry) ? "口座未定・カード明細待ち" : "カード明細待ち", className: "bg-violet-100 font-semibold text-violet-700 dark:bg-violet-950/60 dark:text-violet-300" })
+        badges.push({ label: isUnassigned(entry) ? "口座未定のカード明細待ち" : "カード明細待ち", className: "bg-violet-100 font-semibold text-violet-700 dark:bg-violet-950/60 dark:text-violet-300" })
     }
     if (entry.status === "MATCH_PENDING") {
         badges.push({ label: "確認待ち（集計外）", className: "bg-amber-100 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300" })

@@ -146,7 +146,8 @@ function AllocationList({
                 })}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-                <span>合計 100% ・ {basis || "登録済みの項目の中で組んでいます"}</span>
+                <span>合計 100%</span>
+                <span>{basis || "登録済みの項目の中で組んでいます"}</span>
                 <Button
                     type="button"
                     variant="outline"
@@ -263,13 +264,13 @@ export function AdvicePanel({
                         <p className="text-[13px] font-bold">いまリバランスすべきか、根拠から一緒に考えます</p>
                         <p className="max-w-[46ch] text-xs text-muted-foreground">
                             {aiAvailable
-                                ? `${axisLabel}のズレ・提案の内容・直近30日の値動き・投資プロフィールをClaudeに渡し、動く根拠と見送る理由、あなたに合う配分を整理します。足りない情報は質問として返ってきます。`
+                                ? `${axisLabel}のズレや投資プロフィールをもとに、Claudeが根拠と配分を整理します。`
                                 : `サーバーに ${aiCredentialName} が設定されていないため、この機能は使えません。`}
                         </p>
                         {isLoading ? (
                             <span className="flex items-center gap-2 text-xs text-muted-foreground">
                                 <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-                                {axisLabel}のズレ・提案と投資プロフィールを読んでいます…
+                                {axisLabel}の提案と投資プロフィールを読んでいます…
                             </span>
                         ) : (
                             <Button
@@ -394,9 +395,10 @@ export function AdvicePanel({
                             </div>
                             {error && <p className="text-[11px] text-red-500">{error}</p>}
                             <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
-                                <span>
-                                    使用モデル: {adviceModel} ・ 渡すのはこの画面の数値・直近30日の値動き・投資プロフィールだけ ・
-                                    やり取りは保存されません（ページを離れると消えます）
+                                <span className="flex flex-col gap-0.5">
+                                    <span>使用モデル: {adviceModel}</span>
+                                    <span>渡すのはこの画面の数値、直近30日の値動き、投資プロフィールだけです</span>
+                                    <span>やり取りはページを離れると消えます</span>
                                 </span>
                                 <button
                                     type="button"

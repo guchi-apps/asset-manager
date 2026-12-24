@@ -177,7 +177,7 @@ export function WholePictureCard({
                         </div>
                     </div>
 
-                    {/* 損益の値動きだけをホームに残す。アセット別の金額は投資資産の画面で見る（#914） */}
+                    {/* 損益の値動きだけをホームに残す。資産別の金額は投資資産の画面で見る（#914） */}
                     <div className="flex w-full flex-wrap gap-x-3 gap-y-2 md:w-auto md:flex-nowrap md:gap-8 md:border-l md:pl-8">
                         <div className="flex flex-col leading-tight">
                             <span className="text-[10px] md:text-xs text-muted-foreground">損益 1日前比</span>
@@ -277,7 +277,7 @@ export function InvestmentSummaryCard({
 }: {
     breakdown: AssetBreakdown
     weeklyChange: number
-    /** アセット別の損益増減（#1879）。渡すと「損益額推移」を押して開けるようになる */
+    /** 資産別の損益増減（#1879）。渡すと「損益額推移」を押して開けるようになる */
     categoryProfit?: { rows: CategoryProfitRow[]; total: ProfitChanges }
 } & ProfitChangeProps) {
     const [profitOpen, setProfitOpen] = React.useState(false)
@@ -362,8 +362,8 @@ export function InvestmentSummaryCard({
 }
 
 /**
- * 損益カードの「損益額推移」の枠。アセット別の内訳を渡されたときは枠ごとボタンにし、
- * 押すとカードの下側にアセット別の損益増減を開く（#1879。最初は閉じておき、表示する量を増やさない）。
+ * 損益カードの「損益額推移」の枠。資産別の内訳を渡されたときは枠ごとボタンにし、
+ * 押すとカードの下側に資産別の損益増減を開く（#1879。最初は閉じておき、表示する量を増やさない）。
  */
 function ProfitTrendCell({
     className,
@@ -386,7 +386,7 @@ function ProfitTrendCell({
             <span className="text-[10px] md:text-sm font-medium">損益額推移</span>
             {expandable && (
                 <span className={`ml-auto flex items-center gap-0.5 text-[10px] md:text-xs ${open ? "text-primary" : ""}`}>
-                    アセット別
+                    資産別
                     <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
                 </span>
             )}

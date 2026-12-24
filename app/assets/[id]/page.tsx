@@ -664,7 +664,7 @@ function AssetDetailPageContent() {
                                 <TableHead className="text-right">収支額</TableHead>
                                 <TableHead className="text-right">個別評価額</TableHead>
                                 {category?.children && category.children.length > 0 && (
-                                    <TableHead className="text-right">子アセット合計</TableHead>
+                                    <TableHead className="text-right">内訳の合計</TableHead>
                                 )}
                                 <TableHead className="hidden md:table-cell">備考</TableHead>
                                 <TableHead className="text-right w-[100px]">操作</TableHead>
@@ -764,7 +764,7 @@ function AssetDetailPageContent() {
                 <DialogContent onOpenAutoFocus={(e) => e.preventDefault()} className="max-h-[90vh] flex flex-col overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle>{editingItem ? "履歴を編集" : "履歴を追加"}</DialogTitle>
-                        <DialogDescription>{editingItem ? "過去の記録を修正します。" : "入出金または評価額の更新を記録します。"}</DialogDescription>
+                        <DialogDescription className="sr-only">{editingItem ? "過去の記録を修正します。" : "入出金または評価額の更新を記録します。"}</DialogDescription>
                     </DialogHeader>
 
                     <div className="grid grid-cols-2 gap-4 bg-muted/40 p-3 rounded-md border text-sm mt-2">
@@ -822,7 +822,7 @@ function AssetDetailPageContent() {
                             </Select>
                             {editingItem && editingItem.type !== newTrx.type && (
                                 <p className="text-[10px] text-amber-600 dark:text-amber-400">
-                                    種別を変更すると、取得額・実現損益の計算対象から外れる/加わります（金額・実現損益は入力し直してください）。
+                                    種別を変えると取得額と実現損益の計算対象が変わります。金額と実現損益は入力し直してください。
                                 </p>
                             )}
                         </div>
@@ -881,7 +881,7 @@ function AssetDetailPageContent() {
                                     </div>
                                     {newTrx.type === "WITHDRAW" && (
                                         <p className="text-[10px] text-muted-foreground">
-                                            ※売却金額を入力すると自動計算されますが、必要に応じて修正してください。
+                                            売却金額から自動計算します。修正できます。
                                         </p>
                                     )}
                                 </div>

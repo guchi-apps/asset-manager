@@ -87,7 +87,7 @@ function summarize(counts: LedgerSyncCounts): string {
     if (counts.mergedIntoTransfer > 0) parts.push(`振替にまとめられた ${counts.mergedIntoTransfer}件`)
     if (counts.restored > 0) parts.push(`再び見つかった ${counts.restored}件`)
     if (counts.lateArrival > 0) parts.push(`うち取り込み開始日より前に遅れて届いた明細 ${counts.lateArrival}件`)
-    if (counts.held > 0) parts.push(`確認待ち（レシートとの結び付け） ${counts.held}件`)
+    if (counts.held > 0) parts.push(`確認待ち（レシートとの紐付け） ${counts.held}件`)
     if (counts.infoSource > 0) parts.push(`取引にしない（情報源・振替の受け側） ${counts.infoSource}件`)
     if (counts.noId > 0) parts.push(`idが無く取り込めない ${counts.noId}件`)
     return parts.join("・")
@@ -265,7 +265,7 @@ export async function syncSourceSnapshotLocked(
         return record({
             ...counts,
             status: "SKIPPED",
-            message: "取り込み元の明細が古いため（巡回が止まっている可能性）、取り込みと「見当たらない」の判定を見送りました",
+            message: "取り込み元の明細が古いため（Zaimの読み取りが止まっている可能性）、取り込みと「見当たらない」の判定を見送りました",
         })
     }
 
