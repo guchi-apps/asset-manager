@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { ArrowDown, ArrowUp, Eye, Loader2, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Eye, Loader2, Plus, RefreshCw, Tags, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
@@ -196,7 +196,7 @@ export function RuleSettings({
                         取り込み済みに当て直す
                     </Button>
                     <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => openConfirm("ai")}>
-                        {busy === "ai" || busy === "confirm:ai" ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                        {busy === "ai" || busy === "confirm:ai" ? <Loader2 className="animate-spin" /> : <Tags />}
                         未分類をAIで分類
                     </Button>
                     <AiSuggestionAdopt groups={overview.aiSuggestions} disabled={busy !== null} onChanged={onChanged} />

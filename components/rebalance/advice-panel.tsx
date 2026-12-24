@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Loader2, RotateCcw, Send, Sparkles } from "lucide-react"
+import { Loader2, RotateCcw, Send } from "lucide-react"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { InvestmentProfileForm } from "@/components/rebalance/investment-profile-form"
@@ -245,8 +245,7 @@ export function AdvicePanel({
 
     return (
         <Card className="gap-0 overflow-hidden border-indigo-500/35 py-0">
-            <CardHeader className="flex flex-row items-center gap-2 border-b bg-gradient-to-r from-indigo-500/10 to-transparent px-3 py-2.5 [.border-b]:pb-2.5 md:px-4">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-300" />
+            <CardHeader className="flex flex-row items-center gap-2 border-b bg-indigo-500/10 px-3 py-2.5 [.border-b]:pb-2.5 md:px-4">
                 <span className="text-xs font-bold">AIと根拠を考える</span>
                 <span className="ml-auto text-right text-[10px] text-muted-foreground">{DISCLAIMER}</span>
             </CardHeader>
@@ -281,7 +280,6 @@ export function AdvicePanel({
                                 onClick={() => void ask()}
                                 disabled={!aiAvailable}
                             >
-                                <Sparkles className="h-3 w-3" />
                                 根拠を考えてもらう
                             </Button>
                         )}
@@ -295,7 +293,6 @@ export function AdvicePanel({
                             <span
                                 className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${VERDICT_STYLE[advice.verdict]}`}
                             >
-                                <Sparkles className="h-3 w-3" />
                                 {advice.verdictLabel}
                             </span>
                             <p className="max-w-[72ch] text-[13px] font-semibold leading-relaxed">{advice.headline}</p>

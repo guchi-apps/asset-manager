@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { Area, CartesianGrid, XAxis, YAxis, ReferenceLine, ReferenceDot, ComposedChart, Line } from "recharts"
-import { Check, ChevronDown } from "lucide-react"
+import { Check, ChevronDown, Loader2 } from "lucide-react"
 
 import { ChartConfig, ChartContainer } from "@/components/ui/chart"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -362,7 +362,10 @@ export function AssetDetailHistoryChart({
     if (!isMounted) {
         return (
             <div className="h-[280px] flex items-center justify-center bg-muted/5 border-dashed rounded-md">
-                <p className="text-xs text-muted-foreground animate-pulse">グラフを構成中...</p>
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                    グラフを構成中...
+                </p>
             </div>
         )
     }

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { FileUp, Loader2, Sparkles } from "lucide-react"
+import { FileUp, Loader2, Tags } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
@@ -61,7 +61,7 @@ export function useCategoryImport({ onChanged }: { onChanged: () => void }) {
 
     const trigger = (
         <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => runPreview({ label: "おすすめの分類", text: null })}>
-            {busy === "preview" ? <Loader2 className="animate-spin" /> : <Sparkles />}
+            {busy === "preview" ? <Loader2 className="animate-spin" /> : <Tags />}
             おすすめの分類をAIに提案してもらう
         </Button>
     )

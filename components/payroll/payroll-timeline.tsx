@@ -79,7 +79,7 @@ export function PayrollTimeline({
         return (
           <Card
             key={`${entry.kind}-${entry.id}`}
-            className={`cursor-pointer ${isBonus ? "border-l-4 border-l-amber-500" : ""}`}
+            className="cursor-pointer"
             onClick={() => setExpandedId((prev) => (prev === entry.id ? null : entry.id))}
           >
             <CardContent className="flex items-center justify-between gap-2">
