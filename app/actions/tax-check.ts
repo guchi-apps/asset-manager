@@ -90,7 +90,7 @@ export async function chatTaxCheck(input: {
             getTaxYearData(user.userId, year.data),
             getCheckItems(user.userId, year.data - 1),
         ])
-        const { isWithholdingConfirmed } = computeQuota({
+        const { isWithholdingConfirmed, donated } = computeQuota({
             year: year.data,
             additional: data.additional,
             projection: data.projection,
@@ -106,6 +106,12 @@ export async function chatTaxCheck(input: {
             previousItems,
             isWithholdingReflected: isWithholdingConfirmed,
             isLocked: data.isLocked,
+            donation: {
+                donated,
+                total: data.donationSummary.total,
+                donationCount: data.donationSummary.donationCount,
+                municipalityCount: data.donationSummary.municipalityCount,
+            },
         })
         return { success: true, reply: await requestTaxCheck({ context, turns, message, file }) }
     } catch (error) {
