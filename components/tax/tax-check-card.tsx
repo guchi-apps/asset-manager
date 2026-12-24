@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { MessageCircle, Trash2 } from "lucide-react";
@@ -34,7 +35,7 @@ export function TaxCheckCard({
   /** 源泉徴収票の金額を手で入力する欄を開く */
   onManualInput: () => void;
 }) {
-  const { year, checkItems, overrides, isLocked } = data;
+  const { year, checkItems, overrides, isLocked, donationSummary } = data;
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [isDeleting, startDelete] = useTransition();
@@ -153,6 +154,20 @@ export function TaxCheckCard({
             </Badge>
           </li>
         ))}
+        <li className="flex items-start justify-between gap-3 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm">ふるさと納税</p>
+            <p className="text-xs text-muted-foreground">
+              {donationSummary.donationCount > 0
+                ? `寄付の一覧 ${donationSummary.donationCount}件・${donationSummary.municipalityCount}自治体`
+                : "寄付の一覧に登録はありません"}
+            </p>
+            <Button asChild variant="link" size="sm" className="h-auto p-0 text-xs">
+              <Link href={`/furusato?year=${year}`}>寄付の一覧を開く</Link>
+            </Button>
+          </div>
+          <p className="shrink-0 text-sm tabular-nums">{Math.round(breakdown.furusatoNozeiEffective.value).toLocaleString("ja-JP")}円</p>
+        </li>
       </ul>
 
       <Button type="button" className="w-full" onClick={() => setOpen(true)}>
