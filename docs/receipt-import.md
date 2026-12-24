@@ -1520,7 +1520,7 @@ Morrowの `/mail/[id]` が通す形（`/^[A-Za-z0-9_.~-]{1,320}$/`）に合わ�
 |---|---|
 | 家計簿に未登録 | `ledgerEntryId` が無い（付け先の取引が消えていた場合も） |
 | 反映待ち（口座未定／口座あり） | 付いた取引が `PENDING_STATEMENT`。`fromAccountId` が null なら口座未定 |
-| 照合待ち | 付いた取引が、`MATCH_PENDING` のカード明細の候補になっている（家計簿の確認待ちで人が確かめる） |
+| 紐付け待ち | 付いた取引が、`MATCH_PENDING` のカード明細の候補になっている（家計簿の確認待ちで人が確かめる） |
 | 取引に付けた | 付いた取引が `CONFIRMED`。口座・日付・金額を出す |
 | 旧運用（Zaim登録済み） | `SENT_TO_ZAIM`・`REPLACED`・`MANUAL_ACTION_REQUIRED` で取引が無い。絞り込みの4状態に含めない |
 

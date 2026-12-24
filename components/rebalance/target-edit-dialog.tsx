@@ -450,7 +450,9 @@ export function TargetEditDialog({
                             ? `AIが提案した${axisLabel}の配分を入れています。見直してから保存してください。`
                             : ""}
                         {description}{" "}
-                        <HelpTip>すべて空にすると目標を削除します。「除外」を押した項目は、リバランスの計算と構成比の合計から外れます。</HelpTip>
+                        {mode !== "derived" && (
+                            <HelpTip>すべて空にすると目標を削除します。「除外」を押した項目は、リバランスの計算と構成比の合計から外れます。</HelpTip>
+                        )}
                     </DialogDescription>
                 </DialogHeader>
 
