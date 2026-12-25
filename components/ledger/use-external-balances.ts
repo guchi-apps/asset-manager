@@ -19,30 +19,37 @@ export function useExternalBalances(accountKey: string, enabled = true) {
     // 設定を保存したあとに同じ読み込みをやり直すための番号（#1603）
     const [reloadKey, setReloadKey] = React.useState(0)
     const [error, setError] = React.useState<string | null>(null)
+    // 読み込みが終わった（成功・失敗）か。終わる前に保存すると「Zaimが更新されるまで使う」が付かない（#2082）
+    const [settled, setSettled] = React.useState(false)
     React.useEffect(() => {
         // 明細画面のダイアログだけの使い方（#1051）では一覧を出さないので、Zaimの残高は読まない
         if (!enabled) return
         let cancelled = false
+        setSettled(false)
+        setError(null)
         getExternalBalancesAction()
             .then((result) => {
-                if (cancelled || !result) return
+                if (cancelled) return
+                setSettled(true)
+                if (!result) return
                 if (!result.success) {
                     setError(result.error)
                     return
                 }
-                setError(null)
                 setBalances(new Map(result.data.balances.map((b) => [b.accountId, b])))
                 setFetchedAt(result.data.fetchedAt)
                 setPoints(result.data.points)
                 setPointSettings(result.data.pointSettings ?? {})
             })
             .catch(() => {
-                if (!cancelled) setError("Zaimの残高を読めませんでした")
+                if (cancelled) return
+                setSettled(true)
+                setError("Zaimの残高を読めませんでした")
             })
         return () => {
             cancelled = true
         }
     }, [accountKey, enabled, reloadKey])
     const reload = React.useCallback(() => setReloadKey((k) => k + 1), [])
-    return { balances, fetchedAt, points, pointSettings, reload, error }
+    return { balances, fetchedAt, points, pointSettings, reload, error, loading: enabled && !settled }
 }

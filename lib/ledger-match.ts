@@ -201,6 +201,8 @@ export interface MatchSides {
     fromAccountId: number | null
     toAccountId: number | null
     payments?: readonly PaymentPart[] | null
+    /** 手入力の振替で、片側の明細とまとめ済みの向き（`EXPENSE` は出金側、`INCOME` は入金側）。#2082 */
+    matchedSides?: readonly string[]
 }
 
 /**
@@ -219,6 +221,8 @@ export function manualMergeMode(statementKind: string, manualKind: string): "sam
  */
 export function manualFitsStatement(statement: MatchSides, manual: MatchSides): boolean {
     if (manualMergeMode(statement.kind, manual.kind) === null) return false
+    const matched = manual.matchedSides ?? []
+    if (statement.kind === "TRANSFER" ? matched.length > 0 : matched.includes(statement.kind)) return false
     if (dayDistance(statement.date, manual.date) > MANUAL_DATE_TOLERANCE_DAYS) return false
     const fromFits = statement.fromAccountId !== null && paidByAccount(statement.fromAccountId, manual) === statement.amount
     const toFits = statement.toAccountId !== null && manual.toAccountId === statement.toAccountId && manual.amount === statement.amount

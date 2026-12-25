@@ -47,10 +47,12 @@ export function BalanceAdjustDialog({
     const account = accounts.find((a) => a.id === accountId) ?? null
     // 残高調整の取引ではなく、残高の記録にする口座か（#2077）
     const byRecord = account !== null && adjustsByRecord(account, account.latestRecord !== null)
-    const { balances: zaimBalances } = useExternalBalances("", open && byRecord)
+    const { balances: zaimBalances, loading: zaimLoading, error: zaimError } = useExternalBalances("", open && byRecord)
     const zaim = account ? zaimBalances.get(account.id) : undefined
     const [holdZaim, setHoldZaim] = React.useState(true)
     const canHold = byRecord && zaim !== undefined && zaim.lastUpdatedAt === null
+    // Zaimの残高が出る可能性のある口座は、読み終えるまで保存させない（「Zaimが更新されるまで使う」が付かないため）
+    const zaimPending = byRecord && !!account?.hasStatementFeed && zaimLoading
 
     // 開くたびに口座・日付・残高を初期化する
     React.useEffect(() => {
@@ -73,10 +75,12 @@ export function BalanceAdjustDialog({
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault()
         event.stopPropagation()
-        if (!account) return
+        if (!account || zaimPending) return
         setSaving(true)
         try {
-            const result = await setAccountBalanceAction(account.id, balance, date, canHold && holdZaim ? zaim.amount : null)
+            // Zaimの残高を読めないときは、同じ日の記録に控えてある値を消さない
+            const kept = !zaim && account.latestRecord?.date === date ? account.latestRecord.zaimAmount : null
+            const result = await setAccountBalanceAction(account.id, balance, date, canHold && holdZaim ? zaim.amount : kept)
             if (!result.success) {
                 toast.error(result.error)
                 return
@@ -132,8 +136,15 @@ export function BalanceAdjustDialog({
                         </div>
                     </div>
                     {canHold && <ZaimHoldField checked={holdZaim} onCheckedChange={setHoldZaim} />}
+                    <p role="status" className="text-xs text-muted-foreground empty:hidden">
+                        {zaimPending
+                            ? "Zaimの残高を確認しています…"
+                            : byRecord && account?.hasStatementFeed && zaimError
+                              ? "Zaimの残高を読めなかったため、「Zaimが更新されるまで使う」は選べません"
+                              : null}
+                    </p>
                     <DialogFooter>
-                        <Button type="submit" disabled={saving || !account}>
+                        <Button type="submit" disabled={saving || !account || zaimPending}>
                             {saving && <Loader2 className="animate-spin" />}
                             残高を直す
                         </Button>

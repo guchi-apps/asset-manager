@@ -1632,7 +1632,7 @@ export function EntryFormDialog({
                                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                                         <span className="text-[13px] sm:text-sm">口座の残高を調整する</span>
                                         <span className="text-[11px] leading-snug text-muted-foreground sm:text-xs">
-                                            差額を残高調整として記録します
+                                            実際の残高を入れて、家計簿の残高を合わせます
                                         </span>
                                     </span>
                                     <ChevronRight className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />

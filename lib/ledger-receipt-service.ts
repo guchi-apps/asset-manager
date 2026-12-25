@@ -1017,7 +1017,7 @@ export async function findStatementMatches(userId: string, statements: readonly 
             select: { id: true, kind: true, fromAccountId: true, toAccountId: true, amount: true, date: true, payments: { select: { accountId: true, amount: true } } },
         }),
     ])
-    const manuals = await withoutSourceRecords(userId, manualRows)
+    const manuals = await withMatchedSides(userId, await withoutSourceRecords(userId, manualRows))
     const pendingIds = pendings.map((p) => p.id)
     const [kinds, stores, verdicts] = await Promise.all([
         linkedKinds(userId, pendingIds),
@@ -1061,6 +1061,28 @@ async function withoutSourceRecords<T extends { id: number }>(userId: string, ro
     const linked = await prisma.ledgerSourceRecord.findMany({ where: { userId, entryId: { in: rows.map((r) => r.id) } }, select: { entryId: true } })
     const ids = new Set(linked.map((r) => r.entryId))
     return rows.filter((r) => !ids.has(r.id))
+}
+
+/**
+ * 手入力の振替に、片側の明細とまとめ済みの向きを付ける（#2082）。まとめた明細の記録は取引を指さない
+ * （`DISMISSED`）ので、`pendingFields` に控えた `sideOfEntryId` から引く。
+ */
+async function withMatchedSides<T extends { id: number; kind: string }>(userId: string, rows: readonly T[]): Promise<(T & { matchedSides: string[] })[]> {
+    const transfers = new Set(rows.filter((r) => r.kind === "TRANSFER").map((r) => r.id))
+    const records =
+        transfers.size === 0
+            ? []
+            : await prisma.ledgerSourceRecord.findMany({
+                  where: { userId, state: "DISMISSED", entryId: null, pendingFields: { not: Prisma.AnyNull } },
+                  select: { pendingFields: true },
+              })
+    const sides = new Map<number, string[]>()
+    for (const { pendingFields } of records) {
+        const mark = pendingFields as { sideOfEntryId?: unknown; side?: unknown } | null
+        if (typeof mark?.sideOfEntryId !== "number" || typeof mark.side !== "string" || !transfers.has(mark.sideOfEntryId)) continue
+        sides.set(mark.sideOfEntryId, [...(sides.get(mark.sideOfEntryId) ?? []), mark.side])
+    }
+    return rows.map((r) => ({ ...r, matchedSides: sides.get(r.id) ?? [] }))
 }
 
 const HELD_SELECT = {
@@ -1409,9 +1431,12 @@ async function mergeStatementIntoManual(
     statement: Prisma.LedgerEntryGetPayload<{ include: { lines: { select: { name: true } } } }>,
     manualId: number
 ): Promise<void> {
-    const [manual] = await withoutSourceRecords(
+    const [manual] = await withMatchedSides(
         userId,
-        await prisma.ledgerEntry.findMany({ where: { ...MANUAL_ENTRY_WHERE, userId, id: manualId }, include: { payments: { select: { accountId: true, amount: true } } } })
+        await withoutSourceRecords(
+            userId,
+            await prisma.ledgerEntry.findMany({ where: { ...MANUAL_ENTRY_WHERE, userId, id: manualId }, include: { payments: { select: { accountId: true, amount: true } } } })
+        )
     )
     const mode = manual && manualFitsStatement(statement, manual) ? manualMergeMode(statement.kind, manual.kind) : null
     if (!manual || !mode) throw new Error("選んだ取引が見つかりません。画面を開き直してください")
@@ -1451,7 +1476,8 @@ async function mergeStatementIntoManual(
         } else {
             await tx.ledgerSourceRecord.updateMany({
                 where: { userId, entryId: statement.id },
-                data: { entryId: null, ignoredAt: now, state: "DISMISSED", pendingFields: Prisma.DbNull },
+                // 同じ側の別の明細が、この振替をもう候補にしないように、まとめた相手と向きを控える（`withMatchedSides`）
+                data: { entryId: null, ignoredAt: now, state: "DISMISSED", pendingFields: { sideOfEntryId: manual.id, side: statement.kind } },
             })
             await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: statement.id }, data: { ledgerEntryId: null, ledgerAccountId: null } })
             await tx.ledgerAdvance.deleteMany({ where: { userId, entryId: statement.id } })
