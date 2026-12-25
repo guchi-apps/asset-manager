@@ -13,6 +13,17 @@ import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 import { getCurrentUser, getCurrentUserId } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { isLockConflictError, LOCK_CONFLICT_MESSAGE } from "@/lib/db-lock-conflict"
+import { readBalanceCsv } from "@/lib/balance-csv"
+import { analyzeBalanceImage, BalanceImageError } from "@/lib/balance-image-analysis"
+import { parseBalanceRecords, type BalanceRecordInput, type ReadBalances } from "@/lib/ledger-balance-record"
+import {
+    deleteBalanceRecord,
+    loadRecordableAccountChoices,
+    previewBalanceRecords,
+    saveBalanceRecords,
+    type BalanceRecordPreview,
+} from "@/lib/ledger-balance-record-service"
+import { isSupportedImageMimeType, MAX_IMAGE_BYTES } from "@/lib/receipt-analysis"
 import {
     deleteCardWithdrawalConfirmation,
     loadCardWithdrawalSuggestion,
@@ -527,15 +538,90 @@ export async function deleteMileageSnapshotAction(id: number): Promise<LedgerAct
 export async function setAccountBalanceAction(
     id: number,
     balance: string,
-    date: string
+    date: string,
+    /** 残高の記録として残す口座（#2077）で「Zaimが更新されるまでこの記録を使う」を選んだときの、いまのZaimの残高 */
+    zaimAmount: number | null = null
 ): Promise<LedgerActionResult> {
     return run("setAccountBalance", async (userId) => {
         const target = parseYen(balance)
         if (target === null) throw new Error("残高は整数で入力してください")
         if (!isValidIsoDate(date)) throw new Error("日付が正しくありません")
-        const changed = await setAccountBalance(userId, id, target, date)
+        const changed = await setAccountBalance(userId, id, target, date, Number.isSafeInteger(zaimAmount) ? zaimAmount : null)
         if (!changed) throw new Error("今の残高と同じです")
+        revalidateUserDashboard(userId)
     })
+}
+
+/* 残高の記録（#2077） */
+
+/** 残高をまとめて記録する。`replaceId` は、明細画面の一覧から日付・金額を直すときの元の記録 */
+export async function saveBalanceRecordsAction(records: BalanceRecordInput[], replaceId: number | null = null): Promise<LedgerActionResult> {
+    return run("saveBalanceRecords", async (userId) => {
+        await saveBalanceRecords(userId, unwrap(parseBalanceRecords(records, getCalendarDayKey(new Date()))), Number.isInteger(replaceId) ? replaceId : null)
+        revalidateUserDashboard(userId)
+    })
+}
+
+export async function deleteBalanceRecordAction(id: number): Promise<LedgerActionResult> {
+    return run("deleteBalanceRecord", async (userId) => {
+        await deleteBalanceRecord(userId, Number(id))
+        revalidateUserDashboard(userId)
+    })
+}
+
+/** 保存すると残高がどう変わるか。入力の途中でも呼ばれるので、失敗は画面に出す文言だけを返す */
+export async function previewBalanceRecordsAction(
+    records: BalanceRecordInput[],
+    replaceId: number | null = null
+): Promise<{ success: true; data: BalanceRecordPreview[] } | { success: false; error: string }> {
+    try {
+        const userId = await getCurrentUserId()
+        if (!userId) return { success: false, error: "ログインが必要です" }
+        const parsed = parseBalanceRecords(records, getCalendarDayKey(new Date()))
+        if (!parsed.ok) return { success: false, error: parsed.error }
+        return { success: true, data: await previewBalanceRecords(userId, parsed.value, Number.isInteger(replaceId) ? replaceId : null) }
+    } catch (error) {
+        console.error("[ledger:previewBalanceRecords]", error)
+        return { success: false, error: error instanceof Error && error.message ? error.message : "残高を計算できませんでした" }
+    }
+}
+
+/** 銀行・カードなどの画面の画像から残高を読み取る。画像も読み取り結果も保存しない。AIの料金がかかるのでレシートと同じく管理者だけ */
+export async function readBalanceImageAction(formData: FormData): Promise<{ success: true; data: ReadBalances } | { success: false; error: string }> {
+    try {
+        const user = await getCurrentUser()
+        if (!user) return { success: false, error: "ログインが必要です" }
+        if (!isZaimAllowedEmail(user.email)) return { success: false, error: "画像の読み取りは管理者のアカウントでのみ利用できます" }
+        if (!isLlmConfigured("receipt")) return { success: false, error: `AIのAPIキー（${llmCredentialName("receipt")}）が設定されていません` }
+        const file = formData.get("image")
+        if (!(file instanceof File) || file.size === 0) return { success: false, error: "画像を選んでください" }
+        if (file.size > MAX_IMAGE_BYTES) return { success: false, error: "画像が大きすぎます（5MBまで）" }
+        if (!isSupportedImageMimeType(file.type)) return { success: false, error: "この形式の画像は読めません。JPEG・PNG・WebP・GIFを選んでください" }
+        const accounts = await loadRecordableAccountChoices(user.id)
+        if (accounts.length === 0) return { success: false, error: "残高を記録できる口座がありません" }
+        const base64 = Buffer.from(await file.arrayBuffer()).toString("base64")
+        const data = await analyzeBalanceImage({ base64, mimeType: file.type, accounts, today: getCalendarDayKey(new Date()) })
+        return { success: true, data }
+    } catch (error) {
+        console.error("[ledger:readBalanceImage]", error)
+        return { success: false, error: error instanceof BalanceImageError ? error.message : "画像を読み取れませんでした" }
+    }
+}
+
+/** 銀行の入出金明細CSVから、日付ごとの最後の残高を読む。CSVの明細は取引として登録しない */
+export async function readBalanceCsvAction(formData: FormData): Promise<{ success: true; data: ReadBalances } | { success: false; error: string }> {
+    try {
+        const userId = await getCurrentUserId()
+        if (!userId) return { success: false, error: "ログインが必要です" }
+        const { bytes, fileName } = await readCsvFile(formData)
+        const { rows, skipped } = readBalanceCsv(bytes)
+        const today = getCalendarDayKey(new Date())
+        const usable = rows.filter((r) => r.date <= today)
+        return { success: true, data: { groups: [{ accountId: null, label: fileName, rows: usable }], skipped: skipped + rows.length - usable.length } }
+    } catch (error) {
+        console.error("[ledger:readBalanceCsv]", error)
+        return { success: false, error: error instanceof Error ? error.message : "CSVを読めませんでした" }
+    }
 }
 
 /**

@@ -8,7 +8,9 @@
  * - カード明細との結び付けは、候補が1件でも**必ず人が確認する**（Issue #859。まれに同じ金額・同じ日の別の支払いがある）
  * - 口座の分からないレシート・メールは「口座未定の反映待ち」（`PENDING_STATEMENT` かつ `fromAccountId = null`）で登録し、
  *   どの口座のカード明細とも突き合わせる。確定したときにカード明細の口座に決まる（#859）
+ * - 手入力した収入・振替・確定の支出も、あとから届いた明細と突き合わせる（#2077）
  */
+import { paidByAccount, type PaymentPart } from "@/lib/ledger-payments"
 
 /**
  * 証拠の種類。レシート（写真・スマートレシート・Amazon）、メール（Gmail）、外部アプリ（car-careの給油記録など）。
@@ -184,6 +186,83 @@ export type StatementDecision = { action: "hold"; candidateIds: number[] } | { a
 export function decideStatement(exactIds: readonly number[], nearIds: readonly number[]): StatementDecision {
     if (exactIds.length > 0 || nearIds.length > 0) return { action: "hold", candidateIds: [...exactIds, ...nearIds] }
     return { action: "create" }
+}
+
+/* ───────────── 手入力した取引と、あとから届いた明細（Issue #2077） ───────────── */
+
+/** 手入力した取引と明細の日付のずれを許す幅（日） */
+export const MANUAL_DATE_TOLERANCE_DAYS = 3
+
+/** 突き合わせに使う、取引の種別と口座 */
+export interface MatchSides {
+    kind: string
+    amount: number
+    date: string
+    fromAccountId: number | null
+    toAccountId: number | null
+    payments?: readonly PaymentPart[] | null
+}
+
+/**
+ * 明細と手入力の取引を「同じ」としたときのまとめ方。組み合わせられない種別なら null。
+ * - `same`: 同じ種別。手入力の取引を残し、明細の記録をそこへ付け替える
+ * - `side`: 明細が片側の口座の入出金で、手入力がその口座を含む振替。手入力の振替を残し、明細は取り込まない扱いにする
+ */
+export function manualMergeMode(statementKind: string, manualKind: string): "same" | "side" | null {
+    if (statementKind === manualKind) return ["EXPENSE", "INCOME", "TRANSFER"].includes(statementKind) ? "same" : null
+    return manualKind === "TRANSFER" && (statementKind === "EXPENSE" || statementKind === "INCOME") ? "side" : null
+}
+
+/**
+ * 手入力した（取り込み元の無い）確定済みの取引が、届いた明細と同じ取引かもしれないか。
+ * 同じ口座を同じ向き・同じ金額で動かし、日付が前後 `MANUAL_DATE_TOLERANCE_DAYS` 日以内のもの。
+ */
+export function manualFitsStatement(statement: MatchSides, manual: MatchSides): boolean {
+    if (manualMergeMode(statement.kind, manual.kind) === null) return false
+    if (dayDistance(statement.date, manual.date) > MANUAL_DATE_TOLERANCE_DAYS) return false
+    const fromFits = statement.fromAccountId !== null && paidByAccount(statement.fromAccountId, manual) === statement.amount
+    const toFits = statement.toAccountId !== null && manual.toAccountId === statement.toAccountId && manual.amount === statement.amount
+    if (statement.kind === "EXPENSE") return fromFits
+    if (statement.kind === "INCOME") return toFits
+    return fromFits && toFits
+}
+
+/**
+ * 残高に数えない紐付け待ちの明細を選ぶ（#2077）。`candidateIds` には、同じ口座の残高にもう数えている候補だけを渡す。
+ * 候補1件が打ち消せるのは**口座ごとに**明細1件だけなので、明細と「候補×口座」を1対1で組めるだけ組み、組めた明細を返す
+ * （一律に外すと、候補より多い明細＝重複していない支払いまで残高から消える）。口座ごとに見るのは、手入力の振替1件に
+ * 出金側・入金側の明細が1件ずつ届くため。両側を持つ振替の明細は候補の両側を使い切るので、先に組んで候補ごと除く。
+ */
+export function pickUncountedStatements(
+    held: readonly { id: number; accountIds: readonly number[]; candidateIds: readonly number[] }[]
+): Set<number> {
+    const twoSided = assignOneToOne(held.filter((h) => h.accountIds.length > 1).map((h) => ({ id: h.id, slots: h.candidateIds.map(String) })))
+    const oneSided = assignOneToOne(
+        held
+            .filter((h) => h.accountIds.length === 1)
+            .map((h) => ({ id: h.id, slots: h.candidateIds.filter((c) => !twoSided.has(String(c))).map((c) => `${c}:${h.accountIds[0]}`) }))
+    )
+    return new Set([...twoSided.values(), ...oneSided.values()])
+}
+
+/** 項目と枠を1対1で組めるだけ組む（二部マッチング）。枠 → 項目の id */
+function assignOneToOne(items: readonly { id: number; slots: readonly string[] }[]): Map<string, number> {
+    const taken = new Map<string, number>()
+    const slotsOf = new Map(items.map((item) => [item.id, item.slots]))
+    const assign = (id: number, visited: Set<string>): boolean => {
+        for (const slot of slotsOf.get(id) ?? []) {
+            if (visited.has(slot)) continue
+            visited.add(slot)
+            const current = taken.get(slot)
+            if (current === undefined || assign(current, visited)) {
+                taken.set(slot, id)
+                return true
+            }
+        }
+        return false
+    }
+    for (const item of items) assign(item.id, new Set())
+    return taken
 }
 
 /** カード明細と候補の一致の度合い。画面の印と、まとめて確定の判定に使う */

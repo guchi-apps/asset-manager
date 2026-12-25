@@ -4,11 +4,12 @@
  * 二重に作った口座などを1つにまとめる。結合元（source）を指す取引・支払いを結合先（target）へ付け替え、結合元を消す。
  * - 結合元と結合先のあいだの振替は、付け替えると同じ口座どうしになるので取引ごと消す
  * - 支払いを分けた支出（#944）で両方に支払いがあるものは1行に合算し、1行だけになったら分けるのをやめる
+ * - 残高の記録（#2077）は、どちらかに記録のある日ごとに2口座の残高を足した記録へ作り直す
  * - 結合先の初期残高は、結合の前後で「2口座の残高の合計」が変わらないように決め直す（基準日は結合先のまま）
  *
  * DBへの書き込みは `lib/ledger-service.ts` の `mergeAccount`。経緯は `docs/ledger-account-merge.md`。
  */
-import { computeBalance, type BalanceAccount, type BalanceEntry } from "@/lib/ledger-balance"
+import { computeBalance, type BalanceAccount, type BalanceEntry, type BalanceRecordPoint } from "@/lib/ledger-balance"
 import type { PaymentPart } from "@/lib/ledger-payments"
 
 export type MergeEntryPlan =
@@ -45,6 +46,13 @@ export interface MergePlan {
     newOpeningBalance: number
     /** 結合後の結合先の残高（全期間）。結合前の2口座の残高の合計と同じ */
     mergedBalance: number
+    /** 結合後の結合先の残高の記録（#2077）。日付の昇順。どちらにも記録が無ければ空 */
+    records: BalanceRecordPoint[]
+}
+
+function dayBefore(day: string): string {
+    const [y, m, d] = day.split("-").map(Number)
+    return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10)
 }
 
 /**
@@ -80,6 +88,20 @@ export function planAccountMerge(
         movedCount += 1
         after.push({ ...entry, fromAccountId: plan.fromAccountId, toAccountId: plan.toAccountId, payments: plan.payments })
     }
-    const counted = computeBalance({ ...target, openingBalance: 0 }, after)
-    return { movedCount, deletedCount, newOpeningBalance: mergedBalance - counted, mergedBalance }
+    const base = { ...target, openingBalance: 0, balanceRecords: [] }
+    const sumOn = (day: string) => computeBalance(source, sourceEntries, day) + computeBalance(target, targetEntries, day)
+    // 結合先の基準日より前の記録は、結合したあとの計算で使われない（`computeBalance`）ので作らない
+    const days = [...new Set([...(source.balanceRecords ?? []), ...(target.balanceRecords ?? [])].map((r) => r.date))]
+        .filter((day) => !target.openingDate || day >= target.openingDate)
+        .sort()
+    if (days.length === 0) {
+        return { movedCount, deletedCount, newOpeningBalance: mergedBalance - computeBalance(base, after), mergedBalance, records: [] }
+    }
+    const records = days.map((date) => ({ date, balance: sumOn(date) }))
+    // 初期残高が効くのは最初の記録より前だけなので、その前日の合計が変わらないようにする
+    const eve = dayBefore(days[0])
+    const newOpeningBalance = sumOn(eve) - computeBalance(base, after, eve)
+    // 基準日が違うと、結合の前後で数える取引が変わる。現在の合計が変わらないよう、最後の記録で吸収する
+    records[records.length - 1].balance += mergedBalance - computeBalance({ ...base, balanceRecords: records }, after)
+    return { movedCount, deletedCount, newOpeningBalance, mergedBalance, records }
 }

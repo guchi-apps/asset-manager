@@ -323,7 +323,7 @@ export function ZaimReview({
                     {linkCount > 0 && "紐付け候補を押すと内容を確かめて紐付けられます。「集計前」は、紐付けるか「違う」で外し切るまで集計に入れません。"}
                     {rows.some((r) => r.kind === "target") && "リンクのアイコンの行は紐付け候補だけの明細で、確認済みにする対象ではありません。"}
                 </HelpTip>
-                {linkCount > 0 && <span className="ml-2">紐付け候補のあるカード明細が{linkCount}件あります</span>}
+                {linkCount > 0 && <span className="ml-2">紐付け候補のある明細が{linkCount}件あります</span>}
             </p>
             {rows.length === 0 ? (
                 <Card>
@@ -347,7 +347,7 @@ export function ZaimReview({
                                                 <span className="text-base font-semibold tabular-nums">{formatYen(t.amount)}</span>
                                                 <span className="truncate text-xs text-muted-foreground">{t.accountName ?? "口座不明"}</span>
                                             </span>
-                                            <span className="truncate text-xs text-muted-foreground"><span className="mr-2">カード明細</span>{t.title ?? "（店名なし）"}</span>
+                                            <span className="truncate text-xs text-muted-foreground"><span className="mr-2">{t.noun}</span>{t.title ?? "（店名なし）"}</span>
                                             <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground/70">
                                                 {t.held && (
                                                     <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[11px]">

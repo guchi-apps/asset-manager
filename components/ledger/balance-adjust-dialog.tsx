@@ -11,13 +11,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { setAccountBalanceAction } from "@/app/actions/ledger"
+import { useExternalBalances } from "@/components/ledger/use-external-balances"
+import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
+import { adjustsByRecord } from "@/lib/ledger-external-balance"
 import { isPointAccount, pointBalanceOf } from "@/lib/ledger-points"
 import type { LedgerAccountView } from "@/lib/ledger-service"
 import { HelpTip } from "@/components/ui/help-tip"
 
 /**
  * 口座の残高を手で直す（Issue #1032）。その日の終わりの実際の残高を入れると、今の計算との差額を
- * 残高調整の取引として残す（収支には含めない）。口座設定の「残高を直す」と、取引入力の詳細設定の両方から使う。
+ * 残高調整の取引として残す（収支には含めない）。明細が届く口座・残高の記録のある口座では、取引を作らず残高の記録にする（#2077）。口座設定の「残高を直す」と、取引入力の詳細設定の両方から使う。
  * `accounts` が2件以上のときだけ口座を選べる（1件なら口座は固定）。
  */
 export function BalanceAdjustDialog({
@@ -42,6 +45,12 @@ export function BalanceAdjustDialog({
     const [saving, setSaving] = React.useState(false)
 
     const account = accounts.find((a) => a.id === accountId) ?? null
+    // 残高調整の取引ではなく、残高の記録にする口座か（#2077）
+    const byRecord = account !== null && adjustsByRecord(account, account.latestRecord !== null)
+    const { balances: zaimBalances } = useExternalBalances("", open && byRecord)
+    const zaim = account ? zaimBalances.get(account.id) : undefined
+    const [holdZaim, setHoldZaim] = React.useState(true)
+    const canHold = byRecord && zaim !== undefined && zaim.lastUpdatedAt === null
 
     // 開くたびに口座・日付・残高を初期化する
     React.useEffect(() => {
@@ -50,6 +59,7 @@ export function BalanceAdjustDialog({
         setAccountId(first?.id ?? null)
         setBalance(first ? String(pointBalanceOf(first)) : "")
         setDate(today)
+        setHoldZaim(true)
         // accounts は開いている間の再描画で変わりうるが、入力中の値を巻き戻さないため open の切り替わりだけで初期化する
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, initialAccountId, today])
@@ -66,12 +76,12 @@ export function BalanceAdjustDialog({
         if (!account) return
         setSaving(true)
         try {
-            const result = await setAccountBalanceAction(account.id, balance, date)
+            const result = await setAccountBalanceAction(account.id, balance, date, canHold && holdZaim ? zaim.amount : null)
             if (!result.success) {
                 toast.error(result.error)
                 return
             }
-            toast.success("残高を直しました。差額を残高調整として記録しました")
+            toast.success(byRecord ? "残高を記録しました" : "残高を直しました。差額を残高調整として記録しました")
             onSaved()
             onClose()
         } finally {
@@ -86,7 +96,11 @@ export function BalanceAdjustDialog({
                     <DialogTitle>{account ? `${account.name} の残高を直す` : "残高を直す"}</DialogTitle>
                     <DialogDescription>
                         その日の終わりの実際の残高を入れてください。{" "}
-                        <HelpTip>今の計算との差額を、残高調整の取引として記録します（収支には含めません）。</HelpTip>
+                        <HelpTip>
+                            {byRecord
+                                ? "この日の残高として記録します。取引は作らず、この日までの明細があとから届いても残高は変わりません。"
+                                : "今の計算との差額を、残高調整の取引として記録します（収支には含めません）。"}
+                        </HelpTip>
                     </DialogDescription>
                 </DialogHeader>
                 <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
@@ -117,6 +131,7 @@ export function BalanceAdjustDialog({
                             <CurrencyInput id="balance-amount" allowNegative value={balance} onChange={setBalance} required />
                         </div>
                     </div>
+                    {canHold && <ZaimHoldField checked={holdZaim} onCheckedChange={setHoldZaim} />}
                     <DialogFooter>
                         <Button type="submit" disabled={saving || !account}>
                             {saving && <Loader2 className="animate-spin" />}

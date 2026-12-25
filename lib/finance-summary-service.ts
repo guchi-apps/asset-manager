@@ -5,6 +5,7 @@
 import { prisma } from "@/lib/prisma"
 import type { AccountPurpose } from "@/lib/account-purpose"
 import { computeBalance } from "@/lib/ledger-balance"
+import { loadBalanceRows, withBalanceRecords } from "@/lib/ledger-balance-record-service"
 import { collectAccountHoldings, resolveCategoryAccounts } from "@/lib/ledger-account-holdings"
 import { paidByAccount } from "@/lib/ledger-payments"
 import { loadPointAccruals } from "@/lib/ledger-point-service"
@@ -23,20 +24,11 @@ import {
     type FinanceSubscriptionBreakdown,
 } from "@/lib/finance-summary"
 
-/** 口座の残高を出すのに要る列（`lib/ledger-service.ts` の `BALANCE_SELECT` と同じ） */
-const BALANCE_SELECT = {
-    date: true,
-    amount: true,
-    fromAccountId: true,
-    toAccountId: true,
-    payments: { select: { accountId: true, amount: true } },
-} as const
-
 /** 口座ごとの現在の金額。残高・中身の評価額の数え方は口座タブ（`loadAccountLinks`・`toAccountView`）と同じ */
 export async function loadFinanceAccounts(userId: string, purpose?: AccountPurpose | null): Promise<FinanceAccountsSummary> {
     const [accounts, balanceRows, categories] = await Promise.all([
-        prisma.ledgerAccount.findMany({ where: { userId } }),
-        prisma.ledgerEntry.findMany({ where: { userId }, select: BALANCE_SELECT }),
+        prisma.ledgerAccount.findMany({ where: { userId } }).then((rows) => withBalanceRecords(userId, rows)),
+        loadBalanceRows(userId),
         prisma.category.findMany({
             where: { userId },
             select: { id: true, name: true, parentId: true, ledgerAccountId: true },
