@@ -11,6 +11,7 @@
  * 既定では差を初期残高へ足す。今日の残高調整の取引として残すこともできる。
  */
 import { isExcludedFromReconcile } from "@/lib/ledger-account-holdings"
+import { getCalendarDayKey } from "@/lib/valuation-day"
 
 export interface ExternalBalanceAccount {
     id: number
@@ -75,6 +76,48 @@ export function matchExternalBalances(
         result.set(accountId, { accountId, zaimName: source.name, amount: source.amount, lastUpdatedAt: source.lastUpdatedAt })
     }
     return result
+}
+
+/** 口座の最も新しい残高の記録（#2077） */
+export interface LatestBalanceRecord {
+    date: string
+    balance: number
+    /** 保存した時刻（ISO8601） */
+    updatedAt: string
+    /** 保存したときのZaimの残高。「Zaimが更新されるまでこの記録を使う」を選んでいなければ null */
+    zaimAmount: number | null
+}
+
+/**
+ * 口座の残高として、Zaimの残高より残高の記録（#2077）を優先するか。Zaimが更新されたら自動でZaimの残高へ戻る。
+ * - Zaimの更新時刻が取れる口座: 記録の日がZaimの更新日より後なら記録。同じ日なら、保存した時刻が後のほう
+ * - 更新時刻が取れない口座: 保存したときに控えたZaimの残高から変わっていなければ、まだ更新されていないとみなして記録
+ */
+export function prefersBalanceRecord(
+    record: LatestBalanceRecord | null | undefined,
+    external: Pick<ExternalBalance, "amount" | "lastUpdatedAt">
+): boolean {
+    if (!record) return false
+    const updatedAt = external.lastUpdatedAt ? new Date(external.lastUpdatedAt) : null
+    if (!updatedAt || Number.isNaN(updatedAt.getTime())) return record.zaimAmount !== null && record.zaimAmount === external.amount
+    const updatedDay = getCalendarDayKey(updatedAt)
+    if (record.date !== updatedDay) return record.date > updatedDay
+    return new Date(record.updatedAt).getTime() > updatedAt.getTime()
+}
+
+/**
+ * 残高の記録を付けられる口座か（#2077）。証券・投資の口座は評価額、ポイントの口座は付与を足した残高で出すため対象外。
+ */
+export function canRecordBalance(account: { kind: string; purpose: string | null }): boolean {
+    return account.kind !== "POINT" && !isExcludedFromReconcile(account)
+}
+
+/**
+ * 「残高を直す」を、残高調整の取引ではなく記録（#2077）として残す口座か。明細が後から届く口座は、調整の取引を作ると
+ * 届いた明細と二重になる。すでに記録のある口座も、記録の日までの調整は残高に効かないので記録にそろえる。
+ */
+export function adjustsByRecord(account: { kind: string; purpose: string | null; hasStatementFeed: boolean }, hasRecords: boolean): boolean {
+    return canRecordBalance(account) && (account.hasStatementFeed || hasRecords)
 }
 
 /** これより古い取得時刻は、画面で目立たせる */

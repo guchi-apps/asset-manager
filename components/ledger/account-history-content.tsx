@@ -3,7 +3,8 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ChevronLeft, Pencil, Scale } from "lucide-react"
+import { ChevronLeft, NotebookPen, Pencil, Scale, Trash2 } from "lucide-react"
+import { toast } from "sonner"
 
 import { AccountBalanceChart } from "@/components/ledger/account-balance-chart"
 import { Badge } from "@/components/ui/badge"
@@ -13,13 +14,19 @@ import { RewardProgressCard } from "@/components/ledger/reward-progress"
 import { LinkedCreditCards } from "@/components/credit-cards/linked-cards"
 import { AccountSettings } from "@/components/ledger/account-settings"
 import { BalanceAdjustDialog } from "@/components/ledger/balance-adjust-dialog"
+import { BalanceRecordDialog } from "@/components/ledger/balance-record-dialog"
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
+import { deleteBalanceRecordAction } from "@/app/actions/ledger"
 import { EntryFormDialog } from "@/components/ledger/entry-form-dialog"
 import { EntryTimeline } from "@/components/ledger/entry-timeline"
-import { formatDate, formatSignedYen, formatYen, gainClass } from "@/components/ledger/format"
+import { formatDate, formatMonthDay, formatSignedYen, formatYen, gainClass } from "@/components/ledger/format"
 import { LEDGER_ACCOUNT_KIND_LABELS } from "@/lib/ledger-input"
 import { formatLedgerPointBalance, isPointAccount, pointBalanceOf } from "@/lib/ledger-points"
 import { PointPendingLine } from "@/components/ledger/point-pending"
 import { balanceOnDay } from "@/lib/ledger-balance"
+import { BALANCE_RECORD_SOURCE_LABELS } from "@/lib/ledger-balance-record"
+import type { BalanceRecordView } from "@/lib/ledger-balance-record-service"
+import { canRecordBalance } from "@/lib/ledger-external-balance"
 import { resolveAccountValuation, type AccountHoldings, type AccountValuation } from "@/lib/ledger-account-holdings"
 import { nextHistoryLimit } from "@/lib/ledger-account-entries"
 import { accountDotColor } from "@/lib/ledger-filters"
@@ -37,6 +44,9 @@ export function AccountHistoryContent({ data }: { data: LedgerAccountHistoryData
     const [editAccountId, setEditAccountId] = React.useState<number | null>(null)
     // ポイントの口座は、アプリで見た残高をここから直接合わせられる（残高調整の取引で差額を残す）
     const [balanceOpen, setBalanceOpen] = React.useState(false)
+    // 残高の記録（#2077）。`edit` があればその記録を直す
+    const [recordDialog, setRecordDialog] = React.useState<{ edit: BalanceRecordView | null } | null>(null)
+    const recordable = canRecordBalance(account)
     const isPoint = isPointAccount(account)
     const next = hasMore ? nextHistoryLimit(limit) : null
     // 証券・投資の口座で投資資産と連携していれば評価額を出す（#1030）。口座タブのカードと同じ関数で決める
@@ -80,6 +90,15 @@ export function AccountHistoryContent({ data }: { data: LedgerAccountHistoryData
                         残高を合わせる
                     </Button>
                 )}
+                {recordable && account.latestRecord && (
+                    <span className="text-xs text-muted-foreground">{formatMonthDay(account.latestRecord.date)}に記録した残高から計算</span>
+                )}
+                {recordable && (
+                    <Button type="button" variant="outline" size="sm" className="mt-1 self-start" onClick={() => setRecordDialog({ edit: null })}>
+                        <NotebookPen />
+                        残高を記録
+                    </Button>
+                )}
                 {investment && <InvestmentBreakdown investment={investment} />}
                 {valuation.needsLink && (
                     <span className="text-xs text-amber-700 dark:text-amber-400">
@@ -97,6 +116,17 @@ export function AccountHistoryContent({ data }: { data: LedgerAccountHistoryData
                         <AccountBalanceChart series={data.balanceSeries} title="家計簿の残高の推移" />
                     </div>
                     <HoldingsPanel holdings={account.holdings} />
+                </div>
+            ) : recordable && data.balanceRecords.length > 0 ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-[3fr_2fr]">
+                    <div className="min-w-0">
+                        <AccountBalanceChart series={data.balanceSeries} />
+                    </div>
+                    <BalanceRecordsPanel
+                        records={data.balanceRecords}
+                        onEdit={(edit) => setRecordDialog({ edit })}
+                        onDeleted={() => router.refresh()}
+                    />
                 </div>
             ) : (
                 <AccountBalanceChart series={data.balanceSeries} />
@@ -150,6 +180,14 @@ export function AccountHistoryContent({ data }: { data: LedgerAccountHistoryData
                 onClose={() => setBalanceOpen(false)}
                 onSaved={() => router.refresh()}
             />
+            <BalanceRecordDialog
+                open={recordDialog !== null}
+                accounts={[account]}
+                today={data.today}
+                edit={recordDialog?.edit ?? null}
+                onClose={() => setRecordDialog(null)}
+                onSaved={() => router.refresh()}
+            />
             <AccountSettings
                 dialogOnly
                 accounts={data.accounts}
@@ -160,6 +198,71 @@ export function AccountHistoryContent({ data }: { data: LedgerAccountHistoryData
                 editAccountId={editAccountId}
                 onEditHandled={() => setEditAccountId(null)}
                 onAccountGone={() => router.push("/ledger?tab=accounts")}
+            />
+        </div>
+    )
+}
+
+/** 記録の一覧に最初に出す件数 */
+const VISIBLE_RECORDS = 8
+
+/** 残高の記録（#2077）の一覧。新しい順。日付・金額の修正と削除ができる */
+function BalanceRecordsPanel({
+    records,
+    onEdit,
+    onDeleted,
+}: {
+    records: BalanceRecordView[]
+    onEdit: (record: BalanceRecordView) => void
+    onDeleted: () => void
+}) {
+    const [expanded, setExpanded] = React.useState(false)
+    const [deleting, setDeleting] = React.useState<BalanceRecordView | null>(null)
+    const visible = expanded ? records : records.slice(0, VISIBLE_RECORDS)
+    const remove = async (record: BalanceRecordView) => {
+        const result = await deleteBalanceRecordAction(record.id)
+        if (!result.success) {
+            toast.error(result.error)
+            return
+        }
+        toast.success("記録を削除しました")
+        onDeleted()
+    }
+    return (
+        <div className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-4 shadow-xs">
+            <h2 className="text-sm font-semibold">残高の記録</h2>
+            <ul className="flex flex-col text-sm">
+                {visible.map((record) => (
+                    <li key={record.id} className="flex min-w-0 items-center gap-2 border-b py-1 last:border-b-0">
+                        <span className="shrink-0 tabular-nums">{formatDate(record.date)}</span>
+                        <Badge variant="secondary">{BALANCE_RECORD_SOURCE_LABELS[record.source]}</Badge>
+                        <span className={cn("ml-auto shrink-0 font-medium tabular-nums", record.balance < 0 && "text-destructive")}>{formatYen(record.balance)}</span>
+                        <span className="flex shrink-0">
+                            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`${formatDate(record.date)}の記録を修正`} onClick={() => onEdit(record)}>
+                                <Pencil />
+                            </Button>
+                            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`${formatDate(record.date)}の記録を削除`} onClick={() => setDeleting(record)}>
+                                <Trash2 />
+                            </Button>
+                        </span>
+                    </li>
+                ))}
+            </ul>
+            {records.length > visible.length && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setExpanded(true)}>
+                    残り{records.length - visible.length}件を表示
+                </Button>
+            )}
+            <ConfirmDeleteDialog
+                open={deleting !== null}
+                onOpenChange={(open) => !open && setDeleting(null)}
+                title="残高の記録を削除しますか"
+                description={
+                    deleting ? `${formatDate(deleting.date)}の残高 ${formatYen(deleting.balance)} の記録を消します。残高は、それより前の記録か初期残高から計算し直します。` : ""
+                }
+                onConfirm={() => {
+                    if (deleting) void remove(deleting)
+                }}
             />
         </div>
     )

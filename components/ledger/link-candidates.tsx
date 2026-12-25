@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils"
  * 未確認の明細と同じ1つの一覧のカード内に出す。候補を押すと、紐付け先の内容と「違う」「紐付ける」のシートが開く。
  * 中身は2種類あるが、利用者から見ると同じ「紐付ける」操作なので、`LinkCandidate` に揃えて同じ見た目・同じボタンで扱う。
  * - 照合待ち（`MATCH_PENDING`、#859）: 集計前のカード明細 ⇔ 先に登録した反映待ち。紐付けると反映待ちの取引が残り、カード明細の値で確定する
+ *   相手が手入力した確定済みの収入・支出・振替のこともある（#2077）。その場合は入力した取引が残り、明細は取引にならない
  * - レシートを付けられそうなカード明細（#912）: 集計済みのカード明細 ⇔ 未登録のレシート・メール／照合から外れた反映待ち。紐付けるとカード明細が残る
  */
 
@@ -53,13 +54,22 @@ export interface LinkCandidate {
     /** 全品目と、候補全体のカテゴリ */
     lines: CandidateLine[]
     categoryText: string | null
+    /** 相手が手入力した確定済みの取引なら、その種別（#2077）。反映待ち・レシートなら null */
+    manualKind: MatchReviewView["kind"] | null
 }
+
+const MANUAL_KIND_LABELS: Record<MatchReviewView["kind"], string> = { EXPENSE: "支出", INCOME: "収入", TRANSFER: "振替" }
+
+/** 紐付けの対象の呼び方 */
+const STATEMENT_NOUNS: Record<MatchReviewView["kind"], string> = { EXPENSE: "カード明細", INCOME: "入金の明細", TRANSFER: "振替の明細" }
 
 /** 紐付けの対象になるカード明細1件と、その紐付け先 */
 export interface LinkTarget {
     entryId: number
     /** 照合待ち（まだ集計に入れていない）なら true */
     held: boolean
+    /** 「カード明細」「入金の明細」など、明細の呼び方 */
+    noun: string
     accountName: string | null
     title: string | null
     amount: number
@@ -77,6 +87,7 @@ export function buildLinkTargets(matches: readonly MatchReviewView[], suggestion
         (m): LinkTarget => ({
             entryId: m.entryId,
             held: true,
+            noun: STATEMENT_NOUNS[m.kind],
             accountName: m.accountName,
             title: m.place ?? m.itemName,
             amount: m.amount,
@@ -90,7 +101,13 @@ export function buildLinkTargets(matches: readonly MatchReviewView[], suggestion
                 place: c.place ?? c.items[0] ?? null,
                 amount: c.amount,
                 date: c.date,
-                state: c.accountName ? `反映待ち（${c.accountName}）` : "反映待ち（口座未定）",
+                state:
+                    c.status === "CONFIRMED"
+                        ? `${MANUAL_KIND_LABELS[c.kind]}として入力済み${c.accountName ? `（${c.accountName}）` : ""}`
+                        : c.accountName
+                          ? `反映待ち（${c.accountName}）`
+                          : "反映待ち（口座未定）",
+                manualKind: c.status === "CONFIRMED" ? c.kind : null,
                 accountName: c.accountName,
                 itemsText: itemsText(c.items, c.itemCount),
                 strength: c.strength,
@@ -106,6 +123,7 @@ export function buildLinkTargets(matches: readonly MatchReviewView[], suggestion
         (s): LinkTarget => ({
             entryId: s.entryId,
             held: false,
+            noun: STATEMENT_NOUNS.EXPENSE,
             accountName: s.accountName,
             title: s.place ?? s.itemName,
             amount: s.amount,
@@ -120,6 +138,7 @@ export function buildLinkTargets(matches: readonly MatchReviewView[], suggestion
                 amount: c.amount,
                 date: c.date,
                 state: stateLabel(c),
+                manualKind: null,
                 accountName: c.accountName,
                 itemsText: itemsText(c.items, c.itemCount),
                 strength: c.strength,
@@ -243,7 +262,7 @@ export function CandidatePreviews({
                         <AlertDialogHeader>
                             <AlertDialogTitle>{target.candidates.length === 0 ? "別の支払いとして確定しますか" : "どれでもない、で確定しますか"}</AlertDialogTitle>
                             <AlertDialogDescription>
-                                {formatDate(target.date)}のカード明細「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}を、
+                                {formatDate(target.date)}の{target.noun}「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}を、
                                 {target.candidates.length === 0 ? "" : "候補のどれにも紐付けず、"}別の支払いとして確定します。確定すると集計に入ります。
                             </AlertDialogDescription>
                         </AlertDialogHeader>
@@ -287,7 +306,7 @@ export function CandidateSheet({
                             <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-border" aria-hidden />
                             <SheetTitle className="text-base">紐付け先の内容</SheetTitle>
                             <SheetDescription className="text-xs">
-                                {formatDate(target.date)}のカード明細「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}に紐付けます。
+                                {formatDate(target.date)}の{target.noun}「{target.title ?? "（店名なし）"}」{formatYen(target.amount)}に紐付けます。
                             </SheetDescription>
                         </div>
                         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3 sm:px-5">
@@ -308,8 +327,12 @@ export function CandidateSheet({
                                     {candidate.review === "unreviewed" && <span className="text-xs text-muted-foreground">Zaim新着にも載っています</span>}
                                     {candidate.review === "unregistered" && <span className="text-xs text-muted-foreground">紐付けると家計簿に登録されます</span>}
                                 </dd>
-                                <dt className="text-muted-foreground">カテゴリ</dt>
-                                <dd>{candidate.categoryText ?? "未分類"}</dd>
+                                {candidate.manualKind !== "TRANSFER" && (
+                                    <>
+                                        <dt className="text-muted-foreground">カテゴリ</dt>
+                                        <dd>{candidate.categoryText ?? "未分類"}</dd>
+                                    </>
+                                )}
                                 <dt className="text-muted-foreground">明細一覧</dt>
                                 <dd>
                                     {candidate.lines.length === 0 ? (
@@ -339,8 +362,10 @@ export function CandidateSheet({
                             <p className="text-xs text-muted-foreground">
                                 {candidate.ref.type === "part"
                                     ? "一部として付けると、この取引はカード明細の口座・日付で確定し、カード明細の金額はその分だけ減ります。品目・定期払いの紐付けはそれぞれに残ります。"
-                                    : "紐付けると品目がレシートの内容になり、金額・日付・口座はカード明細のままです。"}
-                                {target.held && "集計前のカード明細は、紐付けると集計に入ります。"}
+                                    : candidate.manualKind
+                                      ? "紐付けると1件にまとまり、入力した内容（品目・店名・メモ）が残ります。"
+                                      : "紐付けると品目がレシートの内容になり、金額・日付・口座はカード明細のままです。"}
+                                {target.held && (candidate.manualKind ? "入力した取引は、もう集計に入っています。" : "集計前のカード明細は、紐付けると集計に入ります。")}
                             </p>
                             {candidate.blocker && <p className="text-xs text-amber-700 dark:text-amber-400">付けられません: {candidate.blocker}</p>}
                         </div>
@@ -414,7 +439,7 @@ export function BulkLinkBanner({ matches, onChanged }: { matches: MatchReviewVie
                 <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
                     <DialogHeader>
                         <DialogTitle>{rows.length}件をまとめて紐付けますか</DialogTitle>
-                        <DialogDescription>紐付けると、口座がそのカードに決まります。あとからレシートの「家計簿から外す」で戻せます。</DialogDescription>
+                        <DialogDescription>同じ支払い・入金として1件にまとめます。口座未定のものは、口座がそのカードに決まります。</DialogDescription>
                     </DialogHeader>
                     <div className="flex flex-col">
                         {rows.map(({ review, candidate }) => (

@@ -13,7 +13,7 @@ import { prisma } from "@/lib/prisma"
 import { recordDataFetchRun, type DataFetchItemInput } from "@/lib/data-fetch-log"
 import type { DataFetchTriggerKey } from "@/lib/data-fetch-view"
 import { loadMappingResolver } from "@/lib/ledger-sources/mapping-service"
-import { decideStatement, findPendingForStatement } from "@/lib/ledger-receipt-service"
+import { decideStatement, findStatementMatches } from "@/lib/ledger-receipt-service"
 import type { SourceRecordInput, SourceSnapshot } from "@/lib/ledger-sources/types"
 import {
     buildEntryDraft,
@@ -24,7 +24,6 @@ import {
     hashSourceRecord,
     isInfoSourceRecord,
     isTransferInRecord,
-    transferToAccountOf,
     pickEntryUpdate,
     readEditedFields,
     pickLateArrivals,
@@ -137,8 +136,8 @@ async function createEntryFromRecord(
 }
 
 /**
- * 新しく届いた明細の行き先（#818・#859）。レシート・メールで先に登録した「反映待ち」の取引（同じ口座・口座未定）と
- * 同じ支払いかもしれなければ、候補が1件でも「照合待ち」で作り、人が確かめるまで集計に入れない。
+ * 新しく届いた明細の行き先（#818・#859）。レシート・メールで先に登録した「反映待ち」の取引（同じ口座・口座未定）や、
+ * 手入力した収入・支出・振替（#2077）と同じかもしれなければ、候補が1件でも「照合待ち」で作り、人が確かめるまで集計に入れない。
  * 確かめるのは「Zaimの確認」の紐付け候補（`/ledger/zaim-review`。`resolveMatchPending`。#1480）。
  */
 async function placeNewStatement(
@@ -149,13 +148,11 @@ async function placeNewStatement(
     resolver: Awaited<ReturnType<typeof loadMappingResolver>>,
     counts: LedgerSyncCounts
 ): Promise<number> {
-    // 振替にする支出（#822）はレシート・メールの反映待ちと照合しない
-    const accountId =
-        record.kind === "EXPENSE" && transferToAccountOf(record, resolver) == null ? resolver.account(record.fromName).accountId : null
-    if (accountId == null) return createEntryFromRecord(db, userId, provider, record, resolver)
+    // ルールで振替にする支出（#822）は振替として照合する（レシート・メールの反映待ちとは照合しない）
+    const { kind, fromAccountId, toAccountId, amount, date } = buildEntryDraft(record, resolver)
     // 店名は、照合待ちの再評価（`loadMatchReviews`・`releaseOrphanedMatches`）が作った取引の place・先頭の品目名から読むのと揃える（#1690）
     const card = { place: record.place, name: record.name }
-    const { exactIds, nearIds } = await findPendingForStatement(userId, accountId, record.amount, record.date, [], card)
+    const [{ exactIds, nearIds }] = await findStatementMatches(userId, [{ kind, fromAccountId, toAccountId, amount, date, rejectedIds: [], card }])
     if (decideStatement(exactIds, nearIds).action === "hold") {
         counts.held += 1
         return createEntryFromRecord(db, userId, provider, record, resolver, "MATCH_PENDING")

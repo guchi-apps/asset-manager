@@ -2,6 +2,7 @@
  * カードの引き落とし予定を、DBの口座・取引・確定額（#1446）から作る（Issue #1141）。算出は `lib/ledger-card-withdrawal.ts`。
  */
 import { prisma } from "@/lib/prisma"
+import { loadBalanceRows, withBalanceRecords } from "@/lib/ledger-balance-record-service"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import {
     CONFIRMATION_MATCH_TOLERANCE_DAYS,
@@ -55,7 +56,7 @@ const CONFIRMATION_SELECT = {
 } as const
 
 async function computeCardWithdrawals(userId: string, horizonDays = WITHDRAWAL_HORIZON_DAYS): Promise<ComputedWithdrawals | null> {
-    const accounts = await prisma.ledgerAccount.findMany({
+    const rows = await prisma.ledgerAccount.findMany({
         where: { userId },
         select: {
             id: true,
@@ -70,6 +71,7 @@ async function computeCardWithdrawals(userId: string, horizonDays = WITHDRAWAL_H
             withdrawalAccountId: true,
         },
     })
+    const accounts = await withBalanceRecords(userId, rows)
     const cards: CardAccount[] = []
     for (const a of accounts) {
         if (a.closingDay == null || a.paymentDay == null || a.withdrawalAccountId == null) continue
@@ -79,19 +81,8 @@ async function computeCardWithdrawals(userId: string, horizonDays = WITHDRAWAL_H
 
     const today = getCalendarDayKey(new Date())
     const [entries, user, confirmations] = await Promise.all([
-        prisma.ledgerEntry.findMany({
-            where: { userId },
-            select: {
-                date: true,
-                amount: true,
-                fromAccountId: true,
-                toAccountId: true,
-                // 引き落とし済みの振替を見分けるため（#1653）
-                kind: true,
-                status: true,
-                payments: { select: { accountId: true, amount: true } },
-            },
-        }),
+        // 相手の取引をもう数えている紐付け待ちの明細（#2077）は、残高にも締め日後の入金にも数えない
+        loadBalanceRows(userId).then((all) => all.filter((e) => !e.uncounted)),
         prisma.user.findUnique({ where: { id: userId }, select: { paydayDay: true, paydayHolidayRule: true } }),
         // サイクルへ当てるときに前後7日ずらすため、窓の両端を広げて読む
         prisma.ledgerCardWithdrawalConfirmation.findMany({

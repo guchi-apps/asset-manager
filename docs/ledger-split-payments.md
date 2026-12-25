@@ -88,7 +88,7 @@
 
 ## カード明細との照合
 
-カード明細とは、待っている口座の分の金額で突き合わせる（`statementMatchAmount`）。候補探し（`findPendingForStatement`・
+カード明細とは、待っている口座の分の金額で突き合わせる（`statementMatchAmount`）。候補探し（`findStatementMatches`・
 `loadPendingEntries`・`loadMatchReviews`）は、読み出した反映待ちの `amount` をこの金額に置き換えてから既存の判定に渡す。
 
 確定するときは、待っていた口座の分だけをカード明細の金額にし、取引の金額をほかの支払いとの合計に直す（`applyStatementToPayments`）。

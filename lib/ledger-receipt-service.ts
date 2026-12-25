@@ -9,6 +9,7 @@
  */
 import { LOCK_CONFLICT_MESSAGE } from "@/lib/db-lock-conflict"
 import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { balanceEffect } from "@/lib/ledger-balance"
 import { applyStatementToPayments, isLaterSplit, statementMatchAmount, sumPayments } from "@/lib/ledger-payments"
 import { Prisma, type LedgerClassificationSource, type LedgerEntryStatus } from "@prisma/client"
 
@@ -34,9 +35,13 @@ import {
     EMAIL_DATE_TOLERANCE_DAYS,
     evidenceKindOf,
     exactCandidates,
+    MANUAL_DATE_TOLERANCE_DAYS,
+    manualFitsStatement,
+    manualMergeMode,
     matchStrength,
     nearCandidates,
     pendingFitsStatement,
+    pickUncountedStatements,
     readRejectedIds,
     planStatementPart,
     statementPartCandidates,
@@ -61,7 +66,7 @@ import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePai
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
 import { loadRemovedPointBaseAdjustments, loadZaimLinkedAccountIds, movePointEarnings,savePointEarnings } from "@/lib/ledger-point-service"
 import type { ParsedPointEarning } from "@/lib/ledger-input"
-import { moveRefundLinks } from "@/lib/ledger-refund-service"
+import { clearRefundLinks, moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
 import { POINT_PAYMENT_LINE_NAME, POINT_PAYMENT_OVER_ERROR, pointPaymentParts, receiptPaidAmount } from "@/lib/ledger-point-payment"
 import {
@@ -952,55 +957,155 @@ export async function loadReceiptLedgerState(userId: string, receiptId: number) 
 
 /* ───────────── 後から届いたカード明細（取り込み側から呼ぶ） ───────────── */
 
+/** 候補を探す明細。まだ取引にしていない（取り込み中の）ものも渡せるよう、取引の行とは別の形で受ける */
+export interface StatementToMatch {
+    kind: string
+    fromAccountId: number | null
+    toAccountId: number | null
+    amount: number
+    date: string
+    /** 人が「違う」を押した取引 */
+    rejectedIds: readonly number[]
+    /** 店名の手がかり。照合待ちにした取引の place・先頭の品目名と同じものを渡す */
+    card: StatementStoreLabel
+}
+
+export interface StatementMatches {
+    exactIds: number[]
+    nearIds: number[]
+}
+
 /**
- * 後から届いたカード明細に対応する、反映待ちの取引を探す。同じ口座の反映待ちと、口座未定の反映待ち（#859）。
- * レシートの付いた取引は同じ日だけ、メール・手入力だけの取引はメールと同じ誤差を許す。
- * 金額が近いだけの候補（`nearIds`）は同じ口座のものと、金額が概算（外貨建て。#1510）の口座未定のもの。
- * `rejectedIds` は人が「違う」を押した取引。
- * `card` を渡すと、請求のあとに届いたカード明細（メール・外部アプリの日付の `BILLING_LAG_DAYS` 日後まで、金額が同じ・店名が近い。
- * #1690）も `exactIds` に入れる。取り込み時（`placeNewStatement`）と照合待ちの再評価（`loadMatchReviews`・`releaseOrphanedMatches`）で
- * 同じ `card` を渡すこと（渡し忘れると、取り込み時に止めた照合待ちが再評価で候補なしとみなされ確定へ戻る）
+ * 後から届いた明細と、同じ支払い・入金かもしれない取引を探す。結果は `statements` と同じ並び。
+ * 取り込み時（`placeNewStatement`）・照合待ちの再評価（`loadMatchReviews`・`releaseOrphanedMatches`）・残高の計算
+ * （`loadUncountedStatementIds`）が同じ判定を使う（食い違うと、取り込み時に止めた照合待ちが再評価で確定へ戻る）。
+ *
+ * - 支出の明細 ⇔ 反映待ちの支出（同じ口座と、口座未定。#859）。レシートの付いた取引は同じ日だけ、メール・手入力だけの取引は
+ *   メールと同じ誤差を許す。金額が近いだけの候補（`nearIds`）は同じ口座のものと、金額が概算（外貨建て。#1510）の口座未定のもの。
+ *   請求のあとに届いたカード明細（メール・外部アプリの日付の `BILLING_LAG_DAYS` 日後まで、金額が同じ・店名が近い。#1690）も `exactIds` に入れる
+ * - 収入・支出・振替の明細 ⇔ 手入力した確定済みの取引（`manualFitsStatement`。#2077）
  */
-export async function findPendingForStatement(
-    userId: string,
-    accountId: number,
-    amount: number,
-    date: string,
-    rejectedIds: readonly number[] = [],
-    card: StatementStoreLabel | null = null
-): Promise<{ exactIds: number[]; nearIds: number[] }> {
-    const lookBack = card ? BILLING_LAG_DAYS : EMAIL_DATE_TOLERANCE_DAYS
-    const pendings = await prisma.ledgerEntry.findMany({
-        where: {
-            userId,
-            kind: "EXPENSE",
-            status: "PENDING_STATEMENT",
-            OR: [{ fromAccountId: accountId }, { fromAccountId: null }],
-            date: { gte: addDays(date, -lookBack), lte: addDays(date, EMAIL_DATE_TOLERANCE_DAYS) },
-            ...(rejectedIds.length ? { id: { notIn: [...rejectedIds] } } : {}),
-        },
-        select: { id: true, fromAccountId: true, amount: true, date: true, place: true, subscriptionId: true, payments: { select: { accountId: true, amount: true } } },
-    }).then((rows) => withApproximate(userId, rows.map(withMatchAmount)))
-    const kinds = await linkedKinds(userId, pendings.map((p) => p.id))
-    const exactIds: number[] = []
-    const nearIds: number[] = []
-    const lagged: typeof pendings = []
-    for (const pending of pendings) {
-        const tolerance = kinds.get(pending.id)?.has("receipt") ? 0 : EMAIL_DATE_TOLERANCE_DAYS
-        const target = { accountId, amount, date, tolerance, allowUnassigned: true }
-        if (exactCandidates(target, [pending]).length > 0) exactIds.push(pending.id)
-        else if (nearCandidates(target, [pending]).length > 0) nearIds.push(pending.id)
-        else if (pending.amount === amount && billingLagKindOf(kinds.get(pending.id)) != null) lagged.push(pending)
-    }
-    if (card && lagged.length > 0) {
-        const [stores, verdicts] = await Promise.all([linkedStoreNames(userId, lagged.map((p) => p.id)), loadStoreVerdicts(userId)])
-        for (const pending of lagged) {
-            const label = pending.place ?? stores.get(pending.id) ?? null
-            const sameStore = judgeStoreMatch(card, label, verdicts).status === "same"
-            if (isBillingLagMatch({ amount, date }, { ...pending, kind: billingLagKindOf(kinds.get(pending.id)) }, sameStore)) exactIds.push(pending.id)
+export async function findStatementMatches(userId: string, statements: readonly StatementToMatch[]): Promise<StatementMatches[]> {
+    const results = statements.map((): StatementMatches => ({ exactIds: [], nearIds: [] }))
+    if (statements.length === 0) return results
+    const days = statements.map((s) => s.date).sort()
+    const [firstDay, lastDay] = [days[0], days[days.length - 1]]
+    const expenseAccounts = [...new Set(statements.flatMap((s) => (s.kind === "EXPENSE" && s.fromAccountId !== null ? [s.fromAccountId] : [])))]
+    const amounts = [...new Set(statements.map((s) => s.amount))]
+    const [pendings, manualRows] = await Promise.all([
+        expenseAccounts.length === 0
+            ? []
+            : prisma.ledgerEntry
+                  .findMany({
+                      where: {
+                          userId,
+                          kind: "EXPENSE",
+                          status: "PENDING_STATEMENT",
+                          OR: [{ fromAccountId: { in: expenseAccounts } }, { fromAccountId: null }],
+                          date: { gte: addDays(firstDay, -BILLING_LAG_DAYS), lte: addDays(lastDay, EMAIL_DATE_TOLERANCE_DAYS) },
+                      },
+                      select: { id: true, fromAccountId: true, amount: true, date: true, place: true, subscriptionId: true, payments: { select: { accountId: true, amount: true } } },
+                  })
+                  .then((rows) => withApproximate(userId, rows.map(withMatchAmount))),
+        prisma.ledgerEntry.findMany({
+            where: {
+                ...MANUAL_ENTRY_WHERE,
+                userId,
+                date: { gte: addDays(firstDay, -MANUAL_DATE_TOLERANCE_DAYS), lte: addDays(lastDay, MANUAL_DATE_TOLERANCE_DAYS) },
+                OR: [{ amount: { in: amounts } }, { payments: { some: { amount: { in: amounts } } } }],
+            },
+            select: { id: true, kind: true, fromAccountId: true, toAccountId: true, amount: true, date: true, payments: { select: { accountId: true, amount: true } } },
+        }),
+    ])
+    const manuals = await withoutSourceRecords(userId, manualRows)
+    const pendingIds = pendings.map((p) => p.id)
+    const [kinds, stores, verdicts] = await Promise.all([
+        linkedKinds(userId, pendingIds),
+        pendingIds.length > 0 ? linkedStoreNames(userId, pendingIds) : new Map<number, string>(),
+        pendingIds.length > 0 ? loadStoreVerdicts(userId) : null,
+    ])
+    statements.forEach((statement, index) => {
+        const { exactIds, nearIds } = results[index]
+        const { amount, date, fromAccountId: accountId } = statement
+        const rejected = new Set(statement.rejectedIds)
+        if (statement.kind === "EXPENSE" && accountId !== null) {
+            for (const pending of pendings) {
+                if (rejected.has(pending.id) || (pending.fromAccountId !== null && pending.fromAccountId !== accountId)) continue
+                const tolerance = kinds.get(pending.id)?.has("receipt") ? 0 : EMAIL_DATE_TOLERANCE_DAYS
+                const target = { accountId, amount, date, tolerance, allowUnassigned: true }
+                if (exactCandidates(target, [pending]).length > 0) exactIds.push(pending.id)
+                else if (nearCandidates(target, [pending]).length > 0) nearIds.push(pending.id)
+                else if (verdicts && pending.amount === amount && billingLagKindOf(kinds.get(pending.id)) != null) {
+                    const label = pending.place ?? stores.get(pending.id) ?? null
+                    const sameStore = judgeStoreMatch(statement.card, label, verdicts).status === "same"
+                    if (isBillingLagMatch({ amount, date }, { ...pending, kind: billingLagKindOf(kinds.get(pending.id)) }, sameStore)) exactIds.push(pending.id)
+                }
+            }
         }
-    }
-    return { exactIds, nearIds }
+        for (const manual of manuals) if (!rejected.has(manual.id) && manualFitsStatement(statement, manual)) exactIds.push(manual.id)
+    })
+    return results
+}
+
+/** 手入力した（取り込み元の無い）確定済みの取引。残高調整・CSVの移行分・取り込んだ明細は含めない */
+const MANUAL_ENTRY_WHERE = {
+    kind: { in: ["EXPENSE", "INCOME", "TRANSFER"] },
+    status: "CONFIRMED",
+    origin: { in: ["MANUAL", "RECEIPT"] },
+    sourceProvider: null,
+} satisfies Prisma.LedgerEntryWhereInput
+
+/** もう明細の記録が付いている取引を除く */
+async function withoutSourceRecords<T extends { id: number }>(userId: string, rows: readonly T[]): Promise<T[]> {
+    if (rows.length === 0) return []
+    const linked = await prisma.ledgerSourceRecord.findMany({ where: { userId, entryId: { in: rows.map((r) => r.id) } }, select: { entryId: true } })
+    const ids = new Set(linked.map((r) => r.entryId))
+    return rows.filter((r) => !ids.has(r.id))
+}
+
+const HELD_SELECT = {
+    id: true,
+    kind: true,
+    fromAccountId: true,
+    toAccountId: true,
+    amount: true,
+    date: true,
+    place: true,
+    matchRejectedIds: true,
+    lines: { select: { name: true }, orderBy: [{ order: "asc" }, { id: "asc" }], take: 1 },
+} satisfies Prisma.LedgerEntrySelect
+
+type HeldRow = Prisma.LedgerEntryGetPayload<{ select: typeof HELD_SELECT }>
+
+function toStatement(entry: HeldRow): StatementToMatch {
+    return { ...entry, rejectedIds: readRejectedIds(entry.matchRejectedIds), card: { place: entry.place, name: entry.lines[0]?.name ?? null } }
+}
+
+/**
+ * 残高に数えない紐付け待ちの明細の id（#2077）。相手の取引をもう同じ口座の残高に数えている明細は、決まるまで数えない。
+ * 口座未定の反映待ちしか候補に無い明細は、相手を残高に数えていないので含めない（明細のほうを数える）。
+ */
+export async function loadUncountedStatementIds(userId: string): Promise<Set<number>> {
+    const held = await prisma.ledgerEntry.findMany({ where: { userId, status: "MATCH_PENDING" }, select: HELD_SELECT, orderBy: [{ date: "asc" }, { id: "asc" }] })
+    if (held.length === 0) return new Set()
+    const matches = await findStatementMatches(userId, held.map(toStatement))
+    const ids = [...new Set(matches.flatMap((m) => [...m.exactIds, ...m.nearIds]))]
+    if (ids.length === 0) return new Set()
+    const rows = await prisma.ledgerEntry.findMany({
+        where: { userId, id: { in: ids } },
+        select: { id: true, date: true, amount: true, fromAccountId: true, toAccountId: true, payments: { select: { accountId: true, amount: true } } },
+    })
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    return pickUncountedStatements(
+        held.map((entry, i) => {
+            const accountIds = [entry.fromAccountId, entry.toAccountId].filter((id): id is number => id !== null)
+            const counted = (id: number) => {
+                const row = byId.get(id)
+                return row !== undefined && accountIds.every((a) => Math.sign(balanceEffect(a, row)) === Math.sign(balanceEffect(a, entry)))
+            }
+            return { id: entry.id, accountIds, candidateIds: accountIds.length === 0 ? [] : [...matches[i].exactIds, ...matches[i].nearIds].filter(counted) }
+        })
+    )
 }
 
 export { decideStatement }
@@ -1035,6 +1140,7 @@ export function amountGapLine(order: number, gap: number) {
 const EVIDENCE_LABELS: Record<EvidenceKind, string> = { receipt: "レシート", email: "メール", app: "外部アプリ" }
 
 export interface MatchCandidateDetail extends LedgerCandidateView {
+    kind: "EXPENSE" | "INCOME" | "TRANSFER"
     /** 品目の名前（先頭の数件） */
     items: string[]
     itemCount: number
@@ -1049,8 +1155,15 @@ export interface MatchCandidateDetail extends LedgerCandidateView {
     categoryText: string | null
 }
 
+/** 候補の口座名。振替は「出金元 → 入金先」 */
+function candidateAccountName(row: { kind: string; fromAccount: { name: string } | null; toAccount: { name: string } | null }): string | null {
+    if (row.kind === "TRANSFER") return `${row.fromAccount?.name ?? "口座不明"} → ${row.toAccount?.name ?? "口座不明"}`
+    return row.fromAccount?.name ?? row.toAccount?.name ?? null
+}
+
 export interface MatchReviewView {
     entryId: number
+    kind: "EXPENSE" | "INCOME" | "TRANSFER"
     date: string
     amount: number
     place: string | null
@@ -1076,21 +1189,12 @@ async function loadStoreVerdicts(userId: string) {
 export async function loadMatchReviews(userId: string): Promise<MatchReviewView[]> {
     const held = await prisma.ledgerEntry.findMany({
         where: { userId, status: "MATCH_PENDING" },
-        include: { fromAccount: { select: { name: true } }, lines: { select: { name: true }, orderBy: [{ order: "asc" }, { id: "asc" }], take: 1 } },
+        select: { ...HELD_SELECT, fromAccount: { select: { name: true } }, toAccount: { select: { name: true } } },
         orderBy: [{ date: "desc" }, { id: "desc" }],
         take: 100,
     })
-    const idsByEntry = new Map<number, number[]>()
-    for (const entry of held) {
-        const ids =
-            entry.fromAccountId != null
-                ? await findPendingForStatement(userId, entry.fromAccountId, entry.amount, entry.date, readRejectedIds(entry.matchRejectedIds), {
-                      place: entry.place,
-                      name: entry.lines[0]?.name ?? null,
-                  })
-                : { exactIds: [], nearIds: [] }
-        idsByEntry.set(entry.id, [...ids.exactIds, ...ids.nearIds])
-    }
+    const matches = await findStatementMatches(userId, held.map(toStatement))
+    const idsByEntry = new Map(held.map((entry, i) => [entry.id, [...matches[i].exactIds, ...matches[i].nearIds]]))
     const allIds = [...new Set([...idsByEntry.values()].flat())]
     const [rows, receipts, verdicts, categories] = await Promise.all([
         allIds.length
@@ -1098,6 +1202,8 @@ export async function loadMatchReviews(userId: string): Promise<MatchReviewView[
                   where: { id: { in: allIds }, userId },
                   select: {
                       ...CANDIDATE_SELECT,
+                      kind: true,
+                      toAccount: { select: { name: true } },
                       subscriptionId: true,
                       zaimReviewedAt: true,
                       lines: { select: { name: true, amount: true, categoryId: true }, orderBy: [{ order: "asc" }, { id: "asc" }] },
@@ -1116,13 +1222,18 @@ export async function loadMatchReviews(userId: string): Promise<MatchReviewView[
         const candidates = (idsByEntry.get(entry.id) ?? [])
             .map((id) => rowById.get(id))
             .filter((r): r is NonNullable<typeof r> => r != null)
-            .map((row): MatchCandidateDetail => {
+            .map((found): MatchCandidateDetail => {
+                // 手入力の取引は明細と同じ金額のものだけが候補になる（分けた支払いなら、その口座の分の金額で比べる。#2077）
+                const manual = found.status === "CONFIRMED"
+                const row = manual ? { ...found, amount: entry.amount } : found
                 const linked = receipts.filter((r) => r.ledgerEntryId === row.id)
                 const storeLabel = row.place ?? linked.find((r) => r.storeName)?.storeName ?? null
                 const sameStore = storeAgreement(card, storeLabel, verdicts)
                 const lines = toCandidateLines(row.lines, categories)
                 return {
                     ...toCandidateView(row),
+                    accountName: candidateAccountName(row),
+                    kind: row.kind as MatchCandidateDetail["kind"],
                     review: candidateReviewOf(true, row.zaimReviewedAt),
                     lines,
                     categoryText: summarizeCandidateCategory(lines),
@@ -1142,11 +1253,12 @@ export async function loadMatchReviews(userId: string): Promise<MatchReviewView[
             )
         return {
             entryId: entry.id,
+            kind: entry.kind as MatchReviewView["kind"],
             date: entry.date,
             amount: entry.amount,
             place: entry.place,
             itemName: entry.lines[0]?.name ?? null,
-            accountName: entry.fromAccount?.name ?? null,
+            accountName: candidateAccountName(entry),
             candidates,
         }
     })
@@ -1157,27 +1269,9 @@ export async function loadMatchReviews(userId: string): Promise<MatchReviewView[
  * 「違う」で候補を外し切ったりしたあとに呼ぶ。戻した件数を返す。
  */
 export async function releaseOrphanedMatches(userId: string): Promise<number> {
-    const held = await prisma.ledgerEntry.findMany({
-        where: { userId, status: "MATCH_PENDING" },
-        select: {
-            id: true,
-            fromAccountId: true,
-            amount: true,
-            date: true,
-            place: true,
-            matchRejectedIds: true,
-            lines: { select: { name: true }, orderBy: [{ order: "asc" }, { id: "asc" }], take: 1 },
-        },
-    })
-    const orphaned: number[] = []
-    for (const entry of held) {
-        if (entry.fromAccountId != null) {
-            const card = { place: entry.place, name: entry.lines[0]?.name ?? null }
-            const ids = await findPendingForStatement(userId, entry.fromAccountId, entry.amount, entry.date, readRejectedIds(entry.matchRejectedIds), card)
-            if (ids.exactIds.length + ids.nearIds.length > 0) continue
-        }
-        orphaned.push(entry.id)
-    }
+    const held = await prisma.ledgerEntry.findMany({ where: { userId, status: "MATCH_PENDING" }, select: HELD_SELECT })
+    const matches = await findStatementMatches(userId, held.map(toStatement))
+    const orphaned = held.filter((_, i) => matches[i].exactIds.length + matches[i].nearIds.length === 0).map((entry) => entry.id)
     if (orphaned.length === 0) return 0
     const result = await prisma.ledgerEntry.updateMany({ where: { userId, id: { in: orphaned }, status: "MATCH_PENDING" }, data: { status: "CONFIRMED" } })
     return result.count
@@ -1203,6 +1297,7 @@ async function rememberSameStore(userId: string, cardLabel: string | null, recei
  * 照合待ちを解消する。
  * - candidateId: その反映待ちの取引と同じ支払い。反映待ちの取引をカード明細の値（日付・金額・口座）で確定にし、
  *   カード明細の取引は消して、取り込みの記録とレシート・メールを反映待ちの取引へ付け替える
+ *   手入力した確定済みの取引なら `mergeStatementIntoManual`（#2077）
  * - "separate": 別の支払い。カード明細の取引をそのまま確定にする
  */
 export async function resolveMatchPending(userId: string, entryId: number, choice: number | "separate"): Promise<void> {
@@ -1219,7 +1314,7 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
         where: { id: choice, userId, status: "PENDING_STATEMENT", kind: "EXPENSE", OR: [{ fromAccountId: null }, { fromAccountId: statement.fromAccountId }] },
         include: { lines: true, payments: { orderBy: [{ order: "asc" }, { id: "asc" }] } },
     })
-    if (!pending) throw new Error("選んだ反映待ちの取引が見つかりません")
+    if (!pending) return mergeStatementIntoManual(userId, statement, choice)
     // 支払いを分けた反映待ち（#944）は、待っていた口座の分だけをカード明細の金額にし、取引の金額はほかの支払いとの合計にする
     const split =
         pending.payments.length > 0 && statement.fromAccountId != null
@@ -1300,6 +1395,78 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
         console.error("[ledger-match] 店舗名の組を覚えられませんでした", error)
     )
     // ほかのカード明細がこの反映待ちだけを候補にしていたら、別の支払いとして戻す
+    await releaseOrphanedMatches(userId)
+}
+
+/**
+ * 照合待ちの明細を、手入力した確定済みの取引と1件にまとめる（#2077）。手入力の取引を残し、明細の取引は消す。
+ * - 同じ種別: 明細の記録を手入力の取引へ付け替え、日付を明細に揃える（正は明細。#814）。金額は一致している。入力した品目・店名・メモは
+ *   手直し扱いにして、次の取り込みで上書きしない
+ * - 手入力が振替で、明細がその片側の入出金: 振替はそのまま残し、明細は「取り込まない」扱いにする（反対側の口座の明細とも突き合わせられる）
+ */
+async function mergeStatementIntoManual(
+    userId: string,
+    statement: Prisma.LedgerEntryGetPayload<{ include: { lines: { select: { name: true } } } }>,
+    manualId: number
+): Promise<void> {
+    const [manual] = await withoutSourceRecords(
+        userId,
+        await prisma.ledgerEntry.findMany({ where: { ...MANUAL_ENTRY_WHERE, userId, id: manualId }, include: { payments: { select: { accountId: true, amount: true } } } })
+    )
+    const mode = manual && manualFitsStatement(statement, manual) ? manualMergeMode(statement.kind, manual.kind) : null
+    if (!manual || !mode) throw new Error("選んだ取引が見つかりません。画面を開き直してください")
+    await prisma.$transaction(async (tx) => {
+        await lockAccountsForWrite(tx, userId, [manual.fromAccountId, manual.toAccountId, ...manual.payments.map((p) => p.accountId)])
+        const now = new Date()
+        const edited = new Set([...readEditedFields(manual.editedFields), "lines" as const])
+        if ((manual.place ?? statement.place) !== statement.place) edited.add("place")
+        if ((manual.memo ?? statement.memo) !== statement.memo) edited.add("memo")
+        if (manual.excludeFromTotals !== statement.excludeFromTotals) edited.add("excludeFromTotals")
+        if (manual.payments.length > 0) edited.add("amount").add("accounts")
+        // 画面を開いたあとに直された・別の明細とまとめられた取引には書かない
+        const { count } = await tx.ledgerEntry.updateMany({
+            where: { ...MANUAL_ENTRY_WHERE, userId, id: manual.id, updatedAt: manual.updatedAt },
+            data: {
+                zaimReviewedAt: manual.zaimReviewedAt ?? now,
+                ...(mode === "same"
+                    ? {
+                          date: statement.date,
+                          place: manual.place ?? statement.place,
+                          memo: manual.memo ?? statement.memo,
+                          sourceProvider: statement.sourceProvider ?? PROVIDER,
+                          sourceFromName: statement.sourceFromName,
+                          sourceToName: statement.sourceToName,
+                          editedFields: [...edited],
+                      }
+                    : {}),
+            },
+        })
+        if (count !== 1) throw new Error("選んだ取引が別の操作で変わりました。画面を開き直してください")
+        if (mode === "same") {
+            await tx.ledgerSourceRecord.updateMany({ where: { userId, entryId: statement.id }, data: { entryId: manual.id } })
+            await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: statement.id }, data: { ledgerEntryId: manual.id } })
+            await tx.ledgerAdvance.updateMany({ where: { userId, entryId: statement.id }, data: { entryId: manual.id } })
+            await movePointEarnings(tx, userId, statement.id, manual.id)
+            await moveRefundLinks(tx, userId, statement.id, manual.id)
+        } else {
+            await tx.ledgerSourceRecord.updateMany({
+                where: { userId, entryId: statement.id },
+                data: { entryId: null, ignoredAt: now, state: "DISMISSED", pendingFields: Prisma.DbNull },
+            })
+            await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: statement.id }, data: { ledgerEntryId: null, ledgerAccountId: null } })
+            await tx.ledgerAdvance.deleteMany({ where: { userId, entryId: statement.id } })
+            await tx.ledgerPointEarning.deleteMany({ where: { userId, entryId: statement.id } })
+            await clearRefundLinks(tx, userId, [statement.id])
+        }
+        await tx.ledgerPayment.deleteMany({ where: { userId, entryId: statement.id } })
+        await tx.ledgerLine.deleteMany({ where: { entryId: statement.id } })
+        await tx.ledgerEntry.delete({ where: { id: statement.id } })
+    })
+    if (statement.kind === "EXPENSE" && manual.kind === "EXPENSE") {
+        await rememberSameStore(userId, statement.place ?? statement.lines[0]?.name ?? null, manual.place).catch((error) =>
+            console.error("[ledger-match] 店舗名の組を覚えられませんでした", error)
+        )
+    }
     await releaseOrphanedMatches(userId)
 }
 

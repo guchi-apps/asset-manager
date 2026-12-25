@@ -6,7 +6,7 @@ Apple（App Store）などは、同じ日に更新される複数のサブスク
 （例: Aqua Voice ¥2,000 ＋ Zaimプレミアム ¥360 ＝ Apple ¥2,360）。サブスクごとの領収メールは数日前に届き、
 家計簿には「口座未定の反映待ち」として ¥2,000 が入る。
 
-カード明細との照合（`statementReceiptCandidates`・`findPendingForStatement`）は1対1で、金額が同じか ±10% 以内・
+カード明細との照合（`statementReceiptCandidates`・`findStatementMatches`）は1対1で、金額が同じか ±10% 以内・
 日付が前後3日（広げても7日）以内しか候補にしない。まとめた金額とは一致しないので、反映待ちはどのカード明細にも付かず、
 「カード明細が届かない」（45日）まで宙に浮いていた。
 

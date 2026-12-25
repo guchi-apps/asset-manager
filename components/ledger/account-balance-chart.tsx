@@ -56,6 +56,8 @@ export function AccountBalanceChart({ series, title = "残高の推移" }: { ser
     const midOffset = Math.round((firstOffset + lastOffset) / 2)
     // 基準日より前は初期残高から取引を逆にたどった推定（#1020）。表示範囲に基準日が入るときだけ線を引く
     const openingOffset = series.openingOffset
+    // 残高の記録（#2077）がある日。推移はここで記録の残高に置き換わる
+    const recorded = new Set(series.recordOffsets ?? [])
     const showOpening = openingOffset != null && openingOffset > firstOffset && openingOffset <= lastOffset
 
     return (
@@ -124,6 +126,7 @@ export function AccountBalanceChart({ series, title = "残高の推移" }: { ser
                                         <div className="rounded-md border bg-background px-2.5 py-1.5 text-xs shadow-md tabular-nums">
                                             <div className="text-muted-foreground">{fullDayLabel(series.start, p.offset)}</div>
                                             <div className={cn("font-semibold", p.balance < 0 && "text-destructive")}>{formatYen(p.balance)}</div>
+                                            {recorded.has(p.offset) && <div className="text-[10px] text-muted-foreground">記録した残高</div>}
                                             {openingOffset != null && p.offset < openingOffset && (
                                                 <div className="text-[10px] text-muted-foreground">基準日より前（取引から逆算）</div>
                                             )}
@@ -138,7 +141,13 @@ export function AccountBalanceChart({ series, title = "残高の推移" }: { ser
                                 strokeWidth={2}
                                 fill="var(--color-balance)"
                                 fillOpacity={0.15}
-                                dot={false}
+                                dot={({ key, cx, cy, payload }) =>
+                                    recorded.has((payload as { offset: number }).offset) && cx != null && cy != null ? (
+                                        <circle key={key} cx={cx} cy={cy} r={3.5} fill="var(--background)" stroke="var(--color-balance)" strokeWidth={2} />
+                                    ) : (
+                                        <g key={key} />
+                                    )
+                                }
                                 isAnimationActive={false}
                             />
                         </AreaChart>
