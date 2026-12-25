@@ -38,6 +38,12 @@ export function yearLabel(date: string, baseYear: number): string | null {
     return year === baseYear ? null : `${year}年`
 }
 
+/** `YYYY-MM-DD` を「12/25」にする。年は出さない */
+export function formatMonthDay(date: string): string {
+    const [, m, d] = date.split("-").map(Number)
+    return `${m}/${d}`
+}
+
 /** `YYYY-MM-DD` を「2026/10/24」にする */
 export function formatDate(date: string): string {
     return date.replaceAll("-", "/")

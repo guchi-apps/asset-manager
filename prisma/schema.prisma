@@ -94,6 +94,7 @@ model User {
   /// カード引き落としの確定額（Issue #1446）
   ledgerCardWithdrawalConfirmations LedgerCardWithdrawalConfirmation[]
   ledgerRewardSnapshots        LedgerRewardSnapshot[]
+  ledgerBalanceRecords         LedgerBalanceRecord[]
   ledgerMileageSnapshots       LedgerMileageSnapshot[]
   creditCards                  CreditCard[]
   /// ライフプラン（生涯収支計画。Issue #1758）。生年・退職年齢は上の birthYear / retirementAge を使う
@@ -1431,6 +1432,7 @@ model LedgerAccount {
   withdrawalConfirmations LedgerCardWithdrawalConfirmation[]
   rewardSnapshots  LedgerRewardSnapshot[]
   mileageSnapshots LedgerMileageSnapshot[]
+  balanceRecords   LedgerBalanceRecord[]
   creditCards      CreditCard[]
 
   @@unique([userId, name])
@@ -1499,6 +1501,36 @@ model LedgerMileageSnapshot {
   updatedAt DateTime      @updatedAt
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   account   LedgerAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, date])
+  @@index([userId, accountId])
+}
+
+/// 口座の残高の記録の入力方法（Issue #2077）
+enum LedgerBalanceRecordSource {
+  MANUAL
+  IMAGE
+  CSV
+}
+
+/// 口座の「その日の終わりの残高」の記録（Issue #2077）。Zaimで残高を更新できない口座のために、手入力・画像・CSVから入れる。
+/// 残高は直近の記録から、それより後の取引を積んで出す（`lib/ledger-balance.ts`）。取引は作らない
+model LedgerBalanceRecord {
+  id         Int                       @id @default(autoincrement())
+  userId     String
+  accountId  Int
+  /// どの日の終わりの残高か（JSTの `YYYY-MM-DD`）
+  date       String                    @db.VarChar(10)
+  /// その日の終わりの残高（円。未払いのカードなどは負）
+  balance    Int
+  source     LedgerBalanceRecordSource @default(MANUAL)
+  /// 保存したときのZaimの残高（円）。Zaimの更新時刻が取れない口座で「Zaimが更新されるまでこの記録を使う」を選んだときだけ持ち、
+  /// Zaimの残高がこの値から変わったら更新されたとみなす
+  zaimAmount Int?
+  createdAt  DateTime                  @default(now())
+  updatedAt  DateTime                  @updatedAt
+  user       User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account    LedgerAccount             @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@unique([accountId, date])
   @@index([userId, accountId])

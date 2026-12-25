@@ -7,6 +7,9 @@
  * 取引の金額は常に正の数で、向きは出金元（減る）・入金先（増える）で表す。種別は見ない
  * （支出は出金元だけ、収入は入金先だけ、振替・残高調整は両方または片方を持つ）。
  * 支払いを分けた支出（#944）は、出金元ではなく支払いの行ごとにその口座を減らす（`lib/ledger-payments.ts`）。
+ *
+ * 残高の記録（`LedgerBalanceRecord`。#2077）がある口座は、その日以前で最も新しい記録から、記録の日より後の取引だけを積む。
+ * 記録の日までの明細が後から届いても残高は動かない。後の日付の記録から過去へ逆算はしない（`docs/ledger-balance-record.md`）。
  */
 import { paidByAccount, type PaymentPart } from "@/lib/ledger-payments"
 
@@ -16,6 +19,15 @@ export interface BalanceAccount {
     openingBalance: number
     /** JSTの `YYYY-MM-DD`。null なら全取引を積む */
     openingDate: string | null
+    /** 残高の記録（#2077）。並びは問わない。無ければ空・省略 */
+    balanceRecords?: readonly BalanceRecordPoint[]
+}
+
+/** その日の終わりの残高の記録 */
+export interface BalanceRecordPoint {
+    /** JSTの `YYYY-MM-DD` */
+    date: string
+    balance: number
 }
 
 export interface BalanceEntry {
@@ -25,18 +37,42 @@ export interface BalanceEntry {
     toAccountId: number | null
     /** 支払いを分けた支出の口座ごとの金額（#944）。分けていなければ空・省略 */
     payments?: readonly PaymentPart[] | null
+    /**
+     * 残高に数えない。紐付け待ちの明細のうち、相手の取引をもう同じ口座の残高に数えているもの（#2077。
+     * `lib/ledger-balance-record-service.ts` の `loadBalanceEntries` が付ける）
+     */
+    uncounted?: boolean
 }
 
 /** その取引が口座の残高をいくら動かすか（増えれば正、減れば負） */
 export function balanceEffect(accountId: number, entry: BalanceEntry): number {
+    if (entry.uncounted) return 0
     let delta = 0
     delta -= paidByAccount(accountId, entry)
     if (entry.toAccountId === accountId) delta += entry.amount
     return delta
 }
 
+/** 計算に使える記録。初期残高の基準日より前の記録は、初期残高のほうが新しいので使わない */
+function usableRecords(account: BalanceAccount): readonly BalanceRecordPoint[] {
+    const records = account.balanceRecords ?? []
+    const { openingDate } = account
+    return openingDate ? records.filter((r) => r.date >= openingDate) : records
+}
+
+/** `asOf`（その日を含む）以前で最も新しい記録。`asOf` を省くと全体で最も新しい記録 */
+export function latestBalanceRecord(account: BalanceAccount, asOf?: string): BalanceRecordPoint | null {
+    let latest: BalanceRecordPoint | null = null
+    for (const record of usableRecords(account)) {
+        if (asOf && record.date > asOf) continue
+        if (!latest || record.date > latest.date) latest = record
+    }
+    return latest
+}
+
 /**
  * `asOf`（その日を含む）時点の残高。`asOf` を省くと全期間。
+ * その時点までに記録（#2077）があれば、最も新しい記録から、その日より後の取引だけを積む。
  * 初期残高の基準日より前の取引は、初期残高に織り込み済みとして数えない。
  */
 export function computeBalance(
@@ -44,8 +80,10 @@ export function computeBalance(
     entries: readonly BalanceEntry[],
     asOf?: string
 ): number {
-    let balance = account.openingBalance
+    const record = latestBalanceRecord(account, asOf)
+    let balance = record ? record.balance : account.openingBalance
     for (const entry of entries) {
+        if (record && entry.date <= record.date) continue
         if (account.openingDate && entry.date < account.openingDate) continue
         if (asOf && entry.date > asOf) continue
         balance += balanceEffect(account.id, entry)
@@ -77,6 +115,8 @@ export interface BalanceSeries {
      * それより前の値は基準日の初期残高から取引を逆にたどって出した推定。基準日から始まる・基準日が無いときは null
      */
     openingOffset: number | null
+    /** 残高の記録（#2077）がある日が `balances` の何番目か。記録が無ければ持たない */
+    recordOffsets?: number[]
 }
 
 function shiftDay(day: string, delta: number): string {
@@ -95,6 +135,7 @@ function daysBetween(from: string, to: string): number {
  * 始点はその口座の残高を動かす最初の取引の日と基準日のうち早いほう（基準日が無ければ最初の取引の日）。
  * 基準日より前の取引は残高（`computeBalance`）では初期残高に織り込み済みとして数えないが、推移では
  * 「基準日の前日の日末残高 = 初期残高」から逆にたどって過去の日末残高を出す（#1020。以前は基準日で切っていた）。
+ * 残高の記録（#2077）がある日は、その日の値を記録の残高に置き換えて続きを積む（取引の積み上げと合わなければ段差になる）。
  * `today` より後の取引は含めない（そのため最後の値は、先の日付の取引がある口座では画面の現在残高と一致しないことがある）。
  */
 export function computeBalanceSeries(
@@ -114,19 +155,21 @@ export function computeBalanceSeries(
         deltaByDay.set(entry.date, (deltaByDay.get(entry.date) ?? 0) + delta)
         if (account.openingDate && entry.date < account.openingDate) beforeOpening += delta
     }
+    const recordByDay = new Map(usableRecords(account).filter((r) => r.date <= today).map((r) => [r.date, r.balance]))
     let start = account.openingDate ?? today
-    for (const day of deltaByDay.keys()) if (day < start) start = day
+    for (const day of [...deltaByDay.keys(), ...recordByDay.keys()]) if (day < start) start = day
     if (start > today) start = today
     const balances: number[] = []
     // 基準日より前の取引は、積み終えたときに基準日の前日の日末残高が初期残高になるよう、差し引いた値から積み始める
     let balance = account.openingBalance - beforeOpening
     for (let day = start; day <= today; day = shiftDay(day, 1)) {
-        balance += deltaByDay.get(day) ?? 0
+        balance = recordByDay.get(day) ?? balance + (deltaByDay.get(day) ?? 0)
         balances.push(balance)
     }
     const openingOffset =
         account.openingDate && !futureOpening && start < account.openingDate ? daysBetween(start, account.openingDate) : null
-    return { start, balances, openingOffset }
+    const recordOffsets = [...recordByDay.keys()].sort().map((day) => daysBetween(start, day))
+    return { start, balances, openingOffset, ...(recordOffsets.length > 0 ? { recordOffsets } : {}) }
 }
 
 /** `day`（`YYYY-MM-DD`）の日末残高。系列の範囲外（始点より前・今日より後）は null（#1025） */

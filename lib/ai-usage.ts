@@ -25,6 +25,7 @@ export const AI_FEATURES = [
     "subscription-classify",
     "life-plan-estimate",
     "tax-check",
+    "balance-image",
 ] as const
 
 export type AiFeature = (typeof AI_FEATURES)[number]
@@ -42,6 +43,7 @@ export const AI_FEATURE_LABELS: Record<AiFeature, string> = {
     "subscription-classify": "定期払いの区分・カテゴリの判別",
     "life-plan-estimate": "ライフプランの費用の見積もり",
     "tax-check": "税務確認の年末の確認",
+    "balance-image": "残高の画像の読み取り",
 }
 
 /** 機能名の表示。識別子を変えて古い行が残っている場合は、識別子のまま出す（黙って捨てない）。 */

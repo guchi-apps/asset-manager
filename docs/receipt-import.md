@@ -112,7 +112,7 @@ Zaimの明細を読む操作は、**どれも定期実行しない**（押した
 「N日ずれ」（赤）ではなく「請求のN日後」（青）。この幅は次の4つの経路すべてで同じに効かせる。どれかで抜けると、
 取り込み時に照合待ちにしたカード明細が再評価で「候補なし」とみなされ、確定へ戻る
 
-- 継続取り込み（`placeNewStatement`）と照合待ちの再評価（`loadMatchReviews`・`releaseOrphanedMatches`）: `findPendingForStatement` へ
+- 継続取り込み（`placeNewStatement`）と照合待ちの再評価（`loadMatchReviews`・`releaseOrphanedMatches`）: `findStatementMatches` へ
   カード明細の店名（`place`・先頭の品目名）を渡す。渡さないと後ろ方向は探さない
 - 確定済みのカード明細の候補（`findCandidatesFor` → `pickCandidates`）: 反映待ち・未登録のレシート・メールを31日前まで読む
 - メールの登録（`registerReceiptToLedger`・`registerImportedReceipt`）: 31日後までのカード明細を `findLaggedStatements` で足す
@@ -123,7 +123,7 @@ Zaimの明細を読む操作は、**どれも定期実行しない**（押した
 拾わないため（付けると反映待ちは消えて戻せず、今月の明細の相手が無くなる）。画面の印は「明細のN日後に届いたメール」（青）。
 
 - 効かせるのは人が選ぶ候補（`pickCandidates`。取引の画面・明細一覧の「レシート候補 N」・Zaimの確認）だけ。カード明細の取り込み時の
-  照合待ち（`findPendingForStatement`）とメールの登録時の照合（`findLaggedStatements`）には入れていない。カード明細はメールより先に
+  照合待ち（`findStatementMatches`）とメールの登録時の照合（`findLaggedStatements`）には入れていない。カード明細はメールより先に
   確定しているので、照合待ちへ戻すと集計から外れてしまう
 - **反映待ちの取引の画面にも、付けられるカード明細を出す**（`loadPendingStatementCandidates`）。範囲内の確定済みカード明細ごとに
   カード明細側と同じ `pickCandidates` を通し、その候補にこの反映待ちが入っているものだけを返す。付ける・違うはカード明細側の
@@ -1690,7 +1690,7 @@ AIDEを模したHTTPサーバーに対して `sendReceiptToZaim` を実行し、
   利用者から見るとどちらも「カード明細にレシートを紐付ける」操作なので、同じ並び・同じボタン（紐付ける／違う）にまとめた。
   照合待ちのカード明細には「集計前」の印を付ける。Zaimの未確認の一覧でも、付けられそうなカード明細の行に「紐付け候補」の印を付け、
   詳細シートから紐付けられる
-  - 候補は照合待ちのたびに読み直す（`loadMatchReviews` → `findPendingForStatement`）。保存していない
+  - 候補は照合待ちのたびに読み直す（`loadMatchReviews` → `findStatementMatches`）。保存していない
   - 「紐付ける」（`resolveMatchPending`）: 反映待ちをカード明細の日付・金額・**口座**で確定し、カード明細の取引を消して
     取り込みの記録（`LedgerSourceRecord`）とレシート・メールを付け替える。店舗名の組を人の判断として「同じ店」と覚える（#774の表）
   - 「違う」（`rejectMatchCandidate`）: `LedgerEntry.matchRejectedIds` に入れて候補から外す。反映待ちはそのまま待ち続ける

@@ -20,7 +20,7 @@ import {
     verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { ArrowUpDown, Check, ChevronDown, ChevronRight, Eye, EyeOff, FolderPlus, GitMerge, GripVertical, Hand, Loader2, Pencil, Plus, RefreshCw, Scale, Trash2, TriangleAlert } from "lucide-react"
+import { ArrowUpDown, Check, ChevronDown, ChevronRight, Eye, EyeOff, FolderPlus, GitMerge, GripVertical, Hand, Loader2, NotebookPen, Pencil, Plus, RefreshCw, Scale, Trash2, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 
 import { Checkbox } from "@/components/ui/checkbox"
@@ -39,7 +39,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { formatDate, formatYen } from "@/components/ledger/format"
+import { formatDate, formatMonthDay, formatYen } from "@/components/ledger/format"
 import { BalanceAdjustDialog } from "@/components/ledger/balance-adjust-dialog"
 import { PointPendingLine } from "@/components/ledger/point-pending"
 import {
@@ -47,7 +47,6 @@ import {
     deleteAccountAction,
     getAccountDeletionImpactAction,
     getAccountMergeImpactAction,
-    getExternalBalancesAction,
     mergeAccountAction,
     renameAccountGroupAction,
     reorderLedgerAccountsAction,
@@ -80,8 +79,9 @@ import { ACCOUNT_COLOR_PRESETS, accountDisplayName, accountDotColor } from "@/li
 import type { AssetCategoryChoice, LedgerAccountView } from "@/lib/ledger-service"
 import { isExcludedFromReconcile, resolveAccountValuation, type AccountHoldings, type AccountValuation } from "@/lib/ledger-account-holdings"
 import {
+    canRecordBalance,
     isExternalBalanceStale,
-    type ExternalBalance,
+    prefersBalanceRecord,
 } from "@/lib/ledger-external-balance"
 import {
     accountPointKey,
@@ -102,6 +102,8 @@ import type { ZaimPoint } from "@/lib/zaim-aide"
 import { REWARD_BENEFIT_MAX_LENGTH, REWARD_DEFAULT_TARGET, REWARD_START_DAY_MAX } from "@/lib/card-reward"
 import { MileagePointCard } from "@/components/ledger/mileage-progress"
 import { RewardProgressBar } from "@/components/ledger/reward-progress"
+import { BalanceRecordDialog } from "@/components/ledger/balance-record-dialog"
+import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { cn } from "@/lib/utils"
 import { PointExpirationsDialog } from "@/components/ledger/point-expirations-dialog"
 import { PointSettingDialog } from "@/components/ledger/point-setting-dialog"
@@ -157,46 +159,6 @@ function formatFetchedAt(iso: string): string {
     return new Date(iso).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })
 }
 
-/**
- * 明細が届く口座の、Zaimの現在の残高（#881）。画面を開いたあとに読むので、AIDEが遅くても一覧は先に出る。
- * 読めないときは空のまま（家計簿の計算の残高だけを出す）
- */
-function useExternalBalances(accountKey: string, enabled = true) {
-    const [balances, setBalances] = React.useState<Map<number, ExternalBalance>>(new Map())
-    const [fetchedAt, setFetchedAt] = React.useState<string | null>(null)
-    const [points, setPoints] = React.useState<ZaimPoint[]>([])
-    const [pointSettings, setPointSettings] = React.useState<Record<string, PointSettingView>>({})
-    // 設定を保存したあとに同じ読み込みをやり直すための番号（#1603）
-    const [reloadKey, setReloadKey] = React.useState(0)
-    const [error, setError] = React.useState<string | null>(null)
-    React.useEffect(() => {
-        // 明細画面のダイアログだけの使い方（#1051）では一覧を出さないので、Zaimの残高は読まない
-        if (!enabled) return
-        let cancelled = false
-        getExternalBalancesAction()
-            .then((result) => {
-                if (cancelled || !result) return
-                if (!result.success) {
-                    setError(result.error)
-                    return
-                }
-                setError(null)
-                setBalances(new Map(result.data.balances.map((b) => [b.accountId, b])))
-                setFetchedAt(result.data.fetchedAt)
-                setPoints(result.data.points)
-                setPointSettings(result.data.pointSettings ?? {})
-            })
-            .catch(() => {
-                if (!cancelled) setError("Zaimの残高を読めませんでした")
-            })
-        return () => {
-            cancelled = true
-        }
-    }, [accountKey, enabled, reloadKey])
-    const reload = React.useCallback(() => setReloadKey((k) => k + 1), [])
-    return { balances, fetchedAt, points, pointSettings, reload, error }
-}
-
 /** 家計簿の口座（Issue #815）。残高は取引から積み上げ、手で直すと差額を残高調整として残す。明細が届く口座はZaimの残高を出す（#881） */
 export function AccountSettings({
     accounts,
@@ -228,6 +190,8 @@ export function AccountSettings({
     const [editing, setEditing] = React.useState<LedgerAccountView | null>(null)
     const [isFormOpen, setIsFormOpen] = React.useState(false)
     const [balanceTarget, setBalanceTarget] = React.useState<LedgerAccountView | null>(null)
+    // 残高の記録（#2077）
+    const [recordOpen, setRecordOpen] = React.useState(false)
     const [mergeSource, setMergeSource] = React.useState<LedgerAccountView | null>(null)
     const [busyId, setBusyId] = React.useState<number | null>(null)
     const external = useExternalBalances(accounts.map((a) => `${a.id}:${a.hasStatementFeed}:${a.balance}`).join(","), !dialogOnly)
@@ -284,13 +248,19 @@ export function AccountSettings({
         }
     }
 
+    // 口座に出すZaimの残高。残高の記録（#2077）のほうが新しい口座では使わず、記録から計算した家計簿の残高を出す
+    const zaimBalanceOf = (account: LedgerAccountView) => {
+        const ext = external.balances.get(account.id)
+        return ext && !prefersBalanceRecord(account.latestRecord, ext) ? ext : undefined
+    }
     // 口座に出す金額。証券・投資の口座で投資資産と連携していれば評価額、それ以外はZaimの残高→家計簿の残高（#1030）
-    const valuationOf = (account: LedgerAccountView) => resolveAccountValuation(account, external.balances.get(account.id)?.amount)
+    const valuationOf = (account: LedgerAccountView) => resolveAccountValuation(account, zaimBalanceOf(account)?.amount)
     const shownBalance = (account: LedgerAccountView) => valuationOf(account).shown
     // 種類が「ポイント」の口座は円の口座グループ・総合計から外し、専用の「ポイント」区画へ出す（#1533）
     const { yen: visibleBase, point: pointAccounts } = splitPointAccounts(accounts.filter((a) => !a.hidden))
     const visibleAccounts = visibleBase
     const hiddenAccounts = accounts.filter((a) => a.hidden)
+    const recordableAccounts = accounts.filter((a) => !a.hidden && canRecordBalance(a))
     const total = visibleAccounts.reduce((sum, a) => sum + shownBalance(a), 0)
     // Zaimの反映時刻は全口座でほぼ同じなので、カードごとではなく上に1回だけ出す。口座ごとの時刻が取れないときはAIDEの巡回時刻
     const zaimAsOf = accounts.reduce<string | null>((latest, a) => {
@@ -354,7 +324,7 @@ export function AccountSettings({
 
     // 残高が古い口座。カード内の文言と同じ条件（投資口座は対象外）で、一覧の上の警告にも使う（#1496）
     const staleAccounts = visibleAccounts.filter((a) => {
-        const ext = external.balances.get(a.id)
+        const ext = zaimBalanceOf(a)
         return ext && !valuationOf(a).investment && isExternalBalanceStale(ext.lastUpdatedAt, now)
     })
 
@@ -474,7 +444,9 @@ export function AccountSettings({
         ) : null
 
     const renderCard = (account: LedgerAccountView, handle?: React.ReactNode) => {
-        const ext = external.balances.get(account.id)
+        const ext = zaimBalanceOf(account)
+        // 残高の記録（#2077）から計算した残高を出しているか。Zaimの残高を出している間は、古い記録があっても出さない
+        const recordedOn = !ext && canRecordBalance(account) ? account.latestRecord?.date : undefined
         const diff = ext ? ext.amount - account.balance : 0
         const valuation = valuationOf(account)
         const balance = valuation.shown
@@ -524,6 +496,7 @@ export function AccountSettings({
                         Zaimの残高が古い{ext.lastUpdatedAt ? `（${formatFetchedAt(ext.lastUpdatedAt)}）` : ""}
                     </span>
                 )}
+                {recordedOn && <span className="text-xs text-muted-foreground">{formatMonthDay(recordedOn)}に記録</span>}
                 {ext && diff !== 0 && !excluded && (
                     <span className="text-xs text-muted-foreground">
                         家計簿の計算 <span className="tabular-nums">{formatYen(account.balance)}</span>（差{" "}
@@ -564,6 +537,20 @@ export function AccountSettings({
                                 </Button>
                             </PopoverTrigger>
                             <PopoverContent align="end" className="flex w-52 flex-col gap-0.5 p-1">
+                                {recordableAccounts.length > 0 && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="justify-start"
+                                        onClick={() => {
+                                            setMenuOpen(false)
+                                            setRecordOpen(true)
+                                        }}
+                                    >
+                                        <NotebookPen />
+                                        残高を記録する
+                                    </Button>
+                                )}
                                 {(visibleBase.length > 1 || pointItems.length > 1) && (
                                     <Button
                                         variant="ghost"
@@ -615,18 +602,30 @@ export function AccountSettings({
                     </p>
                 )}
                 {staleCount > 0 && (
-                    <a
-                        href="https://zaim.net/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900"
-                    >
-                        <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-                        <span className="min-w-0">
-                            古い口座があります（{staleCount}口座）：{staleNames.join("、")}
-                            <span className="block text-xs">タップするとZaimを開きます</span>
+                    <div className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 sm:flex-row sm:items-center dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+                        <span className="flex min-w-0 flex-1 items-start gap-2">
+                            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                            <span className="min-w-0">
+                                残高が古い口座があります（{staleCount}口座）：{staleNames.join("、")}
+                                {staleAccounts.length > 0 && (
+                                    <span className="block text-xs">Zaimの更新が止まっているときは、残高を自分で記録できます</span>
+                                )}
+                            </span>
                         </span>
-                    </a>
+                        <span className="flex shrink-0 gap-2">
+                            {staleAccounts.length > 0 && (
+                                <Button size="sm" onClick={() => setRecordOpen(true)}>
+                                    <NotebookPen />
+                                    残高を記録
+                                </Button>
+                            )}
+                            <Button asChild size="sm" variant="outline">
+                                <a href="https://zaim.net/" target="_blank" rel="noopener noreferrer">
+                                    Zaimを開く
+                                </a>
+                            </Button>
+                        </span>
+                    </div>
                 )}
                 {visibleAccounts.length > 0 && (
                     <div className="flex flex-col items-center gap-2 pt-4 text-center">
@@ -835,6 +834,15 @@ export function AccountSettings({
                 accounts={balanceTarget ? [balanceTarget] : []}
                 today={today}
                 onClose={() => setBalanceTarget(null)}
+                onSaved={onChanged}
+            />
+            <BalanceRecordDialog
+                open={recordOpen}
+                accounts={recordableAccounts}
+                initialAccountId={staleAccounts[0]?.id ?? null}
+                today={today}
+                external={external.balances}
+                onClose={() => setRecordOpen(false)}
                 onSaved={onChanged}
             />
             <MergeAccountDialog source={mergeSource} accounts={accounts} onClose={() => setMergeSource(null)} onSaved={onAccountGone ?? onChanged} />
