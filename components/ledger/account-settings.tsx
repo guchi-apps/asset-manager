@@ -328,6 +328,9 @@ export function AccountSettings({
         return ext && !valuationOf(a).investment && isExternalBalanceStale(ext.lastUpdatedAt, now)
     })
 
+    // 残高が古い口座のうち、記録できるもの。「残高を記録」の案内と初期選択に使う
+    const staleRecordable = staleAccounts.filter(canRecordBalance)
+
     // Zaimのポイント・マイルで、最終更新が古いもの。口座の警告と同じ基準
     const stalePoints = external.points.filter((p) => isExternalBalanceStale(p.lastUpdatedAt, now))
     const staleCount = staleAccounts.length + stalePoints.length
@@ -607,13 +610,13 @@ export function AccountSettings({
                             <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                             <span className="min-w-0">
                                 残高が古い口座があります（{staleCount}口座）：{staleNames.join("、")}
-                                {staleAccounts.length > 0 && (
+                                {staleRecordable.length > 0 && (
                                     <span className="block text-xs">Zaimの更新が止まっているときは、残高を自分で記録できます</span>
                                 )}
                             </span>
                         </span>
                         <span className="flex shrink-0 gap-2">
-                            {staleAccounts.length > 0 && (
+                            {staleRecordable.length > 0 && (
                                 <Button size="sm" onClick={() => setRecordOpen(true)}>
                                     <NotebookPen />
                                     残高を記録
@@ -839,9 +842,9 @@ export function AccountSettings({
             <BalanceRecordDialog
                 open={recordOpen}
                 accounts={recordableAccounts}
-                initialAccountId={staleAccounts[0]?.id ?? null}
+                initialAccountId={staleRecordable[0]?.id ?? null}
                 today={today}
-                external={external.balances}
+                external={external}
                 onClose={() => setRecordOpen(false)}
                 onSaved={onChanged}
             />

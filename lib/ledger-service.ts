@@ -26,7 +26,7 @@ import {
     type BalanceRow,
     type WithBalanceRecords,
 } from "@/lib/ledger-balance-record-service"
-import { adjustsByRecord, type LatestBalanceRecord, type ReconcileMode } from "@/lib/ledger-external-balance"
+import { adjustsByRecord, canRecordBalance, type LatestBalanceRecord, type ReconcileMode } from "@/lib/ledger-external-balance"
 import {
     collectAccountHoldings,
     expandToLeaves,
@@ -1693,7 +1693,7 @@ function toMergeImpact(source: { name: string }, target: { name: string }, plan:
     return { sourceName: source.name, targetName: target.name, movedCount, deletedCount, mergedBalance, newOpeningBalance }
 }
 
-const MERGE_ACCOUNT_SELECT = { id: true, name: true, kind: true, openingBalance: true, openingDate: true, pointZaimUnlinkedAt: true } satisfies Prisma.LedgerAccountSelect
+const MERGE_ACCOUNT_SELECT = { id: true, name: true, kind: true, purpose: true, openingBalance: true, openingDate: true, pointZaimUnlinkedAt: true } satisfies Prisma.LedgerAccountSelect
 
 async function loadMergeAccounts(db: Prisma.TransactionClient, userId: string, sourceId: number, targetId: number) {
     if (sourceId === targetId) throw new Error("同じ口座には結合できません")
@@ -1724,7 +1724,8 @@ function mergeEntriesWhere(userId: string, sourceId: number, targetId: number): 
 
 export async function getAccountMergeImpact(userId: string, sourceId: number, targetId: number): Promise<AccountMergeImpact> {
     const { source, target } = await loadMergeAccounts(prisma, userId, sourceId, targetId)
-    const plan = planAccountMerge(source, target, await loadBalanceRows(userId, mergeEntriesWhere(userId, sourceId, targetId)))
+    const entries = await loadBalanceRows(userId, mergeEntriesWhere(userId, sourceId, targetId))
+    const plan = planAccountMerge(source, target, entries, canRecordBalance(target))
     return toMergeImpact(source, target, plan)
 }
 
@@ -1766,7 +1767,7 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND receiptSplitRestore IS NOT NULL FOR UPDATE`
             const { source, target } = await loadMergeAccounts(tx, userId, sourceId, targetId)
             const entries = await loadBalanceRows(userId, mergeEntriesWhere(userId, sourceId, targetId), tx)
-            const plan = planAccountMerge(source, target, entries)
+            const plan = planAccountMerge(source, target, entries, canRecordBalance(target))
 
             const deleteIds: number[] = []
             for (const entry of entries) {
@@ -1818,11 +1819,14 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             // 結合元に紐付いていたクレジットカードは結合先へ付け替える（消すと黙ってカード情報が失われる。#1586）
             await tx.creditCard.updateMany({ where: { userId, accountId: sourceId }, data: { accountId: targetId } })
             await tx.ledgerAccount.updateMany({ where: { id: targetId, userId }, data: { openingBalance: plan.newOpeningBalance } })
-            // 残高の記録（#2077）は、2口座の残高を足した記録に作り直す。入力方法は結合先の記録を優先して引き継ぐ
-            const sourceOf = new Map([...source.balanceRecords, ...target.balanceRecords].map((r) => [r.date, r.source]))
+            // 残高の記録（#2077）は、2口座の残高を足した記録に作り直す。入力方法・控えたZaimの残高・保存時刻は結合先の記録を優先して引き継ぐ
+            const previous = new Map([...source.balanceRecords, ...target.balanceRecords].map((r) => [r.date, r]))
             await tx.ledgerBalanceRecord.deleteMany({ where: { userId, accountId: { in: [sourceId, targetId] } } })
             await tx.ledgerBalanceRecord.createMany({
-                data: plan.records.map((r) => ({ userId, accountId: targetId, date: r.date, balance: r.balance, source: sourceOf.get(r.date) })),
+                data: plan.records.map((r) => {
+                    const prev = previous.get(r.date)
+                    return { userId, accountId: targetId, date: r.date, balance: r.balance, source: prev?.source, zaimAmount: prev?.zaimAmount, updatedAt: prev?.updatedAt }
+                }),
             })
             // 結合元を消す前に、結合元を指す取引が1件も残っていないことを確かめる（残っていたら全体を取り消す）
             const [{ remaining }] = await tx.$queryRaw<{ remaining: bigint | number }[]>`
@@ -1926,7 +1930,9 @@ export async function reconcileAccountBalances(
             if (current === target) return "差がありません"
             if (account.balanceRecords.length > 0) {
                 if (account.openingDate && date < account.openingDate) return "初期残高の基準日が今日より後です"
-                await upsertBalanceRecordInTx(tx, userId, { accountId, date, balance: target, source: "MANUAL", zaimAmount: null })
+                // 記録より後（`date` より先）の日付の取引は記録の上に積まれるので、その分を引いて全期間の残高を target にする（#2082）
+                const later = current - computeBalance(account, entries, date)
+                await upsertBalanceRecordInTx(tx, userId, { accountId, date, balance: target - later, source: "MANUAL", zaimAmount: null })
                 return null
             }
             if (mode === "opening") {

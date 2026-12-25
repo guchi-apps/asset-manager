@@ -586,6 +586,12 @@ export async function previewBalanceRecordsAction(
     }
 }
 
+/** 画像の読み取り（`readBalanceImageAction`）を使えるか。画面のボタンの出し分けに使う */
+export async function canReadBalanceImageAction(): Promise<boolean> {
+    const user = await getCurrentUser()
+    return !!user && isZaimAllowedEmail(user.email)
+}
+
 /** 銀行・カードなどの画面の画像から残高を読み取る。画像も読み取り結果も保存しない。AIの料金がかかるのでレシートと同じく管理者だけ */
 export async function readBalanceImageAction(formData: FormData): Promise<{ success: true; data: ReadBalances } | { success: false; error: string }> {
     try {

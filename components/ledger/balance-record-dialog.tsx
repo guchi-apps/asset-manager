@@ -10,7 +10,7 @@ import { CurrencyInput } from "@/components/ui/currency-input"
 import { DateField } from "@/components/ui/date-field"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { previewBalanceRecordsAction, readBalanceCsvAction, readBalanceImageAction, saveBalanceRecordsAction } from "@/app/actions/ledger"
+import { canReadBalanceImageAction, previewBalanceRecordsAction, readBalanceCsvAction, readBalanceImageAction, saveBalanceRecordsAction } from "@/app/actions/ledger"
 import { formatDate, formatYen } from "@/components/ledger/format"
 import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
@@ -73,8 +73,8 @@ export function BalanceRecordDialog({
     accounts: LedgerAccountView[]
     initialAccountId?: number | null
     today: string
-    /** 読み込み済みのZaimの残高。無ければこのダイアログで読む */
-    external?: ReadonlyMap<number, ExternalBalance>
+    /** 呼び出し側が読んでいるZaimの残高（読み込みの状況も）。無ければこのダイアログで読む */
+    external?: { balances: ReadonlyMap<number, ExternalBalance>; loading: boolean; error: string | null }
     edit?: BalanceRecordView | null
     onClose: () => void
     onSaved: () => void
@@ -86,7 +86,16 @@ export function BalanceRecordDialog({
     const [saving, setSaving] = React.useState(false)
     const [preview, setPreview] = React.useState<{ data: BalanceRecordPreview[]; error: string | null }>({ data: [], error: null })
     const loaded = useExternalBalances("", open && !external)
-    const zaim: ReadonlyMap<number, ExternalBalance> = external ?? loaded.balances
+    const zaimSource = external ?? loaded
+    const zaim: ReadonlyMap<number, ExternalBalance> = zaimSource.balances
+    // 画像の読み取りはサーバー側で管理者に限られるので、使えない人にはボタンを出さない
+    const [canReadImage, setCanReadImage] = React.useState(false)
+    React.useEffect(() => {
+        if (!open) return
+        canReadBalanceImageAction()
+            .then(setCanReadImage)
+            .catch(() => setCanReadImage(false))
+    }, [open])
     const imageRef = React.useRef<HTMLInputElement>(null)
     const csvRef = React.useRef<HTMLInputElement>(null)
     // 閉じたあとに終わった読み取りの結果を、次に開いた画面へ入れないための番号
@@ -116,6 +125,9 @@ export function BalanceRecordDialog({
     const isPicked = (group: Group, row: Row) => row.checked && row.balance !== "" && !isTooEarly(group, row)
     const picked = groups.flatMap((g) => g.rows.filter((r) => isPicked(g, r)).map((row) => ({ group: g, row })))
     const missingAccount = picked.some(({ group }) => group.accountId === null)
+    // Zaimの残高が出る可能性のある口座（明細が届く口座）を選んでいるか
+    const pickedFeed = picked.some(({ group }) => group.accountId !== null && accountById.get(group.accountId)?.hasStatementFeed)
+    const zaimPending = pickedFeed && zaimSource.loading
     const needsHold = picked.some(({ group }) => {
         const ext = group.accountId === null ? undefined : zaim.get(group.accountId)
         return ext !== undefined && ext.lastUpdatedAt === null
@@ -123,7 +135,8 @@ export function BalanceRecordDialog({
     const records = picked.flatMap(({ group, row }): BalanceRecordInput[] => {
         if (group.accountId === null || row.date === "") return []
         const ext = zaim.get(group.accountId)
-        const zaimAmount = holdZaim && ext && ext.lastUpdatedAt === null ? ext.amount : null
+        // Zaimの残高が分からないまま記録を直すときは、控えてある値を消さない
+        const zaimAmount = !holdZaim ? null : !ext ? (edit?.zaimAmount ?? null) : ext.lastUpdatedAt === null ? ext.amount : null
         return [{ accountId: group.accountId, date: row.date, balance: row.balance, source: group.source, zaimAmount }]
     })
 
@@ -227,7 +240,7 @@ export function BalanceRecordDialog({
     }
 
     const previewByAccount = new Map(preview.data.map((p) => [p.accountId, p]))
-    const canSave = records.length > 0 && records.length === picked.length && !preview.error && reading === null
+    const canSave = records.length > 0 && records.length === picked.length && !preview.error && reading === null && !zaimPending
 
     return (
         <Dialog open={open} onOpenChange={(next) => !next && !saving && onClose()}>
@@ -243,10 +256,12 @@ export function BalanceRecordDialog({
                         <div className="flex flex-wrap gap-2">
                             <input ref={imageRef} type="file" accept="image/*" className="hidden" tabIndex={-1} aria-hidden onChange={pickFile("image")} />
                             <input ref={csvRef} type="file" accept=".csv,text/csv" className="hidden" tabIndex={-1} aria-hidden onChange={pickFile("csv")} />
-                            <Button type="button" size="sm" variant="outline" disabled={reading !== null || saving} onClick={() => imageRef.current?.click()}>
-                                {reading === "image" ? <Loader2 className="animate-spin" /> : <ImageUp />}
-                                画像から
-                            </Button>
+                            {canReadImage && (
+                                <Button type="button" size="sm" variant="outline" disabled={reading !== null || saving} onClick={() => imageRef.current?.click()}>
+                                    {reading === "image" ? <Loader2 className="animate-spin" /> : <ImageUp />}
+                                    画像から
+                                </Button>
+                            )}
                             <Button type="button" size="sm" variant="outline" disabled={reading !== null || saving} onClick={() => csvRef.current?.click()}>
                                 {reading === "csv" ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
                                 CSVから
@@ -366,6 +381,13 @@ export function BalanceRecordDialog({
                         )
                     })}
                     {needsHold && <ZaimHoldField checked={holdZaim} onCheckedChange={setHoldZaim} />}
+                    <p role="status" className="text-xs text-muted-foreground empty:hidden">
+                        {zaimPending
+                            ? "Zaimの残高を確認しています…"
+                            : pickedFeed && zaimSource.error
+                              ? "Zaimの残高を読めなかったため、「Zaimが更新されるまで使う」は変更できません"
+                              : null}
+                    </p>
                     <p role="alert" className="text-sm text-destructive empty:hidden">
                         {preview.error ?? (missingAccount ? "口座を選んでください" : null)}
                     </p>

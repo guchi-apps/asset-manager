@@ -93,8 +93,26 @@ describe("口座の結合と残高の記録（#2077）", () => {
         assert.equal(computeBalance({ ...target, openingBalance: plan.newOpeningBalance, balanceRecords: plan.records }, after), plan.mergedBalance)
     })
 
+    it("結合先が記録できない口座なら、記録を作らず初期残高で合計を保つ", () => {
+        const plan = planAccountMerge(source, { ...target, balanceRecords: [] }, entries, false)
+        assert.deepEqual(plan.records, [])
+        const after = [entry("2026-11-05", 30, OTHER, null), entry("2026-11-12", 40, null, OTHER), entry("2026-11-22", 50, OTHER, null)]
+        assert.equal(computeBalance({ ...target, openingBalance: plan.newOpeningBalance, balanceRecords: [] }, after), plan.mergedBalance)
+    })
+
     it("記録が無ければ従来どおり初期残高だけで合わせる", () => {
         assert.deepEqual(planAccountMerge({ ...source, balanceRecords: [] }, { ...target, balanceRecords: [] }, entries).records, [])
+    })
+})
+
+describe("片側をまとめた手入力の振替（#2082）", () => {
+    const manual: MatchSides = { kind: "TRANSFER", amount: 500, date: "2026-12-01", fromAccountId: BANK, toAccountId: OTHER, matchedSides: ["EXPENSE"] }
+
+    it("まとめた側の別の明細と、両側を持つ振替の明細は候補にしない。反対側は候補のまま", () => {
+        const base = { amount: 500, date: "2026-12-02" }
+        assert.equal(manualFitsStatement({ ...base, kind: "EXPENSE", fromAccountId: BANK, toAccountId: null }, manual), false)
+        assert.equal(manualFitsStatement({ ...base, kind: "TRANSFER", fromAccountId: BANK, toAccountId: OTHER }, manual), false)
+        assert.equal(manualFitsStatement({ ...base, kind: "INCOME", fromAccountId: null, toAccountId: OTHER }, manual), true)
     })
 })
 
