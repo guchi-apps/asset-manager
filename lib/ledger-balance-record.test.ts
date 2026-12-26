@@ -5,7 +5,7 @@ import { parseCsvDate, readBalanceCsv } from "./balance-csv"
 import { parseBalanceImage, resolveImageDate } from "./balance-image-analysis"
 import { planAccountMerge } from "./ledger-account-merge"
 import { computeBalance, computeBalanceSeries, type BalanceEntry } from "./ledger-balance"
-import { dayEndBalances, parseBalanceRecords } from "./ledger-balance-record"
+import { dayEndBalances, mergeReadRows, parseBalanceRecords } from "./ledger-balance-record"
 import { cardWithdrawals } from "./ledger-card-withdrawal"
 import { adjustsByRecord, canRecordBalance, prefersBalanceRecord } from "./ledger-external-balance"
 import { manualFitsStatement, manualMergeMode, pickUncountedStatements, type MatchSides } from "./ledger-match"
@@ -267,5 +267,19 @@ describe("残高の読み取り（#2077）", () => {
         for (const bad of [[], [ok, ok], [{ ...ok, date: "2026-12-11" }], [{ ...ok, balance: "" }], [{ ...ok, accountId: 0 }]]) {
             assert.equal(parseBalanceRecords(bad, "2026-12-10").ok, false)
         }
+    })
+})
+
+describe("複数の画像の読み取り結果をまとめる", () => {
+    const row = (date: string, balance: string) => ({ date, balance, checked: true })
+
+    it("同じ日付・金額は1行にし、日付の新しい順に並べる", () => {
+        const merged = mergeReadRows([row("2026-12-10", "100")], [row("2026-12-11", "200"), row("2026-12-10", "100")])
+        assert.deepEqual(merged, [row("2026-12-11", "200"), row("2026-12-10", "100")])
+    })
+
+    it("同じ日付で金額が違う行は、チェックを外して残す", () => {
+        const merged = mergeReadRows([row("2026-12-10", "100")], [row("2026-12-10", "300")])
+        assert.deepEqual(merged, [row("2026-12-10", "100"), { ...row("2026-12-10", "300"), checked: false }])
     })
 })

@@ -14,7 +14,7 @@ import { canReadBalanceImageAction, previewBalanceRecordsAction, readBalanceCsvA
 import { formatDate, formatYen } from "@/components/ledger/format"
 import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
-import type { BalanceRecordInput, BalanceRecordSource, ReadBalances } from "@/lib/ledger-balance-record"
+import { mergeReadRows, type BalanceRecordInput, type BalanceRecordSource, type ReadBalances } from "@/lib/ledger-balance-record"
 import type { BalanceRecordPreview, BalanceRecordView } from "@/lib/ledger-balance-record-service"
 import { prefersBalanceRecord, type ExternalBalance } from "@/lib/ledger-external-balance"
 import type { LedgerAccountView } from "@/lib/ledger-service"
@@ -81,6 +81,8 @@ export function BalanceRecordDialog({
 }) {
     const [groups, setGroups] = React.useState<Group[]>([])
     const [reading, setReading] = React.useState<"image" | "csv" | null>(null)
+    /** 画像を複数枚読むときの、いま何枚目か */
+    const [progress, setProgress] = React.useState<{ current: number; total: number } | null>(null)
     const [notes, setNotes] = React.useState<string[]>([])
     const [holdZaim, setHoldZaim] = React.useState(true)
     const [saving, setSaving] = React.useState(false)
@@ -110,6 +112,7 @@ export function BalanceRecordDialog({
         setGroups([newGroup(only ?? initialAccountId, [edit ? newRow(edit.date, String(edit.balance)) : newRow(today)], edit?.source)])
         setNotes([])
         setReading(null)
+        setProgress(null)
         setHoldZaim(edit ? edit.zaimAmount !== null : true)
         setPreview({ data: [], error: null })
         // 開いている間に accounts が変わっても、入力中の値を巻き戻さない
@@ -170,53 +173,59 @@ export function BalanceRecordDialog({
     const removeRow = (group: Group, key: number) =>
         setGroups((prev) => prev.map((g) => (g.key === group.key ? { ...g, rows: g.rows.filter((r) => r.key !== key) } : g)).filter((g) => g.rows.length > 0))
 
-    const applyRead = (source: "IMAGE" | "CSV", fileName: string, data: ReadBalances) => {
+    /** `chosen` は、読み取る前に何も入れていない欄で選んであった口座 */
+    const applyRead = (source: "IMAGE" | "CSV", fileName: string, data: ReadBalances, chosen: number | null) => {
         const count = data.groups.reduce((sum, g) => sum + g.rows.length, 0)
         if (count === 0) {
-            toast.error("使える残高がありませんでした")
+            toast.error(`${fileName} に使える残高がありませんでした`)
             return
         }
         setGroups((prev) => {
-            // CSVには口座名が無いので、まだ何も入れていない欄で選んである口座を引き継ぐ
-            const chosen = prev.find((g) => isEmpty(g) && g.accountId !== null)?.accountId ?? null
-            const added = data.groups
-                .filter((g) => g.rows.length > 0)
-                .map((g) =>
-                    newGroup(
-                        only ?? g.accountId ?? (data.groups.length === 1 ? chosen : null),
-                        [...g.rows].reverse().map((r) => newRow(r.date, String(r.balance))),
-                        source,
-                        g.label || fileName
-                    )
-                )
-            return [...prev.filter((g) => !isEmpty(g)), ...added]
+            const next = prev.filter((g) => !isEmpty(g))
+            for (const g of data.groups) {
+                if (g.rows.length === 0) continue
+                // CSVには口座名が無いので、選んであった口座を引き継ぐ
+                const accountId = only ?? g.accountId ?? (data.groups.length === 1 ? chosen : null)
+                const rows = [...g.rows].reverse().map((r) => newRow(r.date, String(r.balance)))
+                // 同じ口座を写した画像が続くときは、1つの欄にまとめる
+                const index = accountId === null ? -1 : next.findIndex((n) => n.accountId === accountId && n.source === source)
+                if (index < 0) next.push(newGroup(accountId, rows, source, g.label || fileName))
+                else next[index] = { ...next[index], rows: mergeReadRows(next[index].rows, rows) }
+            }
+            return next
         })
         const skipped = data.skipped > 0 ? `（${data.skipped}行は日付か残高を読めず、使っていません）` : ""
         setNotes((prev) => [...prev, `${fileName} から ${count}件の残高を読み取りました${skipped}`])
     }
 
-    const readFile = async (kind: "image" | "csv", file: File) => {
+    const readFiles = async (kind: "image" | "csv", files: File[]) => {
         const current = session.current
+        const chosen = groups.find((g) => isEmpty(g) && g.accountId !== null)?.accountId ?? null
         setReading(kind)
-        try {
-            const form = new FormData()
-            form.append(kind === "image" ? "image" : "file", kind === "image" ? await shrinkImage(file) : file)
-            const result = await (kind === "image" ? readBalanceImageAction(form) : readBalanceCsvAction(form))
-            if (current !== session.current) return
-            if (!result.success) toast.error(result.error)
-            else applyRead(kind === "image" ? "IMAGE" : "CSV", file.name, result.data)
-        } catch {
-            if (current === session.current) toast.error("ファイルを読み取れませんでした")
-        } finally {
-            if (current === session.current) setReading(null)
+        // 1枚ずつ順に読む。途中の1枚が失敗しても、残りは続ける
+        for (const [index, file] of files.entries()) {
+            if (files.length > 1) setProgress({ current: index + 1, total: files.length })
+            try {
+                const form = new FormData()
+                form.append(kind === "image" ? "image" : "file", kind === "image" ? await shrinkImage(file) : file)
+                const result = await (kind === "image" ? readBalanceImageAction(form) : readBalanceCsvAction(form))
+                if (current !== session.current) return
+                if (!result.success) toast.error(`${file.name}: ${result.error}`)
+                else applyRead(kind === "image" ? "IMAGE" : "CSV", file.name, result.data, chosen)
+            } catch {
+                if (current !== session.current) return
+                toast.error(`${file.name} を読み取れませんでした`)
+            }
         }
+        setReading(null)
+        setProgress(null)
     }
 
     const pickFile = (kind: "image" | "csv") => (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0]
+        const files = Array.from(event.target.files ?? [])
         // 同じファイルを続けて選べるようにする
         event.target.value = ""
-        if (file) void readFile(kind, file)
+        if (files.length > 0) void readFiles(kind, files)
     }
 
     const submit = async (event: React.FormEvent) => {
@@ -254,7 +263,7 @@ export function BalanceRecordDialog({
                 <form className="flex min-w-0 flex-col gap-4" onSubmit={submit}>
                     {!edit && (
                         <div className="flex flex-wrap gap-2">
-                            <input ref={imageRef} type="file" accept="image/*" className="hidden" tabIndex={-1} aria-hidden onChange={pickFile("image")} />
+                            <input ref={imageRef} type="file" accept="image/*" multiple className="hidden" tabIndex={-1} aria-hidden onChange={pickFile("image")} />
                             <input ref={csvRef} type="file" accept=".csv,text/csv" className="hidden" tabIndex={-1} aria-hidden onChange={pickFile("csv")} />
                             {canReadImage && (
                                 <Button type="button" size="sm" variant="outline" disabled={reading !== null || saving} onClick={() => imageRef.current?.click()}>
@@ -281,7 +290,11 @@ export function BalanceRecordDialog({
                         </div>
                     )}
                     <div role="status" className="flex flex-col gap-1 text-xs text-muted-foreground empty:hidden">
-                        {reading === "image" && <p>画像を読み取っています。数十秒かかることがあります。</p>}
+                        {reading === "image" && (
+                            <p>
+                                画像を読み取っています{progress && `（${progress.current}/${progress.total}枚目）`}。1枚に数十秒かかることがあります。
+                            </p>
+                        )}
                         {notes.map((note, i) => (
                             <p key={i} className="break-words">
                                 {note}
@@ -319,9 +332,10 @@ export function BalanceRecordDialog({
                                 {visible.map((row) => {
                                     const tooEarly = isTooEarly(group, row)
                                     const replaced = impact?.replaces.find((r) => r.date === row.date)
+                                    const conflicting = group.rows.some((r) => r.key !== row.key && r.date !== "" && r.date === row.date)
                                     return (
                                         <div key={row.key} className="flex min-w-0 flex-col gap-1">
-                                            <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
+                                            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto]">
                                                 <Checkbox
                                                     checked={row.checked && !tooEarly}
                                                     disabled={tooEarly || edit !== null}
@@ -329,7 +343,9 @@ export function BalanceRecordDialog({
                                                     aria-label={`${row.date ? formatDate(row.date) : "日付なし"}の残高を記録する`}
                                                 />
                                                 <DateField value={row.date} max={today} onChange={(date) => updateRow(group, row.key, { date })} required />
+                                                {/* スマホの幅では日付が切れるので、残高は日付の下の段に置く */}
                                                 <CurrencyInput
+                                                    className="col-start-2 row-start-2 sm:col-start-auto sm:row-start-auto"
                                                     allowNegative
                                                     value={row.balance}
                                                     onChange={(balance) => updateRow(group, row.key, { balance })}
@@ -340,7 +356,7 @@ export function BalanceRecordDialog({
                                                     type="button"
                                                     size="icon"
                                                     variant="ghost"
-                                                    className="size-8"
+                                                    className="col-start-3 row-start-1 size-8 sm:col-start-auto sm:row-start-auto"
                                                     aria-label="この行を外す"
                                                     disabled={edit !== null || (groups.length === 1 && group.rows.length === 1)}
                                                     onClick={() => removeRow(group, row.key)}
@@ -348,13 +364,22 @@ export function BalanceRecordDialog({
                                                     <Trash2 />
                                                 </Button>
                                             </div>
+                                            {conflicting && (
+                                                <span className="text-xs text-amber-700 dark:text-amber-400">
+                                                    同じ日付で金額の違う行があります。その日の最後の残高を1つだけ選んでください
+                                                </span>
+                                            )}
                                             {tooEarly && (
                                                 <span className="text-xs text-amber-700 dark:text-amber-400">
                                                     初期残高の基準日（{formatDate(account?.openingDate ?? "")}）より前は記録できません
                                                 </span>
                                             )}
                                             {replaced && !tooEarly && (
-                                                <span className="text-xs text-muted-foreground">この日の記録 {formatYen(replaced.balance)} を置き換えます</span>
+                                                <span className="text-xs text-muted-foreground">
+                                                    {String(replaced.balance) === row.balance
+                                                        ? "この日は同じ金額で記録済みです"
+                                                        : `この日の記録 ${formatYen(replaced.balance)} を置き換えます`}
+                                                </span>
                                             )}
                                         </div>
                                     )
