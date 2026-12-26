@@ -5,7 +5,7 @@ import { parseCsvDate, readBalanceCsv } from "./balance-csv"
 import { parseBalanceImage, resolveImageDate } from "./balance-image-analysis"
 import { planAccountMerge } from "./ledger-account-merge"
 import { computeBalance, computeBalanceSeries, type BalanceEntry } from "./ledger-balance"
-import { dayEndBalances, parseBalanceRecords } from "./ledger-balance-record"
+import { dayEndBalances, mergeReadRows, parseBalanceRecords } from "./ledger-balance-record"
 import { cardWithdrawals } from "./ledger-card-withdrawal"
 import { adjustsByRecord, canRecordBalance, prefersBalanceRecord } from "./ledger-external-balance"
 import { manualFitsStatement, manualMergeMode, pickUncountedStatements, type MatchSides } from "./ledger-match"
@@ -93,8 +93,26 @@ describe("口座の結合と残高の記録（#2077）", () => {
         assert.equal(computeBalance({ ...target, openingBalance: plan.newOpeningBalance, balanceRecords: plan.records }, after), plan.mergedBalance)
     })
 
+    it("結合先が記録できない口座なら、記録を作らず初期残高で合計を保つ", () => {
+        const plan = planAccountMerge(source, { ...target, balanceRecords: [] }, entries, false)
+        assert.deepEqual(plan.records, [])
+        const after = [entry("2026-11-05", 30, OTHER, null), entry("2026-11-12", 40, null, OTHER), entry("2026-11-22", 50, OTHER, null)]
+        assert.equal(computeBalance({ ...target, openingBalance: plan.newOpeningBalance, balanceRecords: [] }, after), plan.mergedBalance)
+    })
+
     it("記録が無ければ従来どおり初期残高だけで合わせる", () => {
         assert.deepEqual(planAccountMerge({ ...source, balanceRecords: [] }, { ...target, balanceRecords: [] }, entries).records, [])
+    })
+})
+
+describe("片側をまとめた手入力の振替（#2082）", () => {
+    const manual: MatchSides = { kind: "TRANSFER", amount: 500, date: "2026-12-01", fromAccountId: BANK, toAccountId: OTHER, matchedSides: ["EXPENSE"] }
+
+    it("まとめた側の別の明細と、両側を持つ振替の明細は候補にしない。反対側は候補のまま", () => {
+        const base = { amount: 500, date: "2026-12-02" }
+        assert.equal(manualFitsStatement({ ...base, kind: "EXPENSE", fromAccountId: BANK, toAccountId: null }, manual), false)
+        assert.equal(manualFitsStatement({ ...base, kind: "TRANSFER", fromAccountId: BANK, toAccountId: OTHER }, manual), false)
+        assert.equal(manualFitsStatement({ ...base, kind: "INCOME", fromAccountId: null, toAccountId: OTHER }, manual), true)
     })
 })
 
@@ -232,15 +250,34 @@ describe("残高の読み取り（#2077）", () => {
             rows: [row(BANK, "12-03", -100, 900), row(BANK, "12-03", 200, 1000), row(CARD, null, null, 4000), row(99, null, null, 7, "知らない銀行"), row(BANK, "2099-01-01", null, 1)],
         })
         const result = parseBalanceImage({ text, refused: false }, accounts, "2026-12-10")
+        const entry = (change: number, balance: number, nature: string) => ({
+            date: "2026-12-03", change, balance, description: "", nature, counterAccountId: null, categoryId: null,
+        })
         assert.deepEqual(result, {
             groups: [
-                { accountId: BANK, label: "", rows: [{ date: "2026-12-03", balance: 900 }] },
-                { accountId: CARD, label: "", rows: [{ date: "2026-12-10", balance: -4000 }] },
-                { accountId: null, label: "知らない銀行", rows: [{ date: "2026-12-10", balance: 7 }] },
+                { accountId: BANK, label: "", rows: [{ date: "2026-12-03", balance: 900 }], entries: [entry(-100, 900, "expense"), entry(200, 1000, "income")] },
+                { accountId: CARD, label: "", rows: [{ date: "2026-12-10", balance: -4000 }], entries: [] },
+                { accountId: null, label: "知らない銀行", rows: [{ date: "2026-12-10", balance: 7 }], entries: [] },
             ],
             skipped: 1,
         })
         assert.throws(() => parseBalanceImage({ text: '{"rows":[]}', refused: false }, accounts, "2026-12-10"), /読み取れません/)
+    })
+
+    it("残高の無い明細の行は取引だけを返し、日付の無い行は取引にしない", () => {
+        const accounts = [{ id: CARD, name: "架空カード", kind: "CARD" }]
+        const text = JSON.stringify({
+            rows: [
+                { accountId: CARD, date: "12-05", change: -500, balance: null, description: " 架空商店 ", nature: "expense", counterAccountId: 99, categoryId: 3 },
+                { accountId: CARD, date: null, change: -500, balance: null },
+            ],
+        })
+        const result = parseBalanceImage({ text, refused: false }, accounts, "2026-12-10")
+        assert.equal(result.skipped, 1)
+        assert.deepEqual(result.groups[0].rows, [])
+        assert.deepEqual(result.groups[0].entries, [
+            { date: "2026-12-05", change: -500, balance: null, description: "架空商店", nature: "expense", counterAccountId: null, categoryId: 3 },
+        ])
     })
 
     it("保存する前の検証", () => {
@@ -249,5 +286,19 @@ describe("残高の読み取り（#2077）", () => {
         for (const bad of [[], [ok, ok], [{ ...ok, date: "2026-12-11" }], [{ ...ok, balance: "" }], [{ ...ok, accountId: 0 }]]) {
             assert.equal(parseBalanceRecords(bad, "2026-12-10").ok, false)
         }
+    })
+})
+
+describe("複数の画像の読み取り結果をまとめる", () => {
+    const row = (date: string, balance: string) => ({ date, balance, checked: true })
+
+    it("同じ日付・金額は1行にし、日付の新しい順に並べる", () => {
+        const merged = mergeReadRows([row("2026-12-10", "100")], [row("2026-12-11", "200"), row("2026-12-10", "100")])
+        assert.deepEqual(merged, [row("2026-12-11", "200"), row("2026-12-10", "100")])
+    })
+
+    it("同じ日付で金額が違う行は、チェックを外して残す", () => {
+        const merged = mergeReadRows([row("2026-12-10", "100")], [row("2026-12-10", "300")])
+        assert.deepEqual(merged, [row("2026-12-10", "100"), { ...row("2026-12-10", "300"), checked: false }])
     })
 })

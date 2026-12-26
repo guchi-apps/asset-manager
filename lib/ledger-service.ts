@@ -26,7 +26,7 @@ import {
     type BalanceRow,
     type WithBalanceRecords,
 } from "@/lib/ledger-balance-record-service"
-import { adjustsByRecord, type LatestBalanceRecord, type ReconcileMode } from "@/lib/ledger-external-balance"
+import { adjustsByRecord, canRecordBalance, type LatestBalanceRecord, type ReconcileMode } from "@/lib/ledger-external-balance"
 import {
     collectAccountHoldings,
     expandToLeaves,
@@ -1008,7 +1008,7 @@ async function resolvePaymentAccounts(userId: string, input: ParsedEntry): Promi
 
 /* ───────────── 取引 ───────────── */
 
-async function assertCategoriesUsable(userId: string, kind: ParsedEntry["kind"], lines: ParsedEntry["lines"]): Promise<void> {
+export async function assertCategoriesUsable(userId: string, kind: ParsedEntry["kind"], lines: ParsedEntry["lines"]): Promise<void> {
     const wanted = [...new Set(lines.map((l) => l.categoryId).filter((id): id is number => id != null))]
     if (wanted.length === 0) return
     const rows = await prisma.ledgerCategory.findMany({
@@ -1038,37 +1038,42 @@ export async function createEntry(userId: string, parsed: ParsedEntry): Promise<
     const input = await resolvePaymentAccounts(userId, parsed)
     return prisma.$transaction(async (tx) => {
         await lockAccountsForWrite(tx, userId, [input.fromAccountId, input.toAccountId, ...input.payments.map((p) => p.accountId)])
-        await assertRefundSource(tx, userId, input.refundOfEntryId, null)
-        await assertPointEarningAccounts(tx, userId, input.pointEarnings)
-        const entry = await tx.ledgerEntry.create({
-            data: {
-                userId,
-                kind: input.kind,
-                status: input.status,
-                date: input.date,
-                time: input.time,
-                amount: input.amount,
-                fromAccountId: input.fromAccountId,
-                toAccountId: input.toAccountId,
-                place: input.place,
-                memo: input.memo,
-                excludeFromTotals: input.excludeFromTotals,
-                special: input.special,
-                spreadMonths: input.spreadMonths,
-                spreadInterval: input.spreadInterval,
-                refundOfEntryId: input.refundOfEntryId,
-                counterparty: input.counterparty,
-                ...rewardOverrideData(input),
-                ...pointRateData(input),
-                origin: "MANUAL",
-                lines: { create: lineRows(input.lines) },
-                advances: { create: advanceRows(userId, input.advances) },
-                payments: { create: paymentRows(userId, input.payments) },
-                ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings) } } : {}),
-            },
-        })
-        return entry.id
+        return createEntryInTx(tx, userId, input)
     })
+}
+
+/** 取引1件を作る本体。カテゴリの確認と口座のロックは呼び出し側で済ませる */
+export async function createEntryInTx(tx: Prisma.TransactionClient, userId: string, input: ParsedEntry): Promise<number> {
+    await assertRefundSource(tx, userId, input.refundOfEntryId, null)
+    await assertPointEarningAccounts(tx, userId, input.pointEarnings)
+    const entry = await tx.ledgerEntry.create({
+        data: {
+            userId,
+            kind: input.kind,
+            status: input.status,
+            date: input.date,
+            time: input.time,
+            amount: input.amount,
+            fromAccountId: input.fromAccountId,
+            toAccountId: input.toAccountId,
+            place: input.place,
+            memo: input.memo,
+            excludeFromTotals: input.excludeFromTotals,
+            special: input.special,
+            spreadMonths: input.spreadMonths,
+            spreadInterval: input.spreadInterval,
+            refundOfEntryId: input.refundOfEntryId,
+            counterparty: input.counterparty,
+            ...rewardOverrideData(input),
+            ...pointRateData(input),
+            origin: "MANUAL",
+            lines: { create: lineRows(input.lines) },
+            advances: { create: advanceRows(userId, input.advances) },
+            payments: { create: paymentRows(userId, input.payments) },
+            ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings) } } : {}),
+        },
+    })
+    return entry.id
 }
 
 /**
@@ -1693,7 +1698,7 @@ function toMergeImpact(source: { name: string }, target: { name: string }, plan:
     return { sourceName: source.name, targetName: target.name, movedCount, deletedCount, mergedBalance, newOpeningBalance }
 }
 
-const MERGE_ACCOUNT_SELECT = { id: true, name: true, kind: true, openingBalance: true, openingDate: true, pointZaimUnlinkedAt: true } satisfies Prisma.LedgerAccountSelect
+const MERGE_ACCOUNT_SELECT = { id: true, name: true, kind: true, purpose: true, openingBalance: true, openingDate: true, pointZaimUnlinkedAt: true } satisfies Prisma.LedgerAccountSelect
 
 async function loadMergeAccounts(db: Prisma.TransactionClient, userId: string, sourceId: number, targetId: number) {
     if (sourceId === targetId) throw new Error("同じ口座には結合できません")
@@ -1724,7 +1729,8 @@ function mergeEntriesWhere(userId: string, sourceId: number, targetId: number): 
 
 export async function getAccountMergeImpact(userId: string, sourceId: number, targetId: number): Promise<AccountMergeImpact> {
     const { source, target } = await loadMergeAccounts(prisma, userId, sourceId, targetId)
-    const plan = planAccountMerge(source, target, await loadBalanceRows(userId, mergeEntriesWhere(userId, sourceId, targetId)))
+    const entries = await loadBalanceRows(userId, mergeEntriesWhere(userId, sourceId, targetId))
+    const plan = planAccountMerge(source, target, entries, canRecordBalance(target))
     return toMergeImpact(source, target, plan)
 }
 
@@ -1766,7 +1772,7 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             await tx.$queryRaw`SELECT id FROM LedgerEntry WHERE userId = ${userId} AND receiptSplitRestore IS NOT NULL FOR UPDATE`
             const { source, target } = await loadMergeAccounts(tx, userId, sourceId, targetId)
             const entries = await loadBalanceRows(userId, mergeEntriesWhere(userId, sourceId, targetId), tx)
-            const plan = planAccountMerge(source, target, entries)
+            const plan = planAccountMerge(source, target, entries, canRecordBalance(target))
 
             const deleteIds: number[] = []
             for (const entry of entries) {
@@ -1818,11 +1824,14 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             // 結合元に紐付いていたクレジットカードは結合先へ付け替える（消すと黙ってカード情報が失われる。#1586）
             await tx.creditCard.updateMany({ where: { userId, accountId: sourceId }, data: { accountId: targetId } })
             await tx.ledgerAccount.updateMany({ where: { id: targetId, userId }, data: { openingBalance: plan.newOpeningBalance } })
-            // 残高の記録（#2077）は、2口座の残高を足した記録に作り直す。入力方法は結合先の記録を優先して引き継ぐ
-            const sourceOf = new Map([...source.balanceRecords, ...target.balanceRecords].map((r) => [r.date, r.source]))
+            // 残高の記録（#2077）は、2口座の残高を足した記録に作り直す。入力方法・控えたZaimの残高・保存時刻は結合先の記録を優先して引き継ぐ
+            const previous = new Map([...source.balanceRecords, ...target.balanceRecords].map((r) => [r.date, r]))
             await tx.ledgerBalanceRecord.deleteMany({ where: { userId, accountId: { in: [sourceId, targetId] } } })
             await tx.ledgerBalanceRecord.createMany({
-                data: plan.records.map((r) => ({ userId, accountId: targetId, date: r.date, balance: r.balance, source: sourceOf.get(r.date) })),
+                data: plan.records.map((r) => {
+                    const prev = previous.get(r.date)
+                    return { userId, accountId: targetId, date: r.date, balance: r.balance, source: prev?.source, zaimAmount: prev?.zaimAmount, updatedAt: prev?.updatedAt }
+                }),
             })
             // 結合元を消す前に、結合元を指す取引が1件も残っていないことを確かめる（残っていたら全体を取り消す）
             const [{ remaining }] = await tx.$queryRaw<{ remaining: bigint | number }[]>`
@@ -1926,7 +1935,9 @@ export async function reconcileAccountBalances(
             if (current === target) return "差がありません"
             if (account.balanceRecords.length > 0) {
                 if (account.openingDate && date < account.openingDate) return "初期残高の基準日が今日より後です"
-                await upsertBalanceRecordInTx(tx, userId, { accountId, date, balance: target, source: "MANUAL", zaimAmount: null })
+                // 記録より後（`date` より先）の日付の取引は記録の上に積まれるので、その分を引いて全期間の残高を target にする（#2082）
+                const later = current - computeBalance(account, entries, date)
+                await upsertBalanceRecordInTx(tx, userId, { accountId, date, balance: target - later, source: "MANUAL", zaimAmount: null })
                 return null
             }
             if (mode === "opening") {

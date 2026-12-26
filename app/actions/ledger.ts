@@ -16,6 +16,13 @@ import { isLockConflictError, LOCK_CONFLICT_MESSAGE } from "@/lib/db-lock-confli
 import { readBalanceCsv } from "@/lib/balance-csv"
 import { analyzeBalanceImage, BalanceImageError } from "@/lib/balance-image-analysis"
 import { parseBalanceRecords, type BalanceRecordInput, type ReadBalances } from "@/lib/ledger-balance-record"
+import { MAX_STATEMENT_ENTRIES } from "@/lib/ledger-statement-import"
+import {
+    loadCategoryChoicesByKind,
+    loadStatementImportContext,
+    saveStatementImport,
+    type StatementImportContext,
+} from "@/lib/ledger-statement-import-service"
 import {
     deleteBalanceRecord,
     loadRecordableAccountChoices,
@@ -586,7 +593,47 @@ export async function previewBalanceRecordsAction(
     }
 }
 
-/** 銀行・カードなどの画面の画像から残高を読み取る。画像も読み取り結果も保存しない。AIの料金がかかるのでレシートと同じく管理者だけ */
+/** 明細から読んだ取引の確認に使う、相手の口座・カテゴリ・近い日付の取引 */
+export async function getStatementImportContextAction(
+    from: string,
+    to: string
+): Promise<{ success: true; data: StatementImportContext } | { success: false; error: string }> {
+    try {
+        const userId = await getCurrentUserId()
+        if (!userId) return { success: false, error: "ログインが必要です" }
+        if (!isValidIsoDate(from) || !isValidIsoDate(to)) return { success: false, error: "日付が正しくありません" }
+        return { success: true, data: await loadStatementImportContext(userId, from, to) }
+    } catch (error) {
+        console.error("[ledger:getStatementImportContext]", error)
+        return { success: false, error: "登録済みの取引を読めませんでした" }
+    }
+}
+
+/** 明細の画像から読んだ取引を、残高の記録と一緒に登録する（#2084）。取引は手入力と同じ扱い */
+export async function saveStatementImportAction(records: BalanceRecordInput[], entries: EntryInput[]): Promise<LedgerActionResult> {
+    return run("saveStatementImport", async (userId) => {
+        if (!Array.isArray(entries) || entries.length === 0) throw new Error("登録する取引を選んでください")
+        if (entries.length > MAX_STATEMENT_ENTRIES) throw new Error(`一度に登録できる取引は${MAX_STATEMENT_ENTRIES}件までです`)
+        const today = getCalendarDayKey(new Date())
+        const parsedRecords = Array.isArray(records) && records.length === 0 ? [] : unwrap(parseBalanceRecords(records, today))
+        const parsedEntries = entries.map((input) => {
+            // 画面の値をそのまま通さず、この経路で作れる形だけにする
+            const entry = unwrap(parseEntryInput({ ...input, status: "CONFIRMED", payments: undefined, advances: undefined, counterparty: undefined }))
+            if (entry.date > today) throw new Error("先の日付の取引は登録できません")
+            return entry
+        })
+        await saveStatementImport(userId, parsedRecords, parsedEntries)
+        revalidateUserDashboard(userId)
+    })
+}
+
+/** 画像の読み取り（`readBalanceImageAction`）を使えるか。画面のボタンの出し分けに使う */
+export async function canReadBalanceImageAction(): Promise<boolean> {
+    const user = await getCurrentUser()
+    return !!user && isZaimAllowedEmail(user.email)
+}
+
+/** 銀行・カードなどの画面の画像から残高と明細を読み取る。画像も読み取り結果も保存しない。AIの料金がかかるのでレシートと同じく管理者だけ */
 export async function readBalanceImageAction(formData: FormData): Promise<{ success: true; data: ReadBalances } | { success: false; error: string }> {
     try {
         const user = await getCurrentUser()
@@ -600,7 +647,9 @@ export async function readBalanceImageAction(formData: FormData): Promise<{ succ
         const accounts = await loadRecordableAccountChoices(user.id)
         if (accounts.length === 0) return { success: false, error: "残高を記録できる口座がありません" }
         const base64 = Buffer.from(await file.arrayBuffer()).toString("base64")
-        const data = await analyzeBalanceImage({ base64, mimeType: file.type, accounts, today: getCalendarDayKey(new Date()) })
+        const choices = await loadCategoryChoicesByKind(user.id)
+        const categories = (["EXPENSE", "INCOME"] as const).flatMap((kind) => choices[kind].map((c) => ({ ...c, kind })))
+        const data = await analyzeBalanceImage({ base64, mimeType: file.type, accounts, categories, today: getCalendarDayKey(new Date()) })
         return { success: true, data }
     } catch (error) {
         console.error("[ledger:readBalanceImage]", error)

@@ -63,6 +63,7 @@ async function computeCardWithdrawals(userId: string, horizonDays = WITHDRAWAL_H
             name: true,
             shortName: true,
             kind: true,
+            purpose: true,
             openingBalance: true,
             openingDate: true,
             closingDay: true,

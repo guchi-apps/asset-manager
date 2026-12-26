@@ -65,10 +65,13 @@ export async function loadBalanceRecords(userId: string, accountIds?: readonly n
 
 export type WithBalanceRecords<T> = T & { balanceRecords: BalanceRecordView[] }
 
-/** 口座の行に残高の記録を付ける（`computeBalance` などがそのまま受け取れる形） */
-export async function withBalanceRecords<T extends { id: number }>(userId: string, accounts: readonly T[], db: Db = prisma): Promise<WithBalanceRecords<T>[]> {
+/**
+ * 口座の行に残高の記録を付ける（`computeBalance` などがそのまま受け取れる形）。
+ * 記録したあとで証券・投資やポイントへ変えた口座の記録は、消さずに残して使わない（戻せばまた使う。#2082）。
+ */
+export async function withBalanceRecords<T extends { id: number; kind: string; purpose: string | null }>(userId: string, accounts: readonly T[], db: Db = prisma): Promise<WithBalanceRecords<T>[]> {
     const records = await loadBalanceRecords(userId, accounts.map((a) => a.id), db)
-    return accounts.map((a) => ({ ...a, balanceRecords: records.get(a.id) ?? [] }))
+    return accounts.map((a) => ({ ...a, balanceRecords: canRecordBalance(a) ? (records.get(a.id) ?? []) : [] }))
 }
 
 /** 計算に使っている最も新しい記録。無ければ null */
@@ -89,7 +92,7 @@ export async function upsertBalanceRecordInTx(tx: Db, userId: string, record: Pa
     })
 }
 
-async function loadRecordableAccounts(db: Db, userId: string, records: readonly ParsedBalanceRecord[]) {
+export async function loadRecordableAccounts(db: Db, userId: string, records: readonly ParsedBalanceRecord[]) {
     const accounts = await db.ledgerAccount.findMany({
         where: { userId, id: { in: [...new Set(records.map((r) => r.accountId))] } },
         select: { id: true, name: true, kind: true, purpose: true, openingBalance: true, openingDate: true },

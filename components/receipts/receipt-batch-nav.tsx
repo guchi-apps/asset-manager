@@ -47,7 +47,7 @@ export function ReceiptBatchNav({ receiptId }: { receiptId: number }) {
             <span className="font-semibold whitespace-nowrap">
                 取り込んだレシート {index + 1}/{items.length}
             </span>
-            <ol className="flex min-w-0 flex-1 flex-wrap gap-1">
+            <ol className="order-last flex min-w-0 basis-full flex-wrap gap-1 sm:order-none sm:flex-1 sm:basis-0">
                 {items.map((item, i) => {
                     const phase = batchPhase(item)
                     const current = item.id === receiptId
@@ -68,12 +68,12 @@ export function ReceiptBatchNav({ receiptId }: { receiptId: number }) {
                     )
                 })}
             </ol>
-            <span className="flex gap-1">
-                <Button variant="outline" size="xs" asChild={Boolean(prev)} disabled={!prev}>
-                    {prev ? <Link href={buildReceiptDetailPath(prev.id, null)}><ChevronLeft />前へ</Link> : <span><ChevronLeft />前へ</span>}
+            <span className="ml-auto flex gap-1">
+                <Button variant="outline" size="sm" asChild={Boolean(prev)} disabled={!prev}>
+                    {prev ? <Link href={buildReceiptDetailPath(prev.id, null)}><ChevronLeft />前へ</Link> : <><ChevronLeft />前へ</>}
                 </Button>
-                <Button variant="outline" size="xs" asChild={Boolean(next)} disabled={!next}>
-                    {next ? <Link href={buildReceiptDetailPath(next.id, null)}>次へ<ChevronRight /></Link> : <span>次へ<ChevronRight /></span>}
+                <Button variant="outline" size="sm" asChild={Boolean(next)} disabled={!next}>
+                    {next ? <Link href={buildReceiptDetailPath(next.id, null)}>次へ<ChevronRight /></Link> : <>次へ<ChevronRight /></>}
                 </Button>
             </span>
         </nav>

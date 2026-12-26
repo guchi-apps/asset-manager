@@ -63,7 +63,9 @@ function dayBefore(day: string): string {
 export function planAccountMerge(
     source: BalanceAccount,
     target: BalanceAccount,
-    entries: readonly BalanceEntry[]
+    entries: readonly BalanceEntry[],
+    /** 結合先が残高を記録できない口座なら false。記録を作らず、初期残高だけで合わせる（#2082） */
+    keepRecords = true
 ): MergePlan {
     const touches = (e: BalanceEntry, id: number) =>
         e.fromAccountId === id || e.toAccountId === id || (e.payments ?? []).some((p) => p.accountId === id)
@@ -91,7 +93,8 @@ export function planAccountMerge(
     const base = { ...target, openingBalance: 0, balanceRecords: [] }
     const sumOn = (day: string) => computeBalance(source, sourceEntries, day) + computeBalance(target, targetEntries, day)
     // 結合先の基準日より前の記録は、結合したあとの計算で使われない（`computeBalance`）ので作らない
-    const days = [...new Set([...(source.balanceRecords ?? []), ...(target.balanceRecords ?? [])].map((r) => r.date))]
+    const recorded = keepRecords ? [...(source.balanceRecords ?? []), ...(target.balanceRecords ?? [])] : []
+    const days = [...new Set(recorded.map((r) => r.date))]
         .filter((day) => !target.openingDate || day >= target.openingDate)
         .sort()
     if (days.length === 0) {

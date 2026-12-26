@@ -3,6 +3,7 @@
  * 計算は `lib/ledger-balance.ts`、DBは `lib/ledger-balance-record-service.ts`、経緯は `docs/ledger-balance-record.md`。
  */
 import { isValidIsoDate, parseYen } from "@/lib/ledger-input"
+import type { ReadStatementRow } from "@/lib/ledger-statement-import"
 
 export type BalanceRecordSource = "MANUAL" | "IMAGE" | "CSV"
 
@@ -99,10 +100,34 @@ export interface ReadBalanceGroup {
     /** 画像に書かれていた口座名。CSVならファイル名 */
     label: string
     rows: DayBalance[]
+    /** 画像から読んだ取引（#2084）。CSVには無い */
+    entries?: ReadStatementRow[]
 }
 
 export interface ReadBalances {
     groups: ReadBalanceGroup[]
     /** 日付が先・読めないなどで使わなかった行数 */
     skipped: number
+}
+
+/** 画面で確かめている、読み取った残高1行 */
+export interface DraftBalanceRow {
+    date: string
+    balance: string
+    checked: boolean
+}
+
+/**
+ * 同じ口座を写した複数の画像の読み取り結果を1つにまとめる。結果は日付の新しい順。
+ * 日付と金額が同じ行は捨てる。日付が同じで金額が違う行は、どちらが1日の最後か画像からは決められないので、
+ * チェックを外して残し、画面で選んでもらう。
+ */
+export function mergeReadRows<T extends DraftBalanceRow>(existing: readonly T[], added: readonly T[]): T[] {
+    const merged = [...existing]
+    for (const row of added) {
+        const sameDay = merged.filter((r) => r.date === row.date)
+        if (sameDay.some((r) => r.balance === row.balance)) continue
+        merged.push(sameDay.length > 0 ? { ...row, checked: false } : row)
+    }
+    return merged.sort((a, b) => b.date.localeCompare(a.date))
 }
