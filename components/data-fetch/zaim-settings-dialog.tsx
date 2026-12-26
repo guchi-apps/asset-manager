@@ -31,6 +31,7 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { ZaimKindBadges } from "./zaim-kind-badge"
 import { getCategories, updateValuationSettingsAction } from "@/app/actions/categories"
 import { testZaimFetchAction } from "@/app/actions/zaim"
 
@@ -192,6 +193,7 @@ export function ZaimSettingsDialog({
                     <DialogDescription>
                         自動取得の対象と、カテゴリごとのZaim表示名を設定します。
                         Zaim表示名を設定した項目のみ自動取得の対象になります。
+                        口座の残高は「口座名」、証券口座の銘柄は「口座名/銘柄名」で指定します。
                         同じ銘柄を旧NISA・新NISA等に分けている場合は、同じZaim表示名を複数の項目に設定すると、Zaimの表示順に上から割り当てます。
                     </DialogDescription>
                 </DialogHeader>
@@ -279,7 +281,10 @@ export function ZaimSettingsDialog({
                                 <ul className="space-y-1">
                                     {testResult.unmatched.map((name) => (
                                         <li key={name} className="flex items-center justify-between gap-2">
-                                            <span className="font-mono min-w-0 break-all">{name}</span>
+                                            <span className="flex min-w-0 items-center gap-1.5">
+                                                <ZaimKindBadges names={name} />
+                                                <span className="font-mono min-w-0 break-all">{name}</span>
+                                            </span>
                                             <Button
                                                 type="button"
                                                 variant="ghost"
@@ -376,7 +381,10 @@ function ZaimSettingItem({
                 </div>
 
                 <div className="flex-1 min-w-0">
-                    <div className="font-medium text-sm truncate">{item.name}</div>
+                    <div className="flex items-center gap-1.5">
+                        <span className="font-medium text-sm truncate">{item.name}</span>
+                        {item.isValuationTarget && <ZaimKindBadges names={item.valuationAlias ?? ""} />}
+                    </div>
                 </div>
 
                 <Button

@@ -107,6 +107,24 @@ export function mergeStatementRows<T extends ReadStatementRow>(existing: readonl
     return [...existing, ...extra].sort((a, b) => b.date.localeCompare(a.date))
 }
 
+/**
+ * 別々の欄になった画像の行のうち、前の欄と重なる行。口座をあとから選ぶと欄はまとまらないので、ここで除く。
+ * 数え方は `mergeStatementRows` と同じ。`group` が null（口座が決まっていない）の欄は比べない。
+ */
+export function findRepeatedRows<T extends ReadStatementRow>(groups: readonly { group: string | null; rows: readonly T[] }[]): Set<T> {
+    const seen = new Map<string, T[]>()
+    const repeated = new Set<T>()
+    for (const { group, rows } of groups) {
+        if (group === null) continue
+        const before = seen.get(group) ?? []
+        const merged = mergeStatementRows(before, rows)
+        const kept = new Set(merged)
+        for (const row of rows) if (!kept.has(row)) repeated.add(row)
+        seen.set(group, merged)
+    }
+    return repeated
+}
+
 /** 家計簿にある取引が、ある口座の残高を動かした分 */
 export interface Movement {
     entryId: number
@@ -130,12 +148,13 @@ export interface CandidateRow {
 
 /**
  * 登録の対象から外す理由。
+ * - `duplicate`: 同じ口座を写した別の画像の行と重なっている（`findRepeatedRows`）
  * - `registered`: 同じ口座・同じ向き・同じ金額の取引が近い日付にある
  * - `paired`: 読み取った中に、同じ振替の相手側の行がある
  * - `counterpart`: 振替の相手の口座に、反対向き・同じ金額の取引がある
  * - `pendingReceipt`: 口座未定の反映待ちに同じ金額の支払いがある
  */
-export type ExcludeReason = "registered" | "paired" | "counterpart" | "pendingReceipt"
+export type ExcludeReason = "duplicate" | "registered" | "paired" | "counterpart" | "pendingReceipt"
 
 const fits = (a: string, b: string) => dayDistance(a, b) <= MANUAL_DATE_TOLERANCE_DAYS
 

@@ -126,7 +126,7 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
         <Card>
             <CardHeader>
                 <CardTitle className="flex items-center gap-1.5">
-                    ZaimのCSVから移行
+                    CSVから過去分を移行
                     <HelpTip>Zaimの「家計簿のデータをダウンロード」で書き出したCSVを使います。品目ごとの行と、カテゴリ・集計の設定はそのまま残ります。</HelpTip>
                 </CardTitle>
                 <CardDescription>
