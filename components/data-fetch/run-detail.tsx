@@ -25,6 +25,7 @@ import {
 import { TONE_BADGE_CLASS, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from "./tone"
 import { ZaimBulkRegisterDialog } from "./zaim-bulk-register-dialog"
 import { ZaimHoldingRegisterDialog } from "./zaim-holding-register-dialog"
+import { ZaimKindBadge, ZaimKindBadges, type ZaimKind } from "./zaim-kind-badge"
 import { SkippedItemActions } from "./skipped-item-action"
 
 /**
@@ -239,6 +240,7 @@ function ReflectedRow({ item }: { item: DataFetchItemView }) {
                 ¥{(item.amount ?? 0).toLocaleString()}
             </span>
             <span className="truncate text-xs text-muted-foreground md:order-2">
+                {item.source && <ZaimKindBadges names={item.source} className="mr-1.5" />}
                 {item.source ?? "—"}
                 <span className="ml-1.5 tabular-nums">{formatRecordDay(item.recordDay)}</span>
             </span>
@@ -355,7 +357,10 @@ function UnmatchedRow({ item, ledgerAccount }: { item: DataFetchItemView; ledger
     return (
         <div className="flex items-center justify-between gap-3 border-b px-4 py-3 last:border-b-0">
             <div className="min-w-0">
-                <div className="truncate text-sm font-medium">{item.label}</div>
+                <div className="flex items-center gap-1.5">
+                    <ZaimKindBadges names={item.label} />
+                    <span className="truncate text-sm font-medium">{item.label}</span>
+                </div>
                 <div className="text-xs tabular-nums text-muted-foreground">
                     {item.amount === null ? "金額を取得できませんでした" : `¥${item.amount.toLocaleString()}`}
                 </div>
@@ -432,23 +437,9 @@ function SourceTables({
 
     return (
         <div className="flex flex-col gap-3">
-            {/* 現金・負債を資産として持っていないと資産全体が出せない。ここから作れるようにする（#344） */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-muted-foreground">
-                    まだ資産になっていない口座・カード・保有銘柄は、ここからまとめて登録できます。
-                </p>
-                <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setIsRegisterOpen(true)}>
-                        <PlusCircle className="size-4" />
-                        残高から資産を登録
-                    </Button>
-                    {/* 証券口座の銘柄（#1726） */}
-                    <Button variant="outline" size="sm" onClick={() => setIsHoldingRegisterOpen(true)}>
-                        <PlusCircle className="size-4" />
-                        銘柄から資産を登録
-                    </Button>
-                </div>
-            </div>
+            <p className="text-xs text-muted-foreground">
+                Zaimから読む値は2種類です。まだ資産になっていないものは、それぞれのボタンからまとめて登録できます。
+            </p>
 
             <ZaimBulkRegisterDialog
                 open={isRegisterOpen}
@@ -461,36 +452,88 @@ function SourceTables({
                 onRegistered={onRegistered}
             />
 
-            <SourceTable title="残高一覧" rows={source.balances} />
-            <SourceTable title="保有銘柄" rows={source.holdings} />
+            <SourceTable
+                kind="balance"
+                title="口座の残高"
+                description="銀行・カードなど、口座ごとの合計金額です。"
+                rows={source.balances}
+                registerLabel="残高から資産を登録"
+                onRegister={() => setIsRegisterOpen(true)}
+            />
+            {/* 証券口座の銘柄（#1726） */}
+            <SourceTable
+                kind="holding"
+                title="証券口座の銘柄"
+                description="証券口座の中の、銘柄ごとの金額です。口座の合計を資産にしている場合、その銘柄は登録できません。"
+                rows={source.holdings}
+                registerLabel="銘柄から資産を登録"
+                onRegister={() => setIsHoldingRegisterOpen(true)}
+            />
         </div>
     )
 }
 
-function SourceTable({ title, rows }: { title: string; rows: ZaimSourceRow[] }) {
+function SourceTable({
+    kind,
+    title,
+    description,
+    rows,
+    registerLabel,
+    onRegister,
+}: {
+    kind: ZaimKind
+    title: string
+    description: string
+    rows: ZaimSourceRow[]
+    registerLabel: string
+    onRegister: () => void
+}) {
+    // 銘柄は証券口座ごとにまとめ、行には銘柄名だけを出す。残高は1つのまとまり
+    const groups = new Map<string, ZaimSourceRow[]>()
+    for (const row of rows) {
+        const account = kind === "holding" ? (holdingAccountName(row.name) ?? "") : ""
+        groups.set(account, [...(groups.get(account) ?? []), row])
+    }
+
     return (
         <Card className="gap-0 overflow-hidden py-0">
-            <div className="flex items-baseline justify-between border-b px-4 py-2.5">
-                <h4 className="text-sm font-semibold">{title}</h4>
-                <span className="text-xs tabular-nums text-muted-foreground">{rows.length}件</span>
+            <div className="space-y-2 border-b px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-1.5 text-sm font-semibold">
+                        <ZaimKindBadge kind={kind} />
+                        {title}
+                    </h4>
+                    <span className="text-xs tabular-nums text-muted-foreground">{rows.length}件</span>
+                </div>
+                <p className="text-xs text-muted-foreground">{description}</p>
+                <Button variant="outline" size="sm" onClick={onRegister}>
+                    <PlusCircle className="size-4" />
+                    {registerLabel}
+                </Button>
             </div>
             {rows.length === 0 ? (
                 <EmptyRow>取得元にこの区分のデータがありません。</EmptyRow>
             ) : (
-                rows.map((row) => (
-                    <div
-                        key={`${title}-${row.name}`}
-                        className={cn(ROW_GRID, "md:items-center", SOURCE_COLUMNS)}
-                    >
-                        <span className="truncate text-sm md:order-1">{row.name}</span>
-                        <span className="text-right text-sm font-medium tabular-nums md:order-2">
-                            ¥{row.amount.toLocaleString()}
-                        </span>
-                        <span className="col-span-2 text-xs tabular-nums text-muted-foreground md:order-3 md:col-span-1 md:text-right">
-                            {row.lastUpdatedAt
-                                ? `Zaim最終更新 ${formatZaimFetchedAt(row.lastUpdatedAt)}`
-                                : "連携なし"}
-                        </span>
+                [...groups].map(([account, accountRows]) => (
+                    <div key={account} className="border-b last:border-b-0">
+                        {account && (
+                            <div className="border-b bg-muted/50 px-4 py-1.5 text-xs font-semibold">{account}</div>
+                        )}
+                        {accountRows.map((row) => (
+                            <div key={row.name} className={cn(ROW_GRID, "md:items-center", SOURCE_COLUMNS)}>
+                                <span className="truncate text-sm md:order-1">
+                                    {account ? row.name.slice(row.name.indexOf("/") + 1).trim() : row.name}
+                                </span>
+                                <span className="text-right text-sm font-medium tabular-nums md:order-2">
+                                    ¥{row.amount.toLocaleString()}
+                                </span>
+                                <span className="col-span-2 text-xs tabular-nums text-muted-foreground md:order-3 md:col-span-1 md:text-right">
+                                    {row.lastUpdatedAt
+                                        ? `Zaim最終更新 ${formatZaimFetchedAt(row.lastUpdatedAt)}`
+                                        : "連携なし"}
+                                </span>
+                            </div>
+                        ))}
                     </div>
                 ))
             )}
