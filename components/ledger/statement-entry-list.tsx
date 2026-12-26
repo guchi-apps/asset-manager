@@ -62,6 +62,7 @@ export function resolveEntry(
 export type ResolvedEntry = ReturnType<typeof resolveEntry>
 
 const REASON_LABELS: Record<ExcludeReason, string> = {
+    duplicate: "ほかの画像の行と重なっています",
     registered: "登録済み（同じ金額の取引が近い日付にあります）",
     paired: "もう一方の口座の明細と同じ振替です",
     counterpart: "相手の口座に同じ金額の取引があります。二重にならないか確かめてください",
