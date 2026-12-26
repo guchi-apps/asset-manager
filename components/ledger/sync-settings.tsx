@@ -90,7 +90,7 @@ export function SyncSettings({
             <Card>
                 <CardHeader>
                     <CardTitle className="flex items-center gap-1.5">
-                        Zaimからの取り込み
+                        明細の取り込み
                         <HelpTip>
                             当月と前月ぶんのZaimの明細を、毎日 1:02、7:02、13:02、19:02、23:02 に取り込みます。
                             取り込んだ明細はその後も家計簿に残ります。Zaimで見当たらなくなった明細は消さずに、下の「要対応」に出します。
@@ -118,7 +118,7 @@ export function SyncSettings({
                     </div>
                     <p className="text-xs text-muted-foreground">
                         {sync.startDate
-                            ? `${formatDate(sync.startDate)} 以降の明細を取り込みます。それより前はZaimのCSVから移行します。`
+                            ? `${formatDate(sync.startDate)} 以降の明細を取り込みます。それより前は「CSVから過去分を移行」で移します。`
                             : "日付を保存するまで取り込みません。切り替え日（給料日区切りの開始日）を入れてください。"}
                     </p>
                     <div className="flex flex-wrap items-center gap-2 text-sm">

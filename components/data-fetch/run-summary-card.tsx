@@ -27,7 +27,9 @@ import { TONE_BADGE_CLASS, TONE_ICON, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from 
 /** 保存値の `AIDEの巡回 <ISO8601>`（`lib/ledger-zaim-review.ts` が解析する形式）は変えず、表示だけ言い換える */
 function displaySourceLabel(label: string): string {
     const fetchedAt = label.match(/^AIDEの巡回 (\S+)$/)?.[1]
-    return fetchedAt ? `Zaimの読み取り ${formatDataFetchTimestamp(fetchedAt)}` : label
+    if (fetchedAt) return `Zaimの読み取り ${formatDataFetchTimestamp(fetchedAt)}`
+    // 「（29分前）」は実行した時点の経過時間で、あとから読むと今からの時間に見えるため落とす
+    return label.replace(/^Zaim取得: (.+?)（(?:[^（）]*前|たった今)）$/, "このとき使ったZaimの値: $1")
 }
 
 export function RunSummaryCard({

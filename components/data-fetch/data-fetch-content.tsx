@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { CalendarClock, DownloadCloud, Loader2, RefreshCw, Settings } from "lucide-react"
+import { CalendarClock, ChevronRight, DownloadCloud, Loader2, RefreshCw, Settings } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { AccordionSection } from "@/components/ui/accordion"
@@ -109,61 +109,19 @@ export function DataFetchContent({
     }
 
     // 画面名はヘッダーの `PageTitle` が出すため、ここでは繰り返さない。
+    // 何のための操作かで「評価額」「家計簿」「積立」「記録」に分け、ボタンや設定はその見出しの下に置く。
     return (
-        <div className="flex flex-col gap-4 px-1 py-2 md:px-2 md:py-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                    {data.canUseZaim && (
-                        <>
-                            {/* 巡回はAIDEが日次で行うため、押した瞬間の値ではない。いつの値かを常に出す。 */}
-                            {freshnessLabel && (
-                                <span
-                                    className={
-                                        freshnessLabel.warn
-                                            ? "text-xs text-amber-600 dark:text-amber-500"
-                                            : "text-xs text-muted-foreground"
-                                    }
-                                >
-                                    {freshnessLabel.label}
-                                </span>
-                            )}
-                            <Button size="sm" disabled={isSyncing} onClick={handleSync}>
-                                {isSyncing ? (
-                                    <Loader2 className="size-4 animate-spin" />
-                                ) : (
-                                    <DownloadCloud className="size-4" />
-                                )}
-                                {isSyncing ? "取り込み中..." : "今すぐ取り込む"}
-                            </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setIsSettingsOpen(true)}
-                            >
-                                <Settings className="size-4" />
-                                Zaim対応付け設定
-                            </Button>
-                        </>
-                    )}
-                    {/* 積立の自動登録はZaim連携の有無と関係なく使えるため、canUseZaim の外に置く */}
-                    <Button variant="outline" size="sm" onClick={() => setIsRecurringOpen(true)}>
-                        <CalendarClock className="size-4" />
-                        積立設定
-                    </Button>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={isRefreshing}
-                        onClick={() => startTransition(() => router.refresh())}
-                    >
-                        {isRefreshing ? (
-                            <Loader2 className="size-4 animate-spin" />
-                        ) : (
-                            <RefreshCw className="size-4" />
-                        )}
-                        最新の状態に更新
-                    </Button>
-                </div>
+        <div className="flex flex-col gap-6 px-1 py-2 md:px-2 md:py-4">
+            <div className="-mb-4 flex justify-end">
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={isRefreshing}
+                    onClick={() => startTransition(() => router.refresh())}
+                >
+                    {isRefreshing ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                    最新の状態に更新
+                </Button>
             </div>
 
             <ZaimSettingsDialog
@@ -178,38 +136,148 @@ export function DataFetchContent({
                 onSaved={() => router.refresh()}
             />
 
-            <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
-
-            {/* 全セクションを閉じた状態で出し、縦に長くならないようにする（#1109） */}
-            <div className="flex flex-col gap-2">
-                <h2 className="mt-1 px-0.5 text-xs font-semibold text-muted-foreground">取得状況</h2>
-                <AccordionSection
-                    id="zaim-run"
-                    title="最新のZaim自動取得"
-                    summary={zaimRun ? runSummary(zaimRun) : "まだ実行されていません"}
-                    open={isZaimRunOpen}
-                    onOpenChange={setIsZaimRunOpen}
-                >
-                    {/* ここが拾うのは毎晩の定期実行だけ。「今すぐ取り込む」を押しても
-                        この欄は変わらないため、失敗したと読まれないよう明記する。 */}
+            {(data.canUseZaim || zaimRun) && (
+                <Group title="資産の評価額" description="Zaimの残高を毎晩、投資資産の評価額に記録します">
                     {data.canUseZaim && (
-                        <p className="mb-2 text-xs text-muted-foreground">
-                            毎晩の定期実行の結果です。手動の取り込みは「実行履歴」にあります
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                            {/* 巡回はAIDEが日次で行うため、押した瞬間の値ではない。いつの値かを常に出す。 */}
+                            {freshnessLabel && (
+                                <span
+                                    className={
+                                        freshnessLabel.warn
+                                            ? "text-xs text-amber-600 dark:text-amber-500"
+                                            : "text-xs text-muted-foreground"
+                                    }
+                                >
+                                    {freshnessLabel.label.replace(/^Zaim取得:/, "Zaimの最新の値:")}
+                                </span>
+                            )}
+                            <Button size="sm" className="ml-auto" disabled={isSyncing} onClick={handleSync}>
+                                {isSyncing ? (
+                                    <Loader2 className="size-4 animate-spin" />
+                                ) : (
+                                    <DownloadCloud className="size-4" />
+                                )}
+                                {isSyncing ? "取り込み中..." : "今すぐ取り込む"}
+                            </Button>
+                        </div>
                     )}
-                    <ZaimRunDetail
-                        run={zaimRun}
-                        tab={zaimRunTab}
-                        onTabChange={setZaimRunTab}
-                        source={data.source}
-                        sourceError={data.sourceError}
-                        ledgerAccounts={data.ledgerAccounts}
-                        onRegistered={() => router.refresh()}
-                    />
-                </AccordionSection>
+                    <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
+                    <AccordionSection
+                        id="zaim-run"
+                        title="最新のZaim自動取得の明細"
+                        summary={zaimRun ? runSummary(zaimRun) : "まだ実行されていません"}
+                        open={isZaimRunOpen}
+                        onOpenChange={setIsZaimRunOpen}
+                    >
+                        {/* ここが拾うのは毎晩の定期実行だけ。「今すぐ取り込む」を押しても
+                            この欄は変わらないため、失敗したと読まれないよう明記する。 */}
+                        {data.canUseZaim && (
+                            <p className="mb-2 text-xs text-muted-foreground">
+                                毎晩の定期実行の結果です。手動の取り込みは「実行履歴」にあります
+                            </p>
+                        )}
+                        <ZaimRunDetail
+                            run={zaimRun}
+                            tab={zaimRunTab}
+                            onTabChange={setZaimRunTab}
+                            source={data.source}
+                            sourceError={data.sourceError}
+                            ledgerAccounts={data.ledgerAccounts}
+                            onRegistered={() => router.refresh()}
+                        />
+                    </AccordionSection>
+                    {data.canUseZaim && (
+                        <>
+                            <SettingRow
+                                icon={Settings}
+                                title="Zaim対応付け設定"
+                                summary="資産とZaimの名称の組み合わせ"
+                                onClick={() => setIsSettingsOpen(true)}
+                            />
+                            <AccordionSection
+                                id="zaim-guide"
+                                title="こんなときは"
+                                summary="口座や銘柄を変えたときの手順"
+                                defaultOpen={openSection === "zaim-guide"}
+                            >
+                                <ZaimOperationsGuide />
+                            </AccordionSection>
+                        </>
+                    )}
+                </Group>
+            )}
+
+            {ledger && (
+                <Group title="家計簿の明細" description="Zaimの入出金を家計簿へ取り込みます">
+                    <AccordionSection
+                        id="zaim-sync"
+                        title="明細の取り込み"
+                        summary="開始日と直近の実行"
+                        badge={
+                            ledger.sync.review.length > 0 ? (
+                                <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                                    要対応 {ledger.sync.review.length}
+                                </span>
+                            ) : null
+                        }
+                        defaultOpen={openSection === "zaim-sync"}
+                        className={FLAT_CARD}
+                    >
+                        <SyncSettings
+                            sync={ledger.sync}
+                            suggestedStartDate={ledger.periodStart}
+                            onChanged={() => router.refresh()}
+                        />
+                    </AccordionSection>
+                    <AccordionSection
+                        id="zaim-mapping"
+                        title="口座・カテゴリの対応"
+                        summary="口座とカテゴリの割り当て"
+                        badge={
+                            unmappedCount > 0 ? (
+                                <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                                    未設定 {unmappedCount}
+                                </span>
+                            ) : null
+                        }
+                        defaultOpen={openSection === "zaim-mapping"}
+                        className={FLAT_CARD}
+                    >
+                        <MappingSettings
+                            mapping={ledger.mapping}
+                            accounts={ledger.accounts}
+                            categories={ledger.categories}
+                            onChanged={() => router.refresh()}
+                        />
+                    </AccordionSection>
+                    <AccordionSection
+                        id="zaim-csv"
+                        title="CSVから過去分を移行"
+                        summary="過去の明細を移す"
+                        defaultOpen={openSection === "zaim-csv"}
+                        className={FLAT_CARD}
+                    >
+                        <CsvImport
+                            batches={ledger.batches}
+                            startDate={ledger.sync.startDate}
+                            onChanged={() => router.refresh()}
+                        />
+                    </AccordionSection>
+                </Group>
+            )}
+
+            {/* 積立の自動登録はZaim連携の有無と関係なく使える */}
+            <Group title="積立の自動登録" description="毎月の積立の入金を自動で記録します">
+                <SettingRow
+                    icon={CalendarClock}
+                    title="積立設定"
+                    summary="資産ごとの毎月の入金額"
+                    onClick={() => setIsRecurringOpen(true)}
+                />
                 <AccordionSection
                     id="recurring"
-                    title="積立の自動登録"
+                    title="月ごとの登録状況"
                     summary={`設定 ${data.recurringDeposits.length}件`}
                     defaultOpen={openSection === "recurring"}
                 >
@@ -220,16 +288,9 @@ export function DataFetchContent({
                         onChanged={() => router.refresh()}
                     />
                 </AccordionSection>
-                {data.canUseZaim && (
-                    <AccordionSection
-                        id="zaim-guide"
-                        title="こんなときは"
-                        summary="口座や銘柄を変えたときの手順"
-                        defaultOpen={openSection === "zaim-guide"}
-                    >
-                        <ZaimOperationsGuide />
-                    </AccordionSection>
-                )}
+            </Group>
+
+            <Group title="記録" description="自動と手動の取り込み・積立の実行結果">
                 <AccordionSection
                     id="history"
                     title="実行履歴"
@@ -238,67 +299,46 @@ export function DataFetchContent({
                 >
                     <RunHistory history={data.history} />
                 </AccordionSection>
-
-                {ledger && (
-                    <>
-                        <h2 className="mt-3 px-0.5 text-xs font-semibold text-muted-foreground">Zaim連携</h2>
-                        <AccordionSection
-                            id="zaim-sync"
-                            title="Zaimからの取り込み"
-                            summary="開始日と直近の実行"
-                            badge={
-                                ledger.sync.review.length > 0 ? (
-                                    <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                                        要対応 {ledger.sync.review.length}
-                                    </span>
-                                ) : null
-                            }
-                            defaultOpen={openSection === "zaim-sync"}
-                            className={FLAT_CARD}
-                        >
-                            <SyncSettings
-                                sync={ledger.sync}
-                                suggestedStartDate={ledger.periodStart}
-                                onChanged={() => router.refresh()}
-                            />
-                        </AccordionSection>
-                        <AccordionSection
-                            id="zaim-csv"
-                            title="ZaimのCSVから移行"
-                            summary="過去の明細を移す"
-                            defaultOpen={openSection === "zaim-csv"}
-                            className={FLAT_CARD}
-                        >
-                            <CsvImport
-                                batches={ledger.batches}
-                                startDate={ledger.sync.startDate}
-                                onChanged={() => router.refresh()}
-                            />
-                        </AccordionSection>
-                        <AccordionSection
-                            id="zaim-mapping"
-                            title="Zaimとの対応（口座・カテゴリ）"
-                            summary="口座とカテゴリの割り当て"
-                            badge={
-                                unmappedCount > 0 ? (
-                                    <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                                        未設定 {unmappedCount}
-                                    </span>
-                                ) : null
-                            }
-                            defaultOpen={openSection === "zaim-mapping"}
-                            className={FLAT_CARD}
-                        >
-                            <MappingSettings
-                                mapping={ledger.mapping}
-                                accounts={ledger.accounts}
-                                categories={ledger.categories}
-                                onChanged={() => router.refresh()}
-                            />
-                        </AccordionSection>
-                    </>
-                )}
-            </div>
+            </Group>
         </div>
+    )
+}
+
+/** 用途ごとのまとまり。見出しと説明の下に、その用途の操作と設定を並べる */
+function Group({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
+    return (
+        <section className="flex flex-col gap-2">
+            <div className="px-0.5">
+                <h2 className="text-base font-semibold">{title}</h2>
+                <p className="text-xs text-muted-foreground">{description}</p>
+            </div>
+            {children}
+        </section>
+    )
+}
+
+/** 押すとダイアログが開く設定の行。開閉するセクションと同じ見た目にし、矢印の向きで区別する */
+function SettingRow({
+    icon: Icon,
+    title,
+    summary,
+    onClick,
+}: {
+    icon: React.ComponentType<{ className?: string }>
+    title: string
+    summary: string
+    onClick: () => void
+}) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className="flex w-full items-center gap-2 rounded-xl border bg-card px-3.5 py-3 text-left text-sm font-semibold hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+            <Icon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="shrink-0">{title}</span>
+            <span className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground">{summary}</span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+        </button>
     )
 }
