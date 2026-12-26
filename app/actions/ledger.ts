@@ -579,14 +579,17 @@ export async function deleteBalanceRecordAction(id: number): Promise<LedgerActio
 /** 保存すると残高がどう変わるか。入力の途中でも呼ばれるので、失敗は画面に出す文言だけを返す */
 export async function previewBalanceRecordsAction(
     records: BalanceRecordInput[],
-    replaceId: number | null = null
+    replaceId: number | null = null,
+    entries: EntryInput[] = []
 ): Promise<{ success: true; data: BalanceRecordPreview[] } | { success: false; error: string }> {
     try {
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
-        const parsed = parseBalanceRecords(records, getCalendarDayKey(new Date()))
-        if (!parsed.ok) return { success: false, error: parsed.error }
-        return { success: true, data: await previewBalanceRecords(userId, parsed.value, Number.isInteger(replaceId) ? replaceId : null) }
+        if (!Array.isArray(entries) || entries.length > MAX_STATEMENT_ENTRIES) return { success: false, error: `一度に登録できる取引は${MAX_STATEMENT_ENTRIES}件までです` }
+        const today = getCalendarDayKey(new Date())
+        const parsedRecords = entries.length > 0 && Array.isArray(records) && records.length === 0 ? [] : unwrap(parseBalanceRecords(records, today))
+        const parsedEntries = parseStatementEntries(entries, today)
+        return { success: true, data: await previewBalanceRecords(userId, parsedRecords, Number.isInteger(replaceId) ? replaceId : null, parsedEntries) }
     } catch (error) {
         console.error("[ledger:previewBalanceRecords]", error)
         return { success: false, error: error instanceof Error && error.message ? error.message : "残高を計算できませんでした" }
@@ -609,6 +612,15 @@ export async function getStatementImportContextAction(
     }
 }
 
+/** 画面の値をそのまま通さず、明細の取り込みで作れる形だけにする */
+function parseStatementEntries(entries: EntryInput[], today: string) {
+    return entries.map((input) => {
+        const entry = unwrap(parseEntryInput({ ...input, status: "CONFIRMED", payments: undefined, advances: undefined, counterparty: undefined }))
+        if (entry.date > today) throw new Error("先の日付の取引は登録できません")
+        return entry
+    })
+}
+
 /** 明細の画像から読んだ取引を、残高の記録と一緒に登録する（#2084）。取引は手入力と同じ扱い */
 export async function saveStatementImportAction(records: BalanceRecordInput[], entries: EntryInput[]): Promise<LedgerActionResult> {
     return run("saveStatementImport", async (userId) => {
@@ -616,13 +628,7 @@ export async function saveStatementImportAction(records: BalanceRecordInput[], e
         if (entries.length > MAX_STATEMENT_ENTRIES) throw new Error(`一度に登録できる取引は${MAX_STATEMENT_ENTRIES}件までです`)
         const today = getCalendarDayKey(new Date())
         const parsedRecords = Array.isArray(records) && records.length === 0 ? [] : unwrap(parseBalanceRecords(records, today))
-        const parsedEntries = entries.map((input) => {
-            // 画面の値をそのまま通さず、この経路で作れる形だけにする
-            const entry = unwrap(parseEntryInput({ ...input, status: "CONFIRMED", payments: undefined, advances: undefined, counterparty: undefined }))
-            if (entry.date > today) throw new Error("先の日付の取引は登録できません")
-            return entry
-        })
-        await saveStatementImport(userId, parsedRecords, parsedEntries)
+        await saveStatementImport(userId, parsedRecords, parseStatementEntries(entries, today))
         revalidateUserDashboard(userId)
     })
 }

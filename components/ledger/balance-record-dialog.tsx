@@ -26,8 +26,9 @@ import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
 import { mergeReadRows, type BalanceRecordInput, type BalanceRecordSource, type ReadBalances } from "@/lib/ledger-balance-record"
 import type { BalanceRecordPreview, BalanceRecordView } from "@/lib/ledger-balance-record-service"
 import { prefersBalanceRecord, type ExternalBalance } from "@/lib/ledger-external-balance"
+import type { EntryInput } from "@/lib/ledger-input"
 import type { LedgerAccountView } from "@/lib/ledger-service"
-import { judgeStatementRows, MAX_STATEMENT_ENTRIES, mergeStatementRows, type CandidateRow } from "@/lib/ledger-statement-import"
+import { findRepeatedRows, judgeStatementRows, MAX_STATEMENT_ENTRIES, mergeStatementRows, type CandidateRow } from "@/lib/ledger-statement-import"
 import type { StatementImportContext } from "@/lib/ledger-statement-import-service"
 import { shrinkImage } from "@/lib/receipt-image-resize"
 
@@ -47,6 +48,8 @@ interface Group {
     rows: Row[]
     /** 画像から読んだ取引（#2084） */
     entries: DraftEntry[]
+    /** 開いている口座とは別の口座の画像とみなした欄の、画像に書かれていた名前。該当しなければ null */
+    foreign: string | null
     /** たたまずに全部の日付を出す */
     expanded: boolean
 }
@@ -69,6 +72,7 @@ const newGroup = (
     source,
     rows,
     entries,
+    foreign: null,
     expanded: false,
 })
 
@@ -127,6 +131,8 @@ export function BalanceRecordDialog({
     }, [open])
     const imageRef = React.useRef<HTMLInputElement>(null)
     const csvRef = React.useRef<HTMLInputElement>(null)
+    /** 保存できたか分からなかったあとに、登録済みの取引と残高を読み直すための番号 */
+    const [reload, setReload] = React.useState(0)
     // 閉じたあとに終わった読み取りの結果を、次に開いた画面へ入れないための番号
     const session = React.useRef(0)
 
@@ -164,7 +170,8 @@ export function BalanceRecordDialog({
         const ext = group.accountId === null ? undefined : zaim.get(group.accountId)
         return ext !== undefined && ext.lastUpdatedAt === null
     })
-    const records = picked.flatMap(({ group, row }): BalanceRecordInput[] => {
+    const incompleteRecord = picked.some(({ group, row }) => group.accountId === null || row.date === "")
+    const pickedRecords = picked.flatMap(({ group, row }): BalanceRecordInput[] => {
         if (group.accountId === null || row.date === "") return []
         const ext = zaim.get(group.accountId)
         // Zaimの残高が分からないまま記録を直すときは、控えてある値を消さない
@@ -172,11 +179,17 @@ export function BalanceRecordDialog({
         return [{ accountId: group.accountId, date: row.date, balance: row.balance, source: group.source, zaimAmount }]
     })
 
+    // 重なって写った画像が別の欄になっていると、同じ記録が2つできる。同じ内容は1つにする
+    const records = pickedRecords.filter(
+        (r, i) => pickedRecords.findIndex((o) => o.accountId === r.accountId && o.date === r.date && o.balance === r.balance) === i
+    )
+
     const entryDates = groups.flatMap((g) => g.entries.map((e) => e.edit.date ?? e.date)).filter((d) => d !== "").sort()
     const range = entryDates.length === 0 ? "" : `${entryDates[0]}|${entryDates[entryDates.length - 1]}`
     React.useEffect(() => {
         if (!open || range === "") return
         let cancelled = false
+        setContext((prev) => ({ ...prev, range: "", error: null }))
         const [from, to] = range.split("|")
         getStatementImportContextAction(from, to)
             .then((result) => {
@@ -189,17 +202,23 @@ export function BalanceRecordDialog({
         return () => {
             cancelled = true
         }
-    }, [open, range])
+    }, [open, range, reload])
     // 登録済みの判定が済むまで保存できない（初期のチェックのまま二重に登録しないため）
     const contextReady = range === "" || context.range === range
 
     const resolved = new Map<number, ResolvedEntry>()
     const candidates: CandidateRow[] = []
+    // 別の口座の画像とみなした欄は、この口座の行を外す相手にしないよう分けて判定する
+    const foreignCandidates: CandidateRow[] = []
+    const repeated = findRepeatedRows(
+        groups.map((g) => ({ group: g.accountId === null ? null : `${g.accountId}|${g.foreign ?? ""}`, rows: g.entries }))
+    )
     for (const group of groups) {
         for (const entry of group.entries) {
             const value = resolveEntry(entry, group.accountId, context.data.accounts, context.data.categories)
             resolved.set(entry.key, value)
-            candidates.push({
+            if (repeated.has(entry)) continue
+            ;(group.foreign === null ? candidates : foreignCandidates).push({
                 key: entry.key,
                 accountId: group.accountId,
                 date: value.date,
@@ -209,22 +228,26 @@ export function BalanceRecordDialog({
             })
         }
     }
-    const reasons = judgeStatementRows(candidates, context.data.movements)
+    const reasons = new Map([
+        ...judgeStatementRows(candidates, context.data.movements),
+        ...judgeStatementRows(foreignCandidates, context.data.movements),
+    ])
+    for (const entry of repeated) reasons.set(entry.key, "duplicate")
     const pickedEntries = groups.flatMap((g) => g.entries.filter((e) => e.checked ?? !reasons.has(e.key)).map((entry) => ({ group: g, entry })))
     const entryInputs = pickedEntries.flatMap(({ entry }) => resolved.get(entry.key)?.input ?? [])
     const incompleteEntry = entryInputs.length !== pickedEntries.length
 
-    const recordsKey = JSON.stringify(records)
+    const previewKey = JSON.stringify([records, entryInputs])
     React.useEffect(() => {
         if (!open) return
-        const input = JSON.parse(recordsKey) as BalanceRecordInput[]
-        if (input.length === 0) {
+        const [input, added] = JSON.parse(previewKey) as [BalanceRecordInput[], EntryInput[]]
+        if (input.length === 0 && added.length === 0) {
             setPreview({ data: [], error: null })
             return
         }
         let cancelled = false
         const timer = setTimeout(() => {
-            previewBalanceRecordsAction(input, edit?.id ?? null)
+            previewBalanceRecordsAction(input, edit?.id ?? null, added)
                 .then((result) => {
                     if (!cancelled) setPreview(result.success ? { data: result.data, error: null } : { data: [], error: result.error })
                 })
@@ -236,7 +259,7 @@ export function BalanceRecordDialog({
             cancelled = true
             clearTimeout(timer)
         }
-    }, [open, recordsKey, edit])
+    }, [open, previewKey, edit, reload])
 
     const updateGroup = (key: number, change: (group: Group) => Group) => setGroups((prev) => prev.map((g) => (g.key === key ? change(g) : g)))
     const updateRow = (group: Group, key: number, change: Partial<Row>) =>
@@ -261,12 +284,15 @@ export function BalanceRecordDialog({
             for (const g of data.groups) {
                 const entries = (g.entries ?? []).map((e): DraftEntry => ({ ...e, key: nextKey++, checked: null, edit: {} }))
                 if (g.rows.length === 0 && entries.length === 0) continue
+                // 開いている口座と違う口座の画像は、この口座の欄に入れるが、選ばれるまで記録も登録もしない
+                const foreign = only !== null && g.accountId !== null && g.accountId !== only ? g.label || fileName : null
+                if (foreign !== null) for (const entry of entries) entry.checked = false
                 // CSVには口座名が無いので、選んであった口座を引き継ぐ
                 const accountId = only ?? g.accountId ?? (data.groups.length === 1 ? chosen : null)
-                const rows = [...g.rows].reverse().map((r) => newRow(r.date, String(r.balance)))
+                const rows = [...g.rows].reverse().map((r) => ({ ...newRow(r.date, String(r.balance)), checked: foreign === null }))
                 // 同じ口座を写した画像が続くときは、1つの欄にまとめる
-                const index = accountId === null ? -1 : next.findIndex((n) => n.accountId === accountId && n.source === source)
-                if (index < 0) next.push(newGroup(accountId, rows, source, g.label || fileName, mergeStatementRows([], entries)))
+                const index = accountId === null ? -1 : next.findIndex((n) => n.accountId === accountId && n.source === source && n.foreign === foreign)
+                if (index < 0) next.push({ ...newGroup(accountId, rows, source, g.label || fileName, mergeStatementRows([], entries)), foreign })
                 else {
                     next[index] = {
                         ...next[index],
@@ -329,16 +355,29 @@ export function BalanceRecordDialog({
             onSaved()
             onClose()
         } catch {
-            toast.error("保存できませんでした")
+            if (entryInputs.length === 0) toast.error("保存できませんでした")
+            else {
+                // 応答が届かなくても保存は済んでいることがある。読み直して、登録できた行はチェックを外す
+                toast.error("保存できたか確かめられませんでした。登録済みの取引を読み直すので、確かめてから保存してください")
+                // 別の口座の画像とみなした欄は、自動でもチェックが入らないようにする
+                setGroups((prev) =>
+                    prev.map((g) => ({ ...g, entries: g.entries.map((e) => (e.checked ? { ...e, checked: g.foreign === null ? null : false } : e)) }))
+                )
+                setReload((n) => n + 1)
+                onSaved()
+            }
         } finally {
             setSaving(false)
         }
     }
 
     const previewByAccount = new Map(preview.data.map((p) => [p.accountId, p]))
+    const shownAccounts = new Set(groups.map((g) => g.accountId))
+    /** 欄の無い口座（振替の相手）の残高の変わり方 */
+    const otherImpacts = preview.data.filter((p) => !shownAccounts.has(p.accountId))
     const canSave =
         records.length + entryInputs.length > 0 &&
-        records.length === picked.length &&
+        !incompleteRecord &&
         !incompleteEntry &&
         entryInputs.length <= MAX_STATEMENT_ENTRIES &&
         contextReady &&
@@ -355,7 +394,8 @@ export function BalanceRecordDialog({
                 <DialogHeader>
                     <DialogTitle>{edit ? "残高の記録を直す" : "残高を記録"}</DialogTitle>
                     <DialogDescription>
-                        その日の終わりの残高を入れます。その日までの明細があとから届いても残高は変わりません。入出金明細の画像からは、取引も登録できます。
+                        その日の終わりの残高を入れます。その日までの明細があとから届いても残高は変わりません。
+                        {!edit && canReadImage && "入出金明細の画像からは、取引も登録できます。"}
                     </DialogDescription>
                 </DialogHeader>
                 <form className="flex min-w-0 flex-col gap-4" onSubmit={submit}>
@@ -426,7 +466,12 @@ export function BalanceRecordDialog({
                                     </Select>
                                 )}
                                 {group.label && <span className="truncate text-xs text-muted-foreground">読み取り元: {group.label}</span>}
-                                {impact && <Impact impact={impact} account={account} zaim={zaim.get(impact.accountId)} />}
+                                {group.foreign !== null && (
+                                    <span className="break-words text-xs text-amber-700 dark:text-amber-400">
+                                        別の口座の画像かもしれません（{group.foreign}）。この口座のものなら、記録・登録する行にチェックを入れてください
+                                    </span>
+                                )}
+                                {impact && <Impact impact={impact} zaim={zaim.get(impact.accountId)} />}
                                 {visible.map((row) => {
                                     const tooEarly = isTooEarly(group, row)
                                     const replaced = impact?.replaces.find((r) => r.date === row.date)
@@ -524,8 +569,15 @@ export function BalanceRecordDialog({
                             </fieldset>
                         )
                     })}
-                    {entryInputs.some((e) => e.kind === "TRANSFER") && (
-                        <p className="text-xs text-muted-foreground">振替は、相手の口座の残高も動かします。</p>
+                    {otherImpacts.length > 0 && (
+                        <ul className="flex min-w-0 flex-col gap-1.5">
+                            {otherImpacts.map((impact) => (
+                                <li key={impact.accountId} className="flex min-w-0 flex-col">
+                                    <span className="truncate text-sm font-medium">{impact.name}</span>
+                                    <Impact impact={impact} zaim={zaim.get(impact.accountId)} />
+                                </li>
+                            ))}
+                        </ul>
                     )}
                     {needsHold && <ZaimHoldField checked={holdZaim} onCheckedChange={setHoldZaim} />}
                     <p role="status" className="text-xs text-muted-foreground empty:hidden">
@@ -546,6 +598,11 @@ export function BalanceRecordDialog({
                                     ? `一度に登録できる取引は${MAX_STATEMENT_ENTRIES}件までです`
                                     : null)}
                     </p>
+                    {context.error && (
+                        <Button type="button" size="sm" variant="outline" className="self-start" onClick={() => setReload((n) => n + 1)}>
+                            登録済みの取引を読み直す
+                        </Button>
+                    )}
                     <DialogFooter>
                         <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
                             キャンセル
@@ -562,8 +619,8 @@ export function BalanceRecordDialog({
 }
 
 /** 保存すると口座タブの残高がどう変わるか。Zaimの残高が勝つ口座では、記録しても表示が変わらないことを添える */
-function Impact({ impact, account, zaim }: { impact: BalanceRecordPreview; account: LedgerAccountView | undefined; zaim: ExternalBalance | undefined }) {
-    const before = zaim && !prefersBalanceRecord(account?.latestRecord, zaim) ? zaim.amount : impact.before
+function Impact({ impact, zaim }: { impact: BalanceRecordPreview; zaim: ExternalBalance | undefined }) {
+    const before = zaim && !prefersBalanceRecord(impact.previousLatest, zaim) ? zaim.amount : impact.before
     const zaimStays = zaim !== undefined && !prefersBalanceRecord(impact.latest, zaim)
     const after = zaimStays ? zaim.amount : impact.after
     return (

@@ -10,6 +10,7 @@ import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import { computeBalance, latestBalanceRecord, type BalanceRecordPoint } from "@/lib/ledger-balance"
 import type { BalanceRecordSource, ParsedBalanceRecord } from "@/lib/ledger-balance-record"
 import { canRecordBalance, type LatestBalanceRecord } from "@/lib/ledger-external-balance"
+import type { ParsedEntry } from "@/lib/ledger-input"
 import { loadUncountedStatementIds } from "@/lib/ledger-receipt-service"
 
 type Db = Prisma.TransactionClient
@@ -143,6 +144,9 @@ export async function deleteBalanceRecord(userId: string, id: number): Promise<v
 /** 保存する前に見せる、口座ごとの影響 */
 export interface BalanceRecordPreview {
     accountId: number
+    name: string
+    /** 保存する前の、最も新しい記録 */
+    previousLatest: LatestBalanceRecord | null
     /** 家計簿の残高（保存する前・した後） */
     before: number
     after: number
@@ -156,23 +160,46 @@ export async function previewBalanceRecords(
     userId: string,
     records: readonly ParsedBalanceRecord[],
     replaceId: number | null = null,
+    /** 一緒に登録する取引（#2084） */
+    entries: readonly ParsedEntry[] = [],
     now = new Date()
 ): Promise<BalanceRecordPreview[]> {
-    const accounts = await withBalanceRecords(userId, await loadRecordableAccounts(prisma, userId, records))
+    await loadRecordableAccounts(prisma, userId, records)
+    const touched = [...records.map((r) => r.accountId), ...entries.flatMap((e) => [e.fromAccountId, e.toAccountId])]
+    // 取引だけが動かす口座（振替の相手など）も出す。残高を記録できない口座は除く
+    const found = await prisma.ledgerAccount.findMany({
+        where: { userId, id: { in: touched.filter((id): id is number => id !== null) } },
+        select: { id: true, name: true, kind: true, purpose: true, openingBalance: true, openingDate: true },
+        orderBy: [{ order: "asc" }, { id: "asc" }],
+    })
+    const accounts = await withBalanceRecords(userId, found.filter(canRecordBalance))
     const ids = accounts.map((a) => a.id)
-    const rows = await loadBalanceRows(userId, {
+    const saved = await loadBalanceRows(userId, {
         OR: [{ fromAccountId: { in: ids } }, { toAccountId: { in: ids } }, { payments: { some: { accountId: { in: ids } } } }],
     })
+    const added: BalanceRow[] = entries.map((e, i) => ({
+        id: -1 - i,
+        kind: e.kind,
+        status: e.status,
+        date: e.date,
+        amount: e.amount,
+        fromAccountId: e.fromAccountId,
+        toAccountId: e.toAccountId,
+        payments: [],
+        uncounted: false,
+    }))
     return accounts.map((account) => {
         const own = records.filter((r) => r.accountId === account.id)
         const dates = new Set(own.map((r) => r.date))
         const kept = account.balanceRecords.filter((r) => !dates.has(r.date) && r.id !== replaceId)
-        const added = own.map((r): BalanceRecordView => ({ id: 0, date: r.date, balance: r.balance, source: r.source, zaimAmount: r.zaimAmount, updatedAt: now.toISOString() }))
-        const next = { ...account, balanceRecords: [...kept, ...added] }
+        const points = own.map((r): BalanceRecordView => ({ id: 0, date: r.date, balance: r.balance, source: r.source, zaimAmount: r.zaimAmount, updatedAt: now.toISOString() }))
+        const next = { ...account, balanceRecords: [...kept, ...points] }
         return {
             accountId: account.id,
-            before: computeBalance(account, rows),
-            after: computeBalance(next, rows),
+            name: account.name,
+            previousLatest: latestRecordView(account),
+            before: computeBalance(account, saved),
+            after: computeBalance(next, [...saved, ...added]),
             latest: latestRecordView(next),
             replaces: account.balanceRecords.filter((r) => dates.has(r.date) && r.id !== replaceId).map(({ date, balance }) => ({ date, balance })),
         }

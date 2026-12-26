@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import {
+    findRepeatedRows,
     judgeStatementRows,
     mergeStatementRows,
     statementDirection,
@@ -111,4 +112,17 @@ test("登録した振替は、両方の口座の画像を読み直しても登�
     const reasons = judgeStatementRows([row(1, 1, -1000, { kind: "TRANSFER", counterAccountId: 4 }), row(2, 4, 1000)], movements)
     assert.equal(reasons.get(1), "registered")
     assert.equal(reasons.get(2), "registered")
+})
+
+test("別々の欄になった画像は、同じ口座なら重なる行を除く", () => {
+    const first = [read(-1000, "expense"), read(-1000, "expense")]
+    const second = [read(-1000, "expense"), read(-2000, "expense")]
+    const repeated = findRepeatedRows([
+        { group: "1", rows: first },
+        { group: "1", rows: second },
+    ])
+    assert.equal(repeated.size, 1)
+    assert.ok(repeated.has(second[0]))
+    assert.equal(findRepeatedRows([{ group: "1", rows: first }, { group: "2", rows: second }]).size, 0)
+    assert.equal(findRepeatedRows([{ group: null, rows: first }, { group: null, rows: second }]).size, 0)
 })
