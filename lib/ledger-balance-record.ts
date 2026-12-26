@@ -3,6 +3,7 @@
  * 計算は `lib/ledger-balance.ts`、DBは `lib/ledger-balance-record-service.ts`、経緯は `docs/ledger-balance-record.md`。
  */
 import { isValidIsoDate, parseYen } from "@/lib/ledger-input"
+import type { ReadStatementRow } from "@/lib/ledger-statement-import"
 
 export type BalanceRecordSource = "MANUAL" | "IMAGE" | "CSV"
 
@@ -99,6 +100,8 @@ export interface ReadBalanceGroup {
     /** 画像に書かれていた口座名。CSVならファイル名 */
     label: string
     rows: DayBalance[]
+    /** 画像から読んだ取引（#2084）。CSVには無い */
+    entries?: ReadStatementRow[]
 }
 
 export interface ReadBalances {

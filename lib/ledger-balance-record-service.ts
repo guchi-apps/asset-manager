@@ -92,7 +92,7 @@ export async function upsertBalanceRecordInTx(tx: Db, userId: string, record: Pa
     })
 }
 
-async function loadRecordableAccounts(db: Db, userId: string, records: readonly ParsedBalanceRecord[]) {
+export async function loadRecordableAccounts(db: Db, userId: string, records: readonly ParsedBalanceRecord[]) {
     const accounts = await db.ledgerAccount.findMany({
         where: { userId, id: { in: [...new Set(records.map((r) => r.accountId))] } },
         select: { id: true, name: true, kind: true, purpose: true, openingBalance: true, openingDate: true },
