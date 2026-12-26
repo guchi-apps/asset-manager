@@ -250,15 +250,34 @@ describe("残高の読み取り（#2077）", () => {
             rows: [row(BANK, "12-03", -100, 900), row(BANK, "12-03", 200, 1000), row(CARD, null, null, 4000), row(99, null, null, 7, "知らない銀行"), row(BANK, "2099-01-01", null, 1)],
         })
         const result = parseBalanceImage({ text, refused: false }, accounts, "2026-12-10")
+        const entry = (change: number, balance: number, nature: string) => ({
+            date: "2026-12-03", change, balance, description: "", nature, counterAccountId: null, categoryId: null,
+        })
         assert.deepEqual(result, {
             groups: [
-                { accountId: BANK, label: "", rows: [{ date: "2026-12-03", balance: 900 }] },
-                { accountId: CARD, label: "", rows: [{ date: "2026-12-10", balance: -4000 }] },
-                { accountId: null, label: "知らない銀行", rows: [{ date: "2026-12-10", balance: 7 }] },
+                { accountId: BANK, label: "", rows: [{ date: "2026-12-03", balance: 900 }], entries: [entry(-100, 900, "expense"), entry(200, 1000, "income")] },
+                { accountId: CARD, label: "", rows: [{ date: "2026-12-10", balance: -4000 }], entries: [] },
+                { accountId: null, label: "知らない銀行", rows: [{ date: "2026-12-10", balance: 7 }], entries: [] },
             ],
             skipped: 1,
         })
         assert.throws(() => parseBalanceImage({ text: '{"rows":[]}', refused: false }, accounts, "2026-12-10"), /読み取れません/)
+    })
+
+    it("残高の無い明細の行は取引だけを返し、日付の無い行は取引にしない", () => {
+        const accounts = [{ id: CARD, name: "架空カード", kind: "CARD" }]
+        const text = JSON.stringify({
+            rows: [
+                { accountId: CARD, date: "12-05", change: -500, balance: null, description: " 架空商店 ", nature: "expense", counterAccountId: 99, categoryId: 3 },
+                { accountId: CARD, date: null, change: -500, balance: null },
+            ],
+        })
+        const result = parseBalanceImage({ text, refused: false }, accounts, "2026-12-10")
+        assert.equal(result.skipped, 1)
+        assert.deepEqual(result.groups[0].rows, [])
+        assert.deepEqual(result.groups[0].entries, [
+            { date: "2026-12-05", change: -500, balance: null, description: "架空商店", nature: "expense", counterAccountId: null, categoryId: 3 },
+        ])
     })
 
     it("保存する前の検証", () => {

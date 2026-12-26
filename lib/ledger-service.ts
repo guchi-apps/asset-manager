@@ -1008,7 +1008,7 @@ async function resolvePaymentAccounts(userId: string, input: ParsedEntry): Promi
 
 /* ───────────── 取引 ───────────── */
 
-async function assertCategoriesUsable(userId: string, kind: ParsedEntry["kind"], lines: ParsedEntry["lines"]): Promise<void> {
+export async function assertCategoriesUsable(userId: string, kind: ParsedEntry["kind"], lines: ParsedEntry["lines"]): Promise<void> {
     const wanted = [...new Set(lines.map((l) => l.categoryId).filter((id): id is number => id != null))]
     if (wanted.length === 0) return
     const rows = await prisma.ledgerCategory.findMany({
@@ -1038,37 +1038,42 @@ export async function createEntry(userId: string, parsed: ParsedEntry): Promise<
     const input = await resolvePaymentAccounts(userId, parsed)
     return prisma.$transaction(async (tx) => {
         await lockAccountsForWrite(tx, userId, [input.fromAccountId, input.toAccountId, ...input.payments.map((p) => p.accountId)])
-        await assertRefundSource(tx, userId, input.refundOfEntryId, null)
-        await assertPointEarningAccounts(tx, userId, input.pointEarnings)
-        const entry = await tx.ledgerEntry.create({
-            data: {
-                userId,
-                kind: input.kind,
-                status: input.status,
-                date: input.date,
-                time: input.time,
-                amount: input.amount,
-                fromAccountId: input.fromAccountId,
-                toAccountId: input.toAccountId,
-                place: input.place,
-                memo: input.memo,
-                excludeFromTotals: input.excludeFromTotals,
-                special: input.special,
-                spreadMonths: input.spreadMonths,
-                spreadInterval: input.spreadInterval,
-                refundOfEntryId: input.refundOfEntryId,
-                counterparty: input.counterparty,
-                ...rewardOverrideData(input),
-                ...pointRateData(input),
-                origin: "MANUAL",
-                lines: { create: lineRows(input.lines) },
-                advances: { create: advanceRows(userId, input.advances) },
-                payments: { create: paymentRows(userId, input.payments) },
-                ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings) } } : {}),
-            },
-        })
-        return entry.id
+        return createEntryInTx(tx, userId, input)
     })
+}
+
+/** 取引1件を作る本体。カテゴリの確認と口座のロックは呼び出し側で済ませる */
+export async function createEntryInTx(tx: Prisma.TransactionClient, userId: string, input: ParsedEntry): Promise<number> {
+    await assertRefundSource(tx, userId, input.refundOfEntryId, null)
+    await assertPointEarningAccounts(tx, userId, input.pointEarnings)
+    const entry = await tx.ledgerEntry.create({
+        data: {
+            userId,
+            kind: input.kind,
+            status: input.status,
+            date: input.date,
+            time: input.time,
+            amount: input.amount,
+            fromAccountId: input.fromAccountId,
+            toAccountId: input.toAccountId,
+            place: input.place,
+            memo: input.memo,
+            excludeFromTotals: input.excludeFromTotals,
+            special: input.special,
+            spreadMonths: input.spreadMonths,
+            spreadInterval: input.spreadInterval,
+            refundOfEntryId: input.refundOfEntryId,
+            counterparty: input.counterparty,
+            ...rewardOverrideData(input),
+            ...pointRateData(input),
+            origin: "MANUAL",
+            lines: { create: lineRows(input.lines) },
+            advances: { create: advanceRows(userId, input.advances) },
+            payments: { create: paymentRows(userId, input.payments) },
+            ...(input.pointEarnings ? { pointEarnings: { create: pointEarningRows(userId, input.pointEarnings) } } : {}),
+        },
+    })
+    return entry.id
 }
 
 /**

@@ -10,14 +10,25 @@ import { CurrencyInput } from "@/components/ui/currency-input"
 import { DateField } from "@/components/ui/date-field"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { canReadBalanceImageAction, previewBalanceRecordsAction, readBalanceCsvAction, readBalanceImageAction, saveBalanceRecordsAction } from "@/app/actions/ledger"
+import {
+    canReadBalanceImageAction,
+    getStatementImportContextAction,
+    previewBalanceRecordsAction,
+    readBalanceCsvAction,
+    readBalanceImageAction,
+    saveBalanceRecordsAction,
+    saveStatementImportAction,
+} from "@/app/actions/ledger"
 import { formatDate, formatYen } from "@/components/ledger/format"
+import { resolveEntry, StatementEntryList, type DraftEntry, type ResolvedEntry } from "@/components/ledger/statement-entry-list"
 import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
 import { mergeReadRows, type BalanceRecordInput, type BalanceRecordSource, type ReadBalances } from "@/lib/ledger-balance-record"
 import type { BalanceRecordPreview, BalanceRecordView } from "@/lib/ledger-balance-record-service"
 import { prefersBalanceRecord, type ExternalBalance } from "@/lib/ledger-external-balance"
 import type { LedgerAccountView } from "@/lib/ledger-service"
+import { judgeStatementRows, MAX_STATEMENT_ENTRIES, mergeStatementRows, type CandidateRow } from "@/lib/ledger-statement-import"
+import type { StatementImportContext } from "@/lib/ledger-statement-import-service"
 import { shrinkImage } from "@/lib/receipt-image-resize"
 
 interface Row {
@@ -34,6 +45,8 @@ interface Group {
     label: string | null
     source: BalanceRecordSource
     rows: Row[]
+    /** 画像から読んだ取引（#2084） */
+    entries: DraftEntry[]
     /** たたまずに全部の日付を出す */
     expanded: boolean
 }
@@ -43,19 +56,28 @@ const COLLAPSED_ROWS = 8
 
 let nextKey = 1
 const newRow = (date: string, balance = ""): Row => ({ key: nextKey++, checked: true, date, balance })
-const newGroup = (accountId: number | null, rows: Row[], source: BalanceRecordSource = "MANUAL", label: string | null = null): Group => ({
+const newGroup = (
+    accountId: number | null,
+    rows: Row[],
+    source: BalanceRecordSource = "MANUAL",
+    label: string | null = null,
+    entries: DraftEntry[] = []
+): Group => ({
     key: nextKey++,
     accountId,
     label,
     source,
     rows,
+    entries,
     expanded: false,
 })
 
-const isEmpty = (group: Group) => group.rows.every((r) => r.balance === "")
+const isEmpty = (group: Group) => group.rows.every((r) => r.balance === "") && group.entries.length === 0
+const EMPTY_CONTEXT: StatementImportContext = { accounts: [], categories: { EXPENSE: [], INCOME: [] }, movements: [] }
 
 /**
  * 口座の残高を日付ごとに記録する（Issue #2077）。手入力のほか、画像・CSVから読み取って確かめてから保存する。
+ * 画像の明細に入出金があれば、取引も確かめて一緒に登録できる（#2084）。
  * 保存する前に、現在の残高がどう変わるかを出す。`edit` を渡すと、その記録1件の日付・金額を直す。
  */
 export function BalanceRecordDialog({
@@ -87,6 +109,11 @@ export function BalanceRecordDialog({
     const [holdZaim, setHoldZaim] = React.useState(true)
     const [saving, setSaving] = React.useState(false)
     const [preview, setPreview] = React.useState<{ data: BalanceRecordPreview[]; error: string | null }>({ data: [], error: null })
+    const [context, setContext] = React.useState<{ range: string; data: StatementImportContext; error: string | null }>({
+        range: "",
+        data: EMPTY_CONTEXT,
+        error: null,
+    })
     const loaded = useExternalBalances("", open && !external)
     const zaimSource = external ?? loaded
     const zaim: ReadonlyMap<number, ExternalBalance> = zaimSource.balances
@@ -115,6 +142,8 @@ export function BalanceRecordDialog({
         setProgress(null)
         setHoldZaim(edit ? edit.zaimAmount !== null : true)
         setPreview({ data: [], error: null })
+        // 前に保存した取引を判定に入れるため、登録済みの取引は開くたびに読み直す
+        setContext({ range: "", data: EMPTY_CONTEXT, error: null })
         // 開いている間に accounts が変わっても、入力中の値を巻き戻さない
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open])
@@ -142,6 +171,48 @@ export function BalanceRecordDialog({
         const zaimAmount = !holdZaim ? null : !ext ? (edit?.zaimAmount ?? null) : ext.lastUpdatedAt === null ? ext.amount : null
         return [{ accountId: group.accountId, date: row.date, balance: row.balance, source: group.source, zaimAmount }]
     })
+
+    const entryDates = groups.flatMap((g) => g.entries.map((e) => e.edit.date ?? e.date)).filter((d) => d !== "").sort()
+    const range = entryDates.length === 0 ? "" : `${entryDates[0]}|${entryDates[entryDates.length - 1]}`
+    React.useEffect(() => {
+        if (!open || range === "") return
+        let cancelled = false
+        const [from, to] = range.split("|")
+        getStatementImportContextAction(from, to)
+            .then((result) => {
+                if (cancelled) return
+                setContext(result.success ? { range, data: result.data, error: null } : { range: "", data: EMPTY_CONTEXT, error: result.error })
+            })
+            .catch(() => {
+                if (!cancelled) setContext({ range: "", data: EMPTY_CONTEXT, error: "登録済みの取引を読めませんでした" })
+            })
+        return () => {
+            cancelled = true
+        }
+    }, [open, range])
+    // 登録済みの判定が済むまで保存できない（初期のチェックのまま二重に登録しないため）
+    const contextReady = range === "" || context.range === range
+
+    const resolved = new Map<number, ResolvedEntry>()
+    const candidates: CandidateRow[] = []
+    for (const group of groups) {
+        for (const entry of group.entries) {
+            const value = resolveEntry(entry, group.accountId, context.data.accounts, context.data.categories)
+            resolved.set(entry.key, value)
+            candidates.push({
+                key: entry.key,
+                accountId: group.accountId,
+                date: value.date,
+                amount: value.signed,
+                kind: value.kind,
+                counterAccountId: value.counterAccountId,
+            })
+        }
+    }
+    const reasons = judgeStatementRows(candidates, context.data.movements)
+    const pickedEntries = groups.flatMap((g) => g.entries.filter((e) => e.checked ?? !reasons.has(e.key)).map((entry) => ({ group: g, entry })))
+    const entryInputs = pickedEntries.flatMap(({ entry }) => resolved.get(entry.key)?.input ?? [])
+    const incompleteEntry = entryInputs.length !== pickedEntries.length
 
     const recordsKey = JSON.stringify(records)
     React.useEffect(() => {
@@ -171,31 +242,44 @@ export function BalanceRecordDialog({
     const updateRow = (group: Group, key: number, change: Partial<Row>) =>
         updateGroup(group.key, (g) => ({ ...g, rows: g.rows.map((r) => (r.key === key ? { ...r, ...change } : r)) }))
     const removeRow = (group: Group, key: number) =>
-        setGroups((prev) => prev.map((g) => (g.key === group.key ? { ...g, rows: g.rows.filter((r) => r.key !== key) } : g)).filter((g) => g.rows.length > 0))
+        setGroups((prev) =>
+            prev
+                .map((g) => (g.key === group.key ? { ...g, rows: g.rows.filter((r) => r.key !== key) } : g))
+                .filter((g) => g.rows.length > 0 || g.entries.length > 0)
+        )
 
     /** `chosen` は、読み取る前に何も入れていない欄で選んであった口座 */
     const applyRead = (source: "IMAGE" | "CSV", fileName: string, data: ReadBalances, chosen: number | null) => {
         const count = data.groups.reduce((sum, g) => sum + g.rows.length, 0)
-        if (count === 0) {
+        const entryCount = data.groups.reduce((sum, g) => sum + (g.entries?.length ?? 0), 0)
+        if (count === 0 && entryCount === 0) {
             toast.error(`${fileName} に使える残高がありませんでした`)
             return
         }
         setGroups((prev) => {
             const next = prev.filter((g) => !isEmpty(g))
             for (const g of data.groups) {
-                if (g.rows.length === 0) continue
+                const entries = (g.entries ?? []).map((e): DraftEntry => ({ ...e, key: nextKey++, checked: null, edit: {} }))
+                if (g.rows.length === 0 && entries.length === 0) continue
                 // CSVには口座名が無いので、選んであった口座を引き継ぐ
                 const accountId = only ?? g.accountId ?? (data.groups.length === 1 ? chosen : null)
                 const rows = [...g.rows].reverse().map((r) => newRow(r.date, String(r.balance)))
                 // 同じ口座を写した画像が続くときは、1つの欄にまとめる
                 const index = accountId === null ? -1 : next.findIndex((n) => n.accountId === accountId && n.source === source)
-                if (index < 0) next.push(newGroup(accountId, rows, source, g.label || fileName))
-                else next[index] = { ...next[index], rows: mergeReadRows(next[index].rows, rows) }
+                if (index < 0) next.push(newGroup(accountId, rows, source, g.label || fileName, mergeStatementRows([], entries)))
+                else {
+                    next[index] = {
+                        ...next[index],
+                        rows: mergeReadRows(next[index].rows, rows),
+                        entries: mergeStatementRows(next[index].entries, entries),
+                    }
+                }
             }
             return next
         })
         const skipped = data.skipped > 0 ? `（${data.skipped}行は日付か残高を読めず、使っていません）` : ""
-        setNotes((prev) => [...prev, `${fileName} から ${count}件の残高を読み取りました${skipped}`])
+        const found = entryCount > 0 ? `${count}件の残高と${entryCount}件の取引` : `${count}件の残高`
+        setNotes((prev) => [...prev, `${fileName} から ${found}を読み取りました${skipped}`])
     }
 
     const readFiles = async (kind: "image" | "csv", files: File[]) => {
@@ -233,12 +317,15 @@ export function BalanceRecordDialog({
         event.stopPropagation()
         setSaving(true)
         try {
-            const result = await saveBalanceRecordsAction(records, edit?.id ?? null)
+            const result =
+                entryInputs.length > 0
+                    ? await saveStatementImportAction(records, entryInputs)
+                    : await saveBalanceRecordsAction(records, edit?.id ?? null)
             if (!result.success) {
                 toast.error(result.error)
                 return
             }
-            toast.success(edit ? "残高の記録を直しました" : `${records.length}件の残高を記録しました`)
+            toast.success(edit ? "残高の記録を直しました" : `${saveSummary}しました`)
             onSaved()
             onClose()
         } catch {
@@ -249,7 +336,18 @@ export function BalanceRecordDialog({
     }
 
     const previewByAccount = new Map(preview.data.map((p) => [p.accountId, p]))
-    const canSave = records.length > 0 && records.length === picked.length && !preview.error && reading === null && !zaimPending
+    const canSave =
+        records.length + entryInputs.length > 0 &&
+        records.length === picked.length &&
+        !incompleteEntry &&
+        entryInputs.length <= MAX_STATEMENT_ENTRIES &&
+        contextReady &&
+        !preview.error &&
+        reading === null &&
+        !zaimPending
+    const saveSummary = [records.length > 0 ? `${records.length}件の残高を記録` : null, entryInputs.length > 0 ? `${entryInputs.length}件の取引を登録` : null]
+        .filter(Boolean)
+        .join("・")
 
     return (
         <Dialog open={open} onOpenChange={(next) => !next && !saving && onClose()}>
@@ -257,7 +355,7 @@ export function BalanceRecordDialog({
                 <DialogHeader>
                     <DialogTitle>{edit ? "残高の記録を直す" : "残高を記録"}</DialogTitle>
                     <DialogDescription>
-                        その日の終わりの残高を入れます。取引は作られず、その日までの明細があとから届いても残高は変わりません。
+                        その日の終わりの残高を入れます。その日までの明細があとから届いても残高は変わりません。入出金明細の画像からは、取引も登録できます。
                     </DialogDescription>
                 </DialogHeader>
                 <form className="flex min-w-0 flex-col gap-4" onSubmit={submit}>
@@ -389,7 +487,28 @@ export function BalanceRecordDialog({
                                         残り{group.rows.length - visible.length}件を表示
                                     </Button>
                                 )}
-                                {account?.kind === "CARD" && <span className="text-xs text-muted-foreground">カードは、未払いの額をマイナスで入れます</span>}
+                                {group.entries.length > 0 && (
+                                    <div className="flex min-w-0 flex-col gap-1 border-t pt-2">
+                                        <span className="text-sm font-medium">取引</span>
+                                        {group.rows.length === 0 && (
+                                            <span className="text-xs text-muted-foreground">
+                                                残高が書かれていないため記録はしません。登録した取引がそのまま残高を動かします。
+                                            </span>
+                                        )}
+                                        <StatementEntryList
+                                            entries={group.entries}
+                                            accountId={group.accountId}
+                                            accounts={context.data.accounts}
+                                            today={today}
+                                            resolved={resolved}
+                                            reasons={reasons}
+                                            onChange={(key, change) =>
+                                                updateGroup(group.key, (g) => ({ ...g, entries: g.entries.map((e) => (e.key === key ? { ...e, ...change } : e)) }))
+                                            }
+                                        />
+                                    </div>
+                                )}
+                                {account?.kind === "CARD" && group.rows.length > 0 && <span className="text-xs text-muted-foreground">カードは、未払いの額をマイナスで入れます</span>}
                                 {!edit && group.source === "MANUAL" && (
                                     <Button
                                         type="button"
@@ -405,6 +524,9 @@ export function BalanceRecordDialog({
                             </fieldset>
                         )
                     })}
+                    {entryInputs.some((e) => e.kind === "TRANSFER") && (
+                        <p className="text-xs text-muted-foreground">振替は、相手の口座の残高も動かします。</p>
+                    )}
                     {needsHold && <ZaimHoldField checked={holdZaim} onCheckedChange={setHoldZaim} />}
                     <p role="status" className="text-xs text-muted-foreground empty:hidden">
                         {zaimPending
@@ -414,7 +536,15 @@ export function BalanceRecordDialog({
                               : null}
                     </p>
                     <p role="alert" className="text-sm text-destructive empty:hidden">
-                        {preview.error ?? (missingAccount ? "口座を選んでください" : null)}
+                        {preview.error ??
+                            context.error ??
+                            (missingAccount || pickedEntries.some(({ group }) => group.accountId === null)
+                                ? "口座を選んでください"
+                                : incompleteEntry
+                                  ? "登録する取引の日付・金額・相手の口座を確かめてください"
+                                  : entryInputs.length > MAX_STATEMENT_ENTRIES
+                                    ? `一度に登録できる取引は${MAX_STATEMENT_ENTRIES}件までです`
+                                    : null)}
                     </p>
                     <DialogFooter>
                         <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
@@ -422,7 +552,7 @@ export function BalanceRecordDialog({
                         </Button>
                         <Button type="submit" disabled={!canSave || saving}>
                             {saving && <Loader2 className="animate-spin" />}
-                            {edit ? "保存" : records.length > 0 ? `${records.length}件を記録` : "記録"}
+                            {edit ? "保存" : entryInputs.length > 0 ? saveSummary : records.length > 0 ? `${records.length}件を記録` : "記録"}
                         </Button>
                     </DialogFooter>
                 </form>
