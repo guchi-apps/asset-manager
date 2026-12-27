@@ -622,7 +622,7 @@ function AssetDetailPageContent() {
                     <div className="flex items-center gap-2 self-end sm:self-auto">
                         {category?.children && category.children.length > 0 && (
                             <Select value={historyFilter} onValueChange={setHistoryFilter}>
-                                <SelectTrigger className="h-9 w-[140px] text-xs">
+                                <SelectTrigger aria-label="表示する資産" className="h-9 w-[140px] text-xs">
                                     <SelectValue placeholder="すべて表示" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -811,7 +811,7 @@ function AssetDetailPageContent() {
                                 }}
                                 disabled={!hasCostBasis}
                             >
-                                <SelectTrigger>
+                                <SelectTrigger aria-label="種別">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>

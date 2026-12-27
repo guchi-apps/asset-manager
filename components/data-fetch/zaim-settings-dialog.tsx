@@ -31,9 +31,9 @@ import {
     DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { ZaimKindBadges } from "./zaim-kind-badge"
 import { getCategories, updateValuationSettingsAction } from "@/app/actions/categories"
 import { testZaimFetchAction } from "@/app/actions/zaim"
+import { classifyUnmatchedItems, type LedgerAccountNameRef } from "@/lib/data-fetch-unmatched"
 
 /**
  * Zaim表示名（`valuationAlias`）の対応付け設定。
@@ -56,10 +56,13 @@ interface ValuationCategory {
 export function ZaimSettingsDialog({
     open,
     onOpenChange,
+    ledgerAccounts = [],
     onSaved,
 }: {
     open: boolean
     onOpenChange: (open: boolean) => void
+    /** 家計簿の口座と対応付けたZaim名。テスト読み込みの「未対応」から除く（#2102） */
+    ledgerAccounts?: LedgerAccountNameRef[]
     /** 保存後に呼ぶ。呼び出し側で画面を作り直す。 */
     onSaved?: () => void
 }) {
@@ -90,7 +93,7 @@ export function ZaimSettingsDialog({
             })
             .catch((error) => {
                 console.error("Fetch error:", error)
-                if (!cancelled) toast.error("カテゴリの取得に失敗しました")
+                if (!cancelled) toast.error("投資資産の取得に失敗しました")
             })
             .finally(() => {
                 if (!cancelled) setIsLoading(false)
@@ -101,6 +104,14 @@ export function ZaimSettingsDialog({
         }
     }, [open])
 
+    // 家計簿の口座で管理しているものは投資資産への対応付けが要らないので、未対応に並べない（#2102）
+    const { unmatched, ledger: ledgerManaged } = classifyUnmatchedItems(
+        testResult?.unmatched ?? [],
+        (name) => name,
+        ledgerAccounts
+    )
+
+    const targetCount = items.filter((item) => item.isValuationTarget).length
     const hiddenCount = items.filter((item) => !item.isValuationTarget).length
     const visibleItems = showHidden ? items : items.filter((item) => item.isValuationTarget)
 
@@ -187,19 +198,30 @@ export function ZaimSettingsDialog({
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-h-[80vh] flex flex-col sm:max-w-[560px]">
+            <DialogContent className="max-h-[80vh] flex flex-col overflow-y-auto sm:max-w-[560px]">
                 <DialogHeader>
                     <DialogTitle>Zaim対応付け設定</DialogTitle>
                     <DialogDescription>
-                        自動取得の対象と、カテゴリごとのZaim表示名を設定します。
-                        Zaim表示名を設定した項目のみ自動取得の対象になります。
-                        口座の残高は「口座名」、証券口座の銘柄は「口座名/銘柄名」で指定します。
-                        同じ銘柄を旧NISA・新NISA等に分けている場合は、同じZaim表示名を複数の項目に設定すると、Zaimの表示順に上から割り当てます。
+                        投資資産ごとに、Zaimでの名前を設定します。
                     </DialogDescription>
                 </DialogHeader>
 
-                {hiddenCount > 0 && (
-                    <div className="flex justify-end">
+                <details className="shrink-0 rounded-md border px-3 py-2 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer font-medium text-foreground">Zaimでの名前の書き方</summary>
+                    <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                        <li>名前を設定した投資資産だけを自動で取得します</li>
+                        <li>口座の残高は「口座名」、証券口座の銘柄は「口座名/銘柄名」で書きます</li>
+                        <li>
+                            同じ銘柄を旧NISA・新NISAなどに分けているときは、両方に同じ名前を付けると、Zaimの表示順に上から割り当てます
+                        </li>
+                    </ul>
+                </details>
+
+                <div className="flex min-h-8 shrink-0 items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">
+                        投資資産 <span className="tabular-nums">{targetCount}</span>件
+                    </h3>
+                    {hiddenCount > 0 && (
                         <Button
                             variant="ghost"
                             size="sm"
@@ -208,12 +230,12 @@ export function ZaimSettingsDialog({
                         >
                             {showHidden ? "対象外を隠す" : `すべて表示する（対象外 ${hiddenCount}件）`}
                         </Button>
-                    </div>
-                )}
+                    )}
+                </div>
 
-                <div className="flex-1 overflow-y-auto pr-2 -mr-2 min-h-[300px]">
+                <div className="flex-1 overflow-y-auto pr-2 -mr-2 min-h-24">
                     {isLoading ? (
-                        <div className="flex h-[300px] items-center justify-center">
+                        <div className="flex h-40 items-center justify-center">
                             <Loader2 className="size-5 animate-spin text-muted-foreground" />
                         </div>
                     ) : (
@@ -242,14 +264,14 @@ export function ZaimSettingsDialog({
                 </div>
 
                 {testResult && (
-                    <div className="shrink-0 rounded-md border bg-muted/40 p-3 max-h-[30vh] overflow-y-auto text-xs space-y-3">
+                    <div className="rounded-md border bg-muted/40 p-3 max-h-[25vh] overflow-y-auto text-xs space-y-3">
                         <div>
                             <div className="font-medium mb-1">
-                                反映される項目（{testResult.entries.length}件）
+                                反映される投資資産（{testResult.entries.length}件）
                             </div>
                             {testResult.entries.length === 0 ? (
                                 <p className="text-muted-foreground">
-                                    一致した項目がありません。下の未対応の名称をZaim表示名に設定してください。
+                                    一致した項目がありません。下の未対応の名前を投資資産に設定してください。
                                 </p>
                             ) : (
                                 <ul className="space-y-1">
@@ -273,18 +295,15 @@ export function ZaimSettingsDialog({
 
                         <div>
                             <div className="font-medium mb-1">
-                                未対応のZaim項目（{testResult.unmatched.length}件）
+                                未対応（{unmatched.length}件）
                             </div>
-                            {testResult.unmatched.length === 0 ? (
+                            {unmatched.length === 0 ? (
                                 <p className="text-muted-foreground">すべて対応付けできています。</p>
                             ) : (
                                 <ul className="space-y-1">
-                                    {testResult.unmatched.map((name) => (
+                                    {unmatched.map(({ item: name }) => (
                                         <li key={name} className="flex items-center justify-between gap-2">
-                                            <span className="flex min-w-0 items-center gap-1.5">
-                                                <ZaimKindBadges names={name} />
-                                                <span className="font-mono min-w-0 break-all">{name}</span>
-                                            </span>
+                                            <span className="font-mono min-w-0 break-all">{name}</span>
                                             <Button
                                                 type="button"
                                                 variant="ghost"
@@ -302,11 +321,16 @@ export function ZaimSettingsDialog({
                                     ))}
                                 </ul>
                             )}
+                            {ledgerManaged.length > 0 && (
+                                <p className="mt-2 text-muted-foreground">
+                                    ほかに家計簿の口座で管理中のものが{ledgerManaged.length}件あります（対応付けは不要）
+                                </p>
+                            )}
                         </div>
                     </div>
                 )}
 
-                <DialogFooter className="pt-4 border-t sm:justify-between">
+                <DialogFooter className="shrink-0 pt-4 border-t sm:justify-between">
                     <Button
                         type="button"
                         variant="secondary"
@@ -320,7 +344,7 @@ export function ZaimSettingsDialog({
                         )}
                         {isTesting ? "テスト中..." : "テスト読み込み"}
                     </Button>
-                    <div className="flex gap-2">
+                    <div className="grid grid-cols-2 gap-2 sm:flex">
                         <Button variant="outline" onClick={() => onOpenChange(false)}>
                             キャンセル
                         </Button>
@@ -381,10 +405,7 @@ function ZaimSettingItem({
                 </div>
 
                 <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                        <span className="font-medium text-sm truncate">{item.name}</span>
-                        {item.isValuationTarget && <ZaimKindBadges names={item.valuationAlias ?? ""} />}
-                    </div>
+                    <div className="font-medium text-sm truncate">{item.name}</div>
                 </div>
 
                 <Button
@@ -405,7 +426,7 @@ function ZaimSettingItem({
                 <div className="px-3 pb-3 pt-0">
                     <Input
                         className="h-8 text-xs"
-                        placeholder="Zaim表示名（例: NTT / SBI 証券/オルカン）※設定した項目のみ自動取得対象"
+                        placeholder="Zaimでの名前（例: SBI証券/オルカン）"
                         value={item.valuationAlias ?? ""}
                         onChange={(e) => onAliasChange(e.target.value)}
                     />

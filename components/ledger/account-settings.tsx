@@ -1683,7 +1683,7 @@ function DeleteAccountSection({
  * 口座を別の口座へ結合する（#973）。二重に作った口座などを1つにまとめる。
  * 結合先を選ぶと、移る取引・消える振替の件数と結合後の残高を出し、結合元の口座名を入れるまで結合できない
  */
-function MergeAccountDialog({
+export function MergeAccountDialog({
     source,
     accounts,
     onClose,

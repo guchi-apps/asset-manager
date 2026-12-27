@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button"
 import { AccordionSection } from "@/components/ui/accordion"
 import { SyncSettings } from "@/components/ledger/sync-settings"
 import { CsvImport } from "@/components/ledger/csv-import"
-import { MappingSettings } from "@/components/ledger/mapping-settings"
+import { AccountMappingSettings, CategoryMappingSettings } from "@/components/ledger/mapping-settings"
 import type { DataFetchPageData } from "@/app/actions/data-fetch"
+import { runLedgerSyncAction } from "@/app/actions/ledger"
 import { runZaimSyncAction } from "@/app/actions/zaim"
 import type { DataFetchRunDetail } from "@/lib/data-fetch-log"
 import { describeDataFetchStatus, formatDataFetchTimestamp } from "@/lib/data-fetch-view"
@@ -81,27 +82,45 @@ export function DataFetchContent({
     const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT") ?? null
     const ledger = data.ledger
     const unmappedCount = ledger ? ledger.mapping.accounts.filter((a) => a.target === null).length : 0
+    const unmappedCategoryCount = ledger ? ledger.mapping.categories.filter((c) => c.resolvedCategoryId === null).length : 0
     const freshnessLabel = data.source ? describeZaimFreshness(data.source.freshness) : null
 
     // 夜間の定期実行が落ちた日に、その場で取り込み直すための口（#340）。
     // 評価額を保存するため、結果は件数まで出して何が起きたかを分かるようにする。
+    // 評価額と家計簿の明細は別の処理なので、片方が失敗してももう片方は取り込み、結果を分けて出す（#2102）。
     const handleSync = async () => {
         setIsSyncing(true)
         try {
-            const result = await runZaimSyncAction()
-            if (!result.success) {
-                toast.error(result.error)
-                return
-            }
-            // 上のカードは定期実行（SCHEDULED）だけを拾うため、押しても変わらない。
-            // 「失敗した」と読めてしまうので、件数と結果の在り処をここで必ず伝える。
-            toast.success(
-                `Zaimから取り込みました（${result.recordDayKey}ぶん）`,
-                {
-                    description:
-                        `反映 ${result.updated}件、見送り ${result.skipped}件、未対応 ${result.unmatched}件。明細は「実行履歴」の先頭にあります。`,
+            try {
+                const result = await runZaimSyncAction()
+                if (result.success) {
+                    // 結果のカードは定期実行（SCHEDULED）だけを拾うため、押しても変わらない。
+                    // 「失敗した」と読めてしまうので、件数と結果の在り処をここで必ず伝える。
+                    toast.success(`投資資産の評価額を取り込みました（${result.recordDayKey}ぶん）`, {
+                        description: `反映 ${result.updated}件、見送り ${result.skipped}件、未対応 ${result.unmatched}件。明細は「実行履歴」の先頭にあります。`,
+                    })
+                } else {
+                    toast.error("投資資産の評価額を取り込めませんでした", { description: result.error })
                 }
-            )
+            } catch (error) {
+                console.error("Zaim valuation sync failed:", error)
+                toast.error("投資資産の評価額を取り込めませんでした")
+            }
+
+            // 取り込み開始日を決めるまで、家計簿の明細は取り込めない
+            if (ledger?.sync.startDate) {
+                try {
+                    const result = await runLedgerSyncAction()
+                    if (result.success) {
+                        toast.success("家計簿の明細を取り込みました", { description: result.message })
+                    } else {
+                        toast.error("家計簿の明細を取り込めませんでした", { description: result.error })
+                    }
+                } catch (error) {
+                    console.error("Ledger sync failed:", error)
+                    toast.error("家計簿の明細を取り込めませんでした")
+                }
+            }
             router.refresh()
         } finally {
             setIsSyncing(false)
@@ -109,7 +128,7 @@ export function DataFetchContent({
     }
 
     // 画面名はヘッダーの `PageTitle` が出すため、ここでは繰り返さない。
-    // 何のための操作かで「評価額」「家計簿」「積立」「記録」に分け、ボタンや設定はその見出しの下に置く。
+    // 何のための操作かで「Zaimの取得（共通）」「投資資産」「家計簿」「積立」「記録」に分け、ボタンや設定はその見出しの下に置く。
     return (
         <div className="flex flex-col gap-6 px-1 py-2 md:px-2 md:py-4">
             <div className="-mb-4 flex justify-end">
@@ -127,6 +146,7 @@ export function DataFetchContent({
             <ZaimSettingsDialog
                 open={isSettingsOpen}
                 onOpenChange={setIsSettingsOpen}
+                ledgerAccounts={data.ledgerAccounts}
                 onSaved={() => router.refresh()}
             />
 
@@ -137,7 +157,7 @@ export function DataFetchContent({
             />
 
             {(data.canUseZaim || zaimRun) && (
-                <Group title="資産の評価額" description="Zaimの残高を毎晩、投資資産の評価額に記録します">
+                <Group title="Zaimの取得" description="投資資産の評価額と家計簿の明細を、毎日自動で取り込みます">
                     {data.canUseZaim && (
                         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                             {/* 巡回はAIDEが日次で行うため、押した瞬間の値ではない。いつの値かを常に出す。 */}
@@ -162,7 +182,6 @@ export function DataFetchContent({
                             </Button>
                         </div>
                     )}
-                    <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
                     <AccordionSection
                         id="zaim-run"
                         title="最新のZaim自動取得の明細"
@@ -188,22 +207,28 @@ export function DataFetchContent({
                         />
                     </AccordionSection>
                     {data.canUseZaim && (
-                        <>
-                            <SettingRow
-                                icon={Settings}
-                                title="Zaim対応付け設定"
-                                summary="資産とZaimの名称の組み合わせ"
-                                onClick={() => setIsSettingsOpen(true)}
-                            />
-                            <AccordionSection
-                                id="zaim-guide"
-                                title="こんなときは"
-                                summary="口座や銘柄を変えたときの手順"
-                                defaultOpen={openSection === "zaim-guide"}
-                            >
-                                <ZaimOperationsGuide />
-                            </AccordionSection>
-                        </>
+                        <AccordionSection
+                            id="zaim-guide"
+                            title="こんなときは"
+                            summary="口座や銘柄を変えたときの手順"
+                            defaultOpen={openSection === "zaim-guide"}
+                        >
+                            <ZaimOperationsGuide />
+                        </AccordionSection>
+                    )}
+                </Group>
+            )}
+
+            {(data.canUseZaim || zaimRun) && (
+                <Group title="投資資産" description="Zaimの金額を毎晩、投資資産の評価額に記録します">
+                    <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
+                    {data.canUseZaim && (
+                        <SettingRow
+                            icon={Settings}
+                            title="Zaim対応付け設定"
+                            summary="投資資産とZaimの名前"
+                            onClick={() => setIsSettingsOpen(true)}
+                        />
                     )}
                 </Group>
             )}
@@ -232,8 +257,8 @@ export function DataFetchContent({
                     </AccordionSection>
                     <AccordionSection
                         id="zaim-mapping"
-                        title="口座・カテゴリの対応"
-                        summary="口座とカテゴリの割り当て"
+                        title="口座の対応"
+                        summary="Zaimの口座名の割り当て"
                         badge={
                             unmappedCount > 0 ? (
                                 <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
@@ -244,12 +269,23 @@ export function DataFetchContent({
                         defaultOpen={openSection === "zaim-mapping"}
                         className={FLAT_CARD}
                     >
-                        <MappingSettings
-                            mapping={ledger.mapping}
-                            accounts={ledger.accounts}
-                            categories={ledger.categories}
-                            onChanged={() => router.refresh()}
-                        />
+                        <AccountMappingSettings mapping={ledger.mapping} accounts={ledger.accounts} onChanged={() => router.refresh()} />
+                    </AccordionSection>
+                    <AccordionSection
+                        id="zaim-category-mapping"
+                        title="カテゴリの対応"
+                        summary="Zaimのカテゴリの割り当て"
+                        badge={
+                            unmappedCategoryCount > 0 ? (
+                                <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                                    未設定 {unmappedCategoryCount}
+                                </span>
+                            ) : null
+                        }
+                        defaultOpen={openSection === "zaim-category-mapping"}
+                        className={FLAT_CARD}
+                    >
+                        <CategoryMappingSettings mapping={ledger.mapping} categories={ledger.categories} onChanged={() => router.refresh()} />
                     </AccordionSection>
                     <AccordionSection
                         id="zaim-csv"

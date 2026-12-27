@@ -29,7 +29,7 @@ export async function loadExternalBalances(userId: string, options: { includePoi
         prisma.ledgerAccount.findMany({ where: { userId }, select: { id: true, name: true, hasStatementFeed: true } }),
         prisma.ledgerSourceAccountMapping.findMany({
             where: { userId, provider: ZAIM_PROVIDER, target: "ACCOUNT", accountId: { not: null } },
-            select: { externalName: true, accountId: true },
+            select: { externalName: true, accountId: true, retired: true },
         }),
     ])
     const includePoints = options.includePoints === true
