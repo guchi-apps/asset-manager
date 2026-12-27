@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Ban, CalendarDays, Camera, Check, ChevronDown, ChevronRight, Clock, Folder, Landmark, Loader2, Map, NotebookPen, Plus, Scale, Split, Star, Store, Tag, Trash2, UserRound, Users, type LucideIcon } from "lucide-react"
+import { Ban, CalendarDays, Camera, Check, ChevronDown, ChevronRight, Clock, Folder, Landmark, Loader2, Map, NotebookPen, Plus, Scale, Split, Star, Tag, Trash2, UserRound, Users, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -27,6 +27,7 @@ import { AccountPickerPane, EXTERNAL_POINT, EXTERNAL_POINT_LABEL, LATER, PAY_LAT
 import { formatDate, formatYen } from "@/components/ledger/format"
 import { buildOffsetTransfer } from "@/lib/ledger-offset"
 import { isSpreadSpanValid, spreadSchedule, SPREAD_SPAN_MAX } from "@/lib/ledger-spread"
+import { PlaceField } from "@/components/ledger/place-field"
 import { NearbyPlaceSheet } from "@/components/ledger/nearby-place-sheet"
 import { RefundSourcePicker } from "@/components/ledger/refund-source-picker"
 import { RefundReceiptsPicker } from "@/components/ledger/refund-receipts-picker"
@@ -1134,9 +1135,13 @@ export function EntryFormDialog({
 
                         <RowGroup>
                             {kind !== "TRANSFER" && (
-                                <FieldRow icon={Store} htmlFor="ledger-place" label="お店・相手">
-                                    <div className="flex items-center gap-2">
-                                        <Input id="ledger-place" value={place} onChange={(e) => setPlace(e.target.value)} maxLength={191} className={cn(bare, "min-w-0 flex-1")} />
+                                <PlaceField
+                                    id="ledger-place"
+                                    kind={kind === "INCOME" ? "INCOME" : "EXPENSE"}
+                                    value={place}
+                                    onChange={setPlace}
+                                    maxLength={191}
+                                    trailing={
                                         <button
                                             type="button"
                                             onClick={() => setNearbyOpen(true)}
@@ -1144,8 +1149,8 @@ export function EntryFormDialog({
                                             className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-primary text-primary active:bg-primary/10">
                                             <Map className="size-5" aria-hidden />
                                         </button>
-                                    </div>
-                                </FieldRow>
+                                    }
+                                />
                             )}
                             {kind !== "TRANSFER" && !split && (
                                 <>

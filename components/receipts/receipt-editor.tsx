@@ -18,7 +18,6 @@ import {
     Plus,
     ReceiptText,
     RotateCcw,
-    Store,
     Tag,
     Tags,
     Trash2,
@@ -47,6 +46,7 @@ import {
 } from "@/lib/receipt-store-contact"
 import { Textarea } from "@/components/ui/textarea"
 import { FieldRow, RowGroup } from "@/components/ledger/field-row"
+import { PlaceField } from "@/components/ledger/place-field"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { CategoryPicker } from "@/components/receipts/category-picker"
 import { BulkCategorySheet } from "@/components/receipts/bulk-category-sheet"
@@ -674,16 +674,7 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
             {!readOnly && <ReceiptLedgerPoints ctrl={ledger} />}
 
             <RowGroup>
-                <FieldRow icon={Store} htmlFor="storeName" label="お店・相手">
-                    <Input
-                        id="storeName"
-                        value={storeName}
-                        disabled={readOnly}
-                        placeholder="店舗名"
-                        onChange={(event) => setStoreName(event.target.value)}
-                        className="h-9 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
-                    />
-                </FieldRow>
+                <PlaceField id="storeName" kind="EXPENSE" value={storeName} onChange={setStoreName} disabled={readOnly} placeholder="店舗名" />
                 <FieldRow icon={Phone} htmlFor="storePhone" label="電話番号">
                     <Input
                         id="storePhone"
