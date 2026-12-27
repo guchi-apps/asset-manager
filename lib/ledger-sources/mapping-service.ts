@@ -40,6 +40,8 @@ export interface AccountNameView {
     entryCount: number
     target: AccountMappingTarget | null
     accountId: number | null
+    /** 旧口座の名前か（#2104） */
+    retired: boolean
     /** Zaimアプリで非表示にした口座か（取り込み済みの ZaimAccount で無効、かつ名前が一致したもの。provider が zaim のときだけ） */
     zaimHidden: boolean
     /** この名前を使う取引の最新日（YYYY-MM-DD）。取引が無ければ null */
@@ -103,6 +105,7 @@ export async function loadMappingOverview(userId: string): Promise<MappingOvervi
         entryCount: 0,
         target: null,
         accountId: null,
+        retired: false,
         zaimHidden: isZaimHiddenName(provider, externalName, hiddenZaimNames),
         lastEntryDate: null,
         balanceOnly: false,
@@ -123,6 +126,7 @@ export async function loadMappingOverview(userId: string): Promise<MappingOvervi
         const view = accounts.get(key) ?? newView(mapping.provider, mapping.externalName)
         view.target = mapping.target === "INFO_SOURCE" ? "INFO_SOURCE" : "ACCOUNT"
         view.accountId = mapping.accountId
+        view.retired = mapping.retired
         accounts.set(key, view)
     }
 
@@ -192,12 +196,26 @@ export async function setAccountMapping(
             await tx.ledgerSourceAccountMapping.upsert({
                 where: { userId_provider_externalName: { userId, provider, externalName } },
                 create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
-                update: { target, accountId: target === "ACCOUNT" ? accountId : null },
+                // 対応先が変わったら「旧口座」の指定は外す（別の口座での新旧は分からないため。#2104）
+                update: {
+                    target,
+                    accountId: target === "ACCOUNT" ? accountId : null,
+                    ...(target === "ACCOUNT" && accountId === previousId ? {} : { retired: false }),
+                },
             })
         }
         await markZaimUnlinked(tx, userId, provider, previousId)
     })
     await invalidateLedgerSourceEtag(userId)
+}
+
+/** 対応付けた口座名を「旧口座」にする・戻す（#2104）。残高の照合にだけ効き、取り込みは変わらない */
+export async function setAccountMappingRetired(userId: string, provider: string, externalName: string, retired: boolean): Promise<void> {
+    const result = await prisma.ledgerSourceAccountMapping.updateMany({
+        where: { userId, provider, externalName, target: "ACCOUNT" },
+        data: { retired },
+    })
+    if (result.count === 0) throw new Error("口座の対応が見つかりません")
 }
 
 /**

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { AccordionSection } from "@/components/ui/accordion"
 import { SyncSettings } from "@/components/ledger/sync-settings"
 import { CsvImport } from "@/components/ledger/csv-import"
-import { MappingSettings } from "@/components/ledger/mapping-settings"
+import { AccountMappingSettings, CategoryMappingSettings } from "@/components/ledger/mapping-settings"
 import type { DataFetchPageData } from "@/app/actions/data-fetch"
 import { runZaimSyncAction } from "@/app/actions/zaim"
 import type { DataFetchRunDetail } from "@/lib/data-fetch-log"
@@ -81,6 +81,7 @@ export function DataFetchContent({
     const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT") ?? null
     const ledger = data.ledger
     const unmappedCount = ledger ? ledger.mapping.accounts.filter((a) => a.target === null).length : 0
+    const unmappedCategoryCount = ledger ? ledger.mapping.categories.filter((c) => c.resolvedCategoryId === null).length : 0
     const freshnessLabel = data.source ? describeZaimFreshness(data.source.freshness) : null
 
     // 夜間の定期実行が落ちた日に、その場で取り込み直すための口（#340）。
@@ -232,8 +233,8 @@ export function DataFetchContent({
                     </AccordionSection>
                     <AccordionSection
                         id="zaim-mapping"
-                        title="口座・カテゴリの対応"
-                        summary="口座とカテゴリの割り当て"
+                        title="口座の対応"
+                        summary="Zaimの口座名の割り当て"
                         badge={
                             unmappedCount > 0 ? (
                                 <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
@@ -244,12 +245,23 @@ export function DataFetchContent({
                         defaultOpen={openSection === "zaim-mapping"}
                         className={FLAT_CARD}
                     >
-                        <MappingSettings
-                            mapping={ledger.mapping}
-                            accounts={ledger.accounts}
-                            categories={ledger.categories}
-                            onChanged={() => router.refresh()}
-                        />
+                        <AccountMappingSettings mapping={ledger.mapping} accounts={ledger.accounts} onChanged={() => router.refresh()} />
+                    </AccordionSection>
+                    <AccordionSection
+                        id="zaim-category-mapping"
+                        title="カテゴリの対応"
+                        summary="Zaimのカテゴリの割り当て"
+                        badge={
+                            unmappedCategoryCount > 0 ? (
+                                <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                                    未設定 {unmappedCategoryCount}
+                                </span>
+                            ) : null
+                        }
+                        defaultOpen={openSection === "zaim-category-mapping"}
+                        className={FLAT_CARD}
+                    >
+                        <CategoryMappingSettings mapping={ledger.mapping} categories={ledger.categories} onChanged={() => router.refresh()} />
                     </AccordionSection>
                     <AccordionSection
                         id="zaim-csv"

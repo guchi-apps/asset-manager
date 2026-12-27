@@ -23,6 +23,8 @@ export interface ExternalBalanceMapping {
     /** Zaimでの口座名（取り込みの「口座名の対応」） */
     externalName: string
     accountId: number | null
+    /** 旧口座の名前（#2104）。残高の照合には使わない */
+    retired?: boolean
 }
 
 export interface ExternalBalanceSource {
@@ -45,6 +47,7 @@ export interface ExternalBalance {
  *
  * - 対象は明細が届く口座だけ（現金・PayPayは家計簿の計算を正とする）
  * - 候補の名前は「口座名の対応」でその口座に対応付けたZaimの口座名と、口座そのものの名前
+ * - 「旧口座」にした名前は候補から除く（口座そのものの名前と同じでも除く。#2104）
  * - 候補に当たる残高がちょうど1つのときだけ使う。2つ以上なら決められないので使わない
  * - 1つの残高が2つ以上の口座の候補になったときも、どれに付けるか決められないので使わない
  */
@@ -62,7 +65,9 @@ export function matchExternalBalances(
     const picked = new Map<number, ExternalBalanceSource>()
     for (const account of accounts) {
         if (!account.hasStatementFeed) continue
-        const names = new Set([account.name.trim(), ...mappings.filter((m) => m.accountId === account.id).map((m) => m.externalName.trim())])
+        const own = mappings.filter((m) => m.accountId === account.id)
+        const names = new Set([account.name.trim(), ...own.map((m) => m.externalName.trim())])
+        for (const m of own) if (m.retired) names.delete(m.externalName.trim())
         const hits = [...names].flatMap((n) => byName.get(n) ?? [])
         if (hits.length === 1) picked.set(account.id, hits[0])
     }

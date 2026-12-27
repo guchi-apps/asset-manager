@@ -177,6 +177,7 @@ function withBalanceOnlyAccounts(
         entryCount: 0,
         target: null,
         accountId: null,
+        retired: false,
         zaimHidden: false,
         lastEntryDate: null,
         balanceOnly: true,
