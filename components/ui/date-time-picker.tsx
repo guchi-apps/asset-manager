@@ -168,16 +168,28 @@ function PickerBody({
                 endMonth={new Date(new Date().getFullYear() + 10, 11)}
                 className="mx-auto"
             />
-            <button
-                type="button"
-                onClick={openTime}
-                className="hover:bg-accent mx-3 flex items-center justify-between rounded-md border-t px-2 py-3 text-sm">
-                <span>時刻</span>
-                <span className="text-muted-foreground flex items-center gap-1 tabular-nums">
-                    {formatTimeLabel(time) || "—"}
-                    <ChevronRightIcon className="size-4" />
-                </span>
-            </button>
+            <div className="mx-3 flex items-stretch border-t">
+                <button
+                    type="button"
+                    onClick={openTime}
+                    className="hover:bg-accent flex flex-1 items-center justify-between rounded-md px-2 py-3 text-sm">
+                    <span>時刻</span>
+                    <span className="text-muted-foreground flex items-center gap-1 tabular-nums">
+                        {formatTimeLabel(time) || "—"}
+                        <ChevronRightIcon className="size-4" />
+                    </span>
+                </button>
+                {/* 時刻の選択画面へ入らずに消せるようにする（#2113） */}
+                {time && (
+                    <button
+                        type="button"
+                        onClick={() => onTimeChange("")}
+                        aria-label="時刻をクリア"
+                        className="hover:bg-accent text-primary ml-1 min-w-14 shrink-0 rounded-md border-l px-2 text-sm">
+                        クリア
+                    </button>
+                )}
+            </div>
             <div className="p-3">
                 <Button type="button" className="w-full" onClick={onDone}>
                     完了

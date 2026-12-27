@@ -50,4 +50,11 @@ describe("buildAccountMappingLayout", () => {
         assert.deepEqual(layout.unmapped, [unmapped, orphan])
         assert.deepEqual(layout.infoSources, [info])
     })
+
+    it("利用者のグループ名が固定の見出しと同じでも、選択肢のキーは重ならない", () => {
+        const accounts = [account(1, "ポイント"), account(2, "未分類"), account(3, null), account(4, null, { kind: "POINT" })]
+        const keys = buildAccountMappingLayout([], accounts).options.map((o) => o.key)
+        assert.equal(keys.length, 4)
+        assert.equal(new Set(keys).size, 4)
+    })
 })

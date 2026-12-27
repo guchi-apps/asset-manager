@@ -97,7 +97,7 @@ export function DataFetchContent({
                     // 結果のカードは定期実行（SCHEDULED）だけを拾うため、押しても変わらない。
                     // 「失敗した」と読めてしまうので、件数と結果の在り処をここで必ず伝える。
                     toast.success(`投資資産の評価額を取り込みました（${result.recordDayKey}ぶん）`, {
-                        description: `反映 ${result.updated}件、見送り ${result.skipped}件、未対応 ${result.unmatched}件。明細は「実行履歴」の先頭にあります。`,
+                        description: `反映 ${result.updated}件、見送り ${result.skipped}件、未対応 ${result.unmatched}件。内訳は「実行履歴」にあります。`,
                     })
                 } else {
                     toast.error("投資資産の評価額を取り込めませんでした", { description: result.error })
