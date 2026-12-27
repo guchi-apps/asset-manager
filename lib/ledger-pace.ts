@@ -13,7 +13,7 @@ import { effectiveAdvanceTotal, scaleLinesToOwn } from "@/lib/ledger-advances"
 import type { LedgerPeriod } from "@/lib/ledger-period"
 import type { DatedSummaryEntry } from "@/lib/ledger-trend"
 import type { UpcomingRecurring } from "@/lib/ledger-upcoming-recurring"
-import { isWorkCategory, summarizeLedger, type SummaryCategory, type SummaryEntry } from "@/lib/ledger-summary"
+import { isWorkCategory, type SummaryCategory, type SummaryEntry } from "@/lib/ledger-summary"
 
 /** 見込みを出し始める経過日数（期間の初日を1日目と数える） */
 export const PACE_MIN_DAYS = 5
@@ -27,14 +27,21 @@ export interface PaceForecast {
     band: number
 }
 
-/** 投資の目安に使う過去の期間の最大数 */
-export const SAVINGS_ESTIMATE_PERIODS = 3
+/** 平均の線に使う過去の期間の最大数（#2119） */
+export const AVERAGE_PERIOD_COUNT = 12
+/** 着地の見込みの比率の基にする過去の期間の最大数 */
+export const FORECAST_PERIOD_COUNT = 6
 
-export interface SavingsEstimate {
-    /** 投資（証券口座への振替）の目安。振替があった期間の平均 */
-    amount: number
+/** 過去の期間の「期間の初日から数えて同じ日まで」の累計の平均（#2119） */
+export interface PaceAverage {
     /** 平均に使った期間の数 */
     periods: number
+    /** 表示する期間の全日ぶんの累計の平均 */
+    total: number[]
+    /** `total` のうち特別な支出（`dailySpecial` と同じ数え方） */
+    special: number[]
+    /** `total` のうち仕事関連の支出（`dailyWork` と同じ数え方） */
+    work: number[]
 }
 
 export interface SpendPace {
@@ -50,12 +57,8 @@ export interface SpendPace {
     dailySpecial: number[]
     /** `daily` のうち仕事関連（会社関係のカテゴリ）の支出（#1258）。特別な支出の印が付いていても、この分は仕事関連として数える */
     dailyWork: number[]
-    /** 1つ前の期間の累計（同じ長さの全日ぶん。無ければ空） */
-    previous: number[]
-    /** 1つ前の期間の日別の特別な支出（`dailySpecial` と同じ数え方。#1282。`previous` と同じ長さ） */
-    previousDailySpecial: number[]
-    /** 1つ前の期間の日別の仕事関連の支出（`dailyWork` と同じ数え方。#1282。`previous` と同じ長さ） */
-    previousDailyWork: number[]
+    /** 過去の期間の平均の累計（#2119）。比べられる期間が無ければ null */
+    average: PaceAverage | null
     /** 今の期間が進行中か（見込みを出す対象か） */
     inProgress: boolean
     forecast: PaceForecast | null
@@ -63,8 +66,6 @@ export interface SpendPace {
     forecastBlockedBy: "days" | "history" | null
     /** 見込みが出るまでの残り日数（`days` のとき） */
     daysUntilForecast: number
-    /** 進行中の期間で、投資が決まる前でも実質収入を見積もるための目安（#1014）。終わった期間・過去の期間・実績が無いときは null */
-    savingsEstimate: SavingsEstimate | null
     /** 今日の翌日〜期間末の定期払いの予定（#1337）。日別の棒に薄く重ねる。着地の見込みには足さない。`loadSpendPace` が埋める */
     upcoming: UpcomingRecurring | null
 }
@@ -171,16 +172,31 @@ function median(sorted: readonly number[]): number {
 }
 
 /**
- * 投資の目安（#1014）。`past`（古い順）の末尾から最大 `SAVINGS_ESTIMATE_PERIODS` 期間を見て、
- * 振替があった期間の平均を返す。数え方は画面の「投資へ」（`summarizeLedger` の `toSavings`）と同じ。
+ * 過去の期間の累計を日ごとに平均する（#2119）。`past` のうち終了日が今日より前で、最初の取引（`firstDate`）がある期間より
+ * 後のものを、新しい方から最大 `AVERAGE_PERIOD_COUNT` 期間使う。表示する期間より短い期間は末日の累計のまま延ばし、
+ * 表示する期間の末日は各期間の合計で平均する（長い期間の末尾を落とさないため）。
  */
-export function typicalSavings(past: readonly LedgerPeriod[], entries: readonly DatedSummaryEntry[]): SavingsEstimate | null {
-    const amounts = past
-        .slice(-SAVINGS_ESTIMATE_PERIODS)
-        .map((period) => summarizeLedger(entries.filter((e) => e.date >= period.start && e.date <= period.end), []).toSavings)
-        .filter((v) => v > 0)
-    if (amounts.length === 0) return null
-    return { amount: Math.round(amounts.reduce((a, b) => a + b, 0) / amounts.length), periods: amounts.length }
+export function averagePace(
+    past: readonly LedgerPeriod[],
+    days: number,
+    entries: readonly DatedSummaryEntry[],
+    today: string,
+    firstDate: string | null,
+    categories: readonly SummaryCategory[] = []
+): PaceAverage | null {
+    if (firstDate === null) return null
+    const used = past.filter((p) => p.end < today && p.end >= firstDate).slice(-AVERAGE_PERIOD_COUNT)
+    if (used.length === 0) return null
+    const sums = { total: new Array<number>(days).fill(0), special: new Array<number>(days).fill(0), work: new Array<number>(days).fill(0) }
+    for (const period of used) {
+        const daily = dailyExpense(period, entries, categories)
+        for (const key of ["total", "special", "work"] as const) {
+            const cum = cumulative(daily[key])
+            for (let d = 0; d < days; d++) sums[key][d] += cum[d === days - 1 ? cum.length - 1 : Math.min(d, cum.length - 1)]
+        }
+    }
+    const mean = (values: number[]) => values.map((v) => Math.round(v / used.length))
+    return { periods: used.length, total: mean(sums.total), special: mean(sums.special), work: mean(sums.work) }
 }
 
 /** 1000円単位に丸める（「約 ¥165,000」のように見せるため） */
@@ -189,14 +205,15 @@ function roundTo(value: number, unit: number): number {
 }
 
 /**
- * `periods` は古い順で、最後が表示する期間。`today` は YYYY-MM-DD。
- * 過去の期間は最大6つ（呼び出し側が読み込んだぶん）を使う。
+ * `periods` は古い順で、最後が表示する期間。`today` は YYYY-MM-DD。`firstDate` は最初の取引の日付（無ければ null）。
+ * 平均の線は過去の期間を最大12、着地の見込みは直近の6つを使う。
  */
 export function computeSpendPace(
     periods: readonly LedgerPeriod[],
     entries: readonly DatedSummaryEntry[],
     today: string,
-    categories: readonly SummaryCategory[] = []
+    categories: readonly SummaryCategory[] = [],
+    firstDate: string | null = null
 ): SpendPace {
     const current = periods[periods.length - 1]
     const days = periodDays(current)
@@ -210,10 +227,6 @@ export function computeSpendPace(
     const dailySpecial = now.special.slice(0, shown)
     const dailyWork = now.work.slice(0, shown)
 
-    const prevPeriod = periods.length >= 2 ? periods[periods.length - 2] : null
-    const prevDaily = prevPeriod ? dailyExpense(prevPeriod, entries, categories) : null
-    const previous = prevDaily ? cumulative(prevDaily.total) : []
-
     const base: SpendPace = {
         days,
         todayIndex,
@@ -221,14 +234,11 @@ export function computeSpendPace(
         daily,
         dailySpecial,
         dailyWork,
-        previous,
-        previousDailySpecial: prevDaily ? prevDaily.special : [],
-        previousDailyWork: prevDaily ? prevDaily.work : [],
+        average: averagePace(periods.slice(0, -1), days, entries, today, firstDate, categories),
         inProgress,
         forecast: null,
         forecastBlockedBy: null,
         daysUntilForecast: 0,
-        savingsEstimate: inProgress ? typicalSavings(periods.slice(0, -1), entries) : null,
         upcoming: null,
     }
     if (!inProgress) return base
@@ -241,7 +251,7 @@ export function computeSpendPace(
     const regularSoFar = cumulative(now.regular)[todayIndex]
     const specialSoFar = actual[todayIndex] - regularSoFar
     const landings: number[] = []
-    for (const past of periods.slice(0, -1)) {
+    for (const past of periods.slice(0, -1).slice(-FORECAST_PERIOD_COUNT)) {
         const { regular } = dailyExpense(past, entries)
         const cum = cumulative(regular)
         const total = cum[cum.length - 1]

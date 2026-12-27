@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { PeriodPicker } from "@/components/ledger/period-picker"
 import { PeriodNavBody, PeriodNavLink, PeriodNavProgress, usePeriodNav } from "@/components/ledger/period-nav-status"
 import { CardStackSkeleton } from "@/components/loading/page-skeleton"
-import { SpendPaceChart } from "@/components/ledger/spend-pace-chart"
+import { SpendPaceChart, ToggleChip } from "@/components/ledger/spend-pace-chart"
 import { YearCashflowChart } from "@/components/ledger/year-cashflow-chart"
 import { formatDate, formatYen } from "@/components/ledger/format"
 import { BONUS_CATEGORY_NAME, sortByCategoryOrder, type CategoryTotal } from "@/lib/ledger-summary"
@@ -29,6 +29,9 @@ export function ledgerHref(current: URLSearchParams | { toString(): string }, pa
     const query = next.toString()
     return query ? `/ledger?${query}` : "/ledger"
 }
+
+/** 賞与の切り替え（#1750） */
+const BONUS = "#7c5cc4"
 
 /** 家計簿の「サマリー」タブ（Issue #983）。月・年を切り替えて、支出のグラフ・収支・カテゴリ別を見る */
 export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData; onOpenEntry?: (id: number) => void }) {
@@ -163,8 +166,6 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
                             pace={data.pace}
                             dayItems={data.dayItems}
                             onOpenEntry={onOpenEntry}
-                            includeBonus={includeBonus}
-                            onIncludeBonusChange={setIncludeBonus}
                         />
                     )
                 )}
@@ -179,6 +180,12 @@ export function SummaryTab({ data, onOpenEntry }: { data: LedgerSummaryPageData;
                     ))}
                 </div>
                 {notes.length > 0 && <p className="text-xs text-muted-foreground">{notes.join("　")}</p>}
+                {!isYear && s.incomeBonus > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-muted-foreground">収入に含める</span>
+                        <ToggleChip label={`賞与 ${formatYen(s.incomeBonus)}`} color={BONUS} on={includeBonus} onChange={setIncludeBonus} />
+                    </div>
+                )}
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
