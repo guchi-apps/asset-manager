@@ -121,7 +121,7 @@ export function AccountMappingSettings({
                         <SelectItem value={INFO}>情報源（取引にしない）</SelectItem>
                         <SelectSeparator />
                         {layout.options.map((group) => (
-                            <SelectGroup key={group.name ?? ""}>
+                            <SelectGroup key={group.key}>
                                 {group.name && <SelectLabel>{group.name}</SelectLabel>}
                                 {group.accounts.map((a) => (
                                     <SelectItem key={a.id} value={String(a.id)}>

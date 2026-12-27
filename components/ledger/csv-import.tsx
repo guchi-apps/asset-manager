@@ -207,7 +207,7 @@ export function CsvImport({ batches, startDate, onChanged }: { batches: ImportBa
                                     <p className="text-xs text-muted-foreground">
                                         対応が未定の口座名が{preview.unmappedAccounts.length}件
                                         {preview.unmappedAccounts.length > 0 && `（${preview.unmappedAccounts.slice(0, 5).join("、")}${preview.unmappedAccounts.length > 5 ? " ほか" : ""}）`}
-                                        、カテゴリが{preview.unmappedCategoryPairs}組あります。取り込んだあと、下の「口座の対応」「カテゴリの対応」で決めると、まとめて付け直します。
+                                        、カテゴリが{preview.unmappedCategoryPairs}組あります。取り込んだあと、上の「口座の対応」「カテゴリの対応」で決めると、まとめて付け直します。
                                     </p>
                                 )}
                                 {preview.problems.length > 0 && (
