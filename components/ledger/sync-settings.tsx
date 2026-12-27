@@ -111,10 +111,13 @@ export function SyncSettings({
                         >
                             保存
                         </Button>
-                        <Button disabled={busy !== null || !sync.startDate} onClick={runNow}>
-                            {busy === "sync" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                            今すぐ取り込む
-                        </Button>
+                        {/* 使うのは運用を始めるときだけ。以後は画面上部の「今すぐ取り込む」が明細も取り込む（#2102） */}
+                        {!sync.lastRun && (
+                            <Button disabled={busy !== null || !sync.startDate} onClick={runNow}>
+                                {busy === "sync" ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                                最初の取り込みをする
+                            </Button>
+                        )}
                     </div>
                     <p className="text-xs text-muted-foreground">
                         {sync.startDate
