@@ -13,6 +13,8 @@ import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 import { getCurrentUser, getCurrentUserId } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { isLockConflictError, LOCK_CONFLICT_MESSAGE } from "@/lib/db-lock-conflict"
+import { mergePlaceRows, type PlaceSuggestion } from "@/lib/ledger-place-suggestions"
+import { prisma } from "@/lib/prisma"
 import { readBalanceCsv } from "@/lib/balance-csv"
 import { analyzeBalanceImage, BalanceImageError } from "@/lib/balance-image-analysis"
 import { parseBalanceRecords, type BalanceRecordInput, type ReadBalances } from "@/lib/ledger-balance-record"
@@ -1021,6 +1023,28 @@ export async function suggestCategoryAction(
     } catch (error) {
         console.error("[ledger:suggestCategory]", error)
         return { success: false, error: error instanceof Error ? error.message : "候補の取得に失敗しました" }
+    }
+}
+
+/** 「お店・相手」の候補。本人が以前登録したお店を、最近使った順に返す（#2112） */
+export async function listPlaceSuggestionsAction(
+    kind: "EXPENSE" | "INCOME"
+): Promise<{ success: true; data: PlaceSuggestion[] } | { success: false; error: string }> {
+    try {
+        const userId = await getCurrentUserId()
+        if (!userId) return { success: false, error: "ログインが必要です" }
+        if (kind !== "EXPENSE" && kind !== "INCOME") return { success: false, error: "種別が正しくありません" }
+        const rows = await prisma.ledgerEntry.groupBy({
+            by: ["place"],
+            // 照合待ちは反映待ちの取引と同じ支払いのことがあり、数えると回数が二重になる。残高の修正はお店ではない
+            where: { userId, kind, place: { not: null }, status: { not: "MATCH_PENDING" }, origin: { not: "BALANCE_EDIT" } },
+            _count: { _all: true },
+            _max: { date: true },
+        })
+        return { success: true, data: mergePlaceRows(rows.map((r) => ({ place: r.place, count: r._count._all, lastDate: r._max.date }))) }
+    } catch (error) {
+        console.error("[ledger:listPlaceSuggestions]", error)
+        return { success: false, error: "お店の候補の取得に失敗しました" }
     }
 }
 
