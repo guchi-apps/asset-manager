@@ -9,23 +9,17 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { formatDate, formatYen } from "@/components/ledger/format"
-import { cumulative, type SpendPace } from "@/lib/ledger-pace"
+import { AVERAGE_PERIOD_COUNT, cumulative, type SpendPace } from "@/lib/ledger-pace"
 import type { LedgerPageData } from "@/lib/ledger-service"
 import type { SummaryDayItem } from "@/lib/ledger-summary-service"
 import { cn } from "@/lib/utils"
 
 const SPEND = "#ee7a1f"
-const INCOME = "#4cc2a6"
-const PREV = "#8a8a92"
+const AVERAGE = "#8a8a92"
 /** 特別な支出（#835）。通常の支出より濃いオレンジ */
 const SPECIAL = "#b8560f"
-/** 仕事関連（会社関係のカテゴリ。#1258）。オレンジ系・収入の緑と色相が離れた青 */
+/** 仕事関連（会社関係のカテゴリ。#1258）。オレンジ系と色相が離れた青 */
 const WORK = "#3b78d8"
-/** 賞与の切り替え（#1750） */
-const BONUS = "#7c5cc4"
-/** 実質収入（収入から投資を除いた額。#968）。収入より濃い緑 */
-const REAL_INCOME = "#1f8f78"
-
 /** 上下の段で横位置を揃えるための共通の寸法 */
 const Y_AXIS_WIDTH = 34
 const MARGIN = { top: 8, right: 4, bottom: 0, left: 0 }
@@ -35,13 +29,13 @@ const WEEKDAYS = "日月火水木金土"
 const config = {
     actual: { label: "今期", color: SPEND },
     forecast: { label: "見込み", color: SPEND },
-    previous: { label: "前の期間", color: PREV },
+    average: { label: "平均", color: AVERAGE },
 } satisfies ChartConfig
 
 interface Point {
     day: number
     actual?: number
-    previous?: number
+    average?: number
     forecast?: number
     band?: [number, number]
     regular?: number
@@ -51,18 +45,13 @@ interface Point {
     upcoming?: number
 }
 
-/** 収入線・実質収入線の金額ラベル（#1183）。線の左端の上（線の上側）に、名称や割合は付けず金額だけを書く */
-function lineLabel(value: string, fill: string) {
-    return { value, position: "insideBottomLeft" as const, fill, fontSize: 11, fontWeight: 700 }
-}
-
 function axisYen(value: number): string {
     return value === 0 ? "0万" : value >= 10000 ? `${Math.round(value / 10000)}万` : String(value)
 }
 
 /**
  * 支出の累計と着地見込みのグラフ（Issue #876）。期間の初日から今日までの累計を実線、今日から期間末までを
- * 点線と幅の帯で描き、収入を横の破線、前の期間の同じ日までの累計を薄い線で重ねる。
+ * 点線と幅の帯で描き、過去の期間の同じ日までの累計の平均（#2119）を薄い線で重ねる。
  * 累計の最終値は「支出」の金額（`summary.expense`）と一致する。
  */
 /** 按分の行に添える払った日。表示している日と年が違うときだけ年を付ける（例: 9/28 / 2025/12/5） */
@@ -76,8 +65,6 @@ export function SpendPaceChart({
     pace,
     dayItems = {},
     onOpenEntry,
-    includeBonus,
-    onIncludeBonusChange,
 }: {
     data: Pick<LedgerPageData, "summary" | "period">
     pace: SpendPace
@@ -85,20 +72,10 @@ export function SpendPaceChart({
     dayItems?: Record<string, SummaryDayItem[]>
     /** 明細の行を押したとき、その取引の編集ダイアログを開く（#1254） */
     onOpenEntry?: (id: number) => void
-    /** 収入の線に賞与を含めるか（#1750）。タイルと揃えるため、状態は親が持つ */
-    includeBonus: boolean
-    onIncludeBonusChange: (include: boolean) => void
 }) {
     const s = data.summary
-    const bonusExcluded = !includeBonus && s.incomeBonus > 0
-    const income = bonusExcluded ? s.income - s.incomeBonus : s.income
-    const hasSpendToggles = pace.dailySpecial.some((v) => v > 0) || pace.dailyWork.some((v) => v > 0) || pace.previousDailySpecial.some((v) => v > 0) || pace.previousDailyWork.some((v) => v > 0)
-    // 実質収入（#968）。投資（証券口座への振替）に回した分を収入から引く。収入が無い期間・引くと0以下になる期間は出さない。
-    // 進行中の期間で今期の振替が過去の目安に届かないうちは、目安で見積もる（#1014）
-    const estimate = pace.savingsEstimate && s.toSavings < pace.savingsEstimate.amount ? pace.savingsEstimate : null
-    const savings = estimate ? estimate.amount : s.toSavings
-    const realIncome = income - savings
-    const showReal = income > 0 && savings > 0 && realIncome > 0
+    const average = pace.average
+    const hasSpendToggles = [pace.dailySpecial, pace.dailyWork, average?.special ?? [], average?.work ?? []].some((list) => list.some((v) => v > 0))
     // 累積の折れ線に特別な支出・仕事関連の支出を含めるか（#1282）。既定は両方含める（見出しの「この期間の支出」と同じ）。
     // 特別と仕事関連は重ならない（特別 = 特別の印が付いた分から仕事関連を引いたもの）ので、引き算で除ける
     const [includeSpecial, setIncludeSpecial] = React.useState(true)
@@ -110,14 +87,11 @@ export function SpendPaceChart({
         if (!filtered) return pace.actual
         return cumulative(pace.daily.map((v, d) => v - (includeSpecial ? 0 : pace.dailySpecial[d]) - (includeWork ? 0 : pace.dailyWork[d])))
     }, [filtered, includeSpecial, includeWork, pace])
-    const cumulativePrevious = React.useMemo(() => {
-        if (!filtered || pace.previous.length === 0) return pace.previous
-        let removed = 0
-        return pace.previous.map((v, d) => {
-            removed += (includeSpecial ? 0 : pace.previousDailySpecial[d] ?? 0) + (includeWork ? 0 : pace.previousDailyWork[d] ?? 0)
-            return v - removed
-        })
-    }, [filtered, includeSpecial, includeWork, pace])
+    const cumulativeAverage = React.useMemo(() => {
+        if (!average) return []
+        return average.total.map((v, d) => v - (includeSpecial ? 0 : average.special[d]) - (includeWork ? 0 : average.work[d]))
+    }, [includeSpecial, includeWork, average])
+    const averageLabel = average ? (average.periods >= AVERAGE_PERIOD_COUNT ? "過去12か月の平均" : `過去${average.periods}か月の平均`) : ""
     const spent = cumulativeActual.length > 0 ? cumulativeActual[cumulativeActual.length - 1] : 0
     const excludedLabel = [!includeSpecial && "特別な支出", !includeWork && "仕事関連の支出"].filter(Boolean).join("と")
 
@@ -127,7 +101,7 @@ export function SpendPaceChart({
         for (let d = 0; d < pace.days; d++) {
             const point: Point = { day: d }
             if (d < cumulativeActual.length) point.actual = cumulativeActual[d]
-            if (d < cumulativePrevious.length) point.previous = cumulativePrevious[d]
+            if (d < cumulativeAverage.length) point.average = cumulativeAverage[d]
             if (d < pace.daily.length) {
                 point.regular = pace.daily[d] - pace.dailySpecial[d] - pace.dailyWork[d]
                 point.special = pace.dailySpecial[d]
@@ -144,9 +118,9 @@ export function SpendPaceChart({
             list.push(point)
         }
         return list
-    }, [pace, forecast, spent, cumulativeActual, cumulativePrevious, upcoming])
+    }, [pace, forecast, spent, cumulativeActual, cumulativeAverage, upcoming])
 
-    const ceiling = Math.max(income, realIncome, spent, forecast ? forecast.landing + forecast.band : 0, ...cumulativePrevious, 1)
+    const ceiling = Math.max(spent, forecast ? forecast.landing + forecast.band : 0, ...cumulativeAverage, 1)
     const dateOf = (d: number) =>
         new Date(Date.UTC(Number(data.period.start.slice(0, 4)), Number(data.period.start.slice(5, 7)) - 1, Number(data.period.start.slice(8, 10)) + d))
     const dayLabel = (d: number) => {
@@ -235,6 +209,9 @@ export function SpendPaceChart({
                   future: selected >= pace.daily.length,
                   planned: upcoming?.items[dateOf(selected).toISOString().slice(0, 10)] ?? [],
               }
+    // 今日（終わった期間は最終日）までの累計を、同じ日の平均と比べる。まだ始まっていない期間は比べない（#2119）
+    const averageSoFar = average && cumulativeActual.length > 0 ? cumulativeAverage[cumulativeActual.length - 1] : null
+    const difference = averageSoFar === null ? 0 : spent - averageSoFar
     const barOpacity = (d: number) => (picked === null || d === selected ? 1 : 0.45)
     return (
         <Card className="gap-2 py-4">
@@ -243,6 +220,21 @@ export function SpendPaceChart({
                     <div className="min-w-0">
                         <div className="text-xs text-muted-foreground">この期間の支出</div>
                         <div className="text-3xl font-bold leading-tight tabular-nums">{formatYen(s.expense)}</div>
+                        {averageSoFar !== null && (
+                            <div className="text-xs text-muted-foreground tabular-nums">
+                                {pace.inProgress ? "今日まで" : "期間"}の累計 {formatYen(spent)} は
+                                <span className="inline-block">
+                                    {pace.inProgress ? "同じ日の" : ""}平均 {formatYen(averageSoFar)}{" "}
+                                    {difference === 0 ? (
+                                        "と同じ"
+                                    ) : (
+                                        <>
+                                            より <b className={difference < 0 ? "text-emerald-500" : "text-orange-500"}>{formatYen(Math.abs(difference))} {difference < 0 ? "少ない" : "多い"}</b>
+                                        </>
+                                    )}
+                                </span>
+                            </div>
+                        )}
                     </div>
                     <div className="shrink-0 text-right">
                         <div className="text-xs text-muted-foreground">着地の見込み</div>
@@ -286,13 +278,7 @@ export function SpendPaceChart({
                             <XAxis dataKey="day" type="number" domain={[0, lastDay]} hide padding={{ left: X_PADDING, right: X_PADDING }} />
                             <YAxis domain={[0, ceiling]} tickFormatter={axisYen} tickLine={false} axisLine={false} width={Y_AXIS_WIDTH} ticks={[0, ceiling / 3, (ceiling * 2) / 3, ceiling]} />
                             <ReferenceLine y={0} stroke="var(--foreground)" strokeOpacity={0.6} strokeWidth={2.5} ifOverflow="visible" />
-                            {income > 0 && (
-                                <ReferenceLine y={income} stroke={INCOME} strokeDasharray="5 4" strokeWidth={1.5} label={lineLabel(formatYen(income), "#2a8a74")} />
-                            )}
-                            {showReal && (
-                                <ReferenceLine y={realIncome} stroke={REAL_INCOME} strokeDasharray="2 3" strokeWidth={2} label={lineLabel(formatYen(realIncome), REAL_INCOME)} />
-                            )}
-                            <Line dataKey="previous" stroke={PREV} strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls />
+                            <Line dataKey="average" stroke={AVERAGE} strokeWidth={1.5} dot={false} isAnimationActive={false} connectNulls />
                             <Area dataKey="band" stroke="none" fill={SPEND} fillOpacity={0.18} isAnimationActive={false} />
                             <Line dataKey="forecast" stroke={SPEND} strokeWidth={2} strokeDasharray="1 4" strokeLinecap="round" dot={false} isAnimationActive={false} />
                             <Line dataKey="actual" stroke={SPEND} strokeWidth={2.5} dot={false} isAnimationActive={false} />
@@ -389,6 +375,12 @@ export function SpendPaceChart({
                                     <span className="text-[15px] font-bold">{formatYen(sel.total)}</span>
                                 </span>
                                 )}
+                                {!sel.future && average && selected !== null && (
+                                    <span>
+                                        <span className="mr-1 text-[11px] text-muted-foreground">平均</span>
+                                        <span className="text-[15px] font-bold text-muted-foreground">{formatYen(cumulativeAverage[selected])}</span>
+                                    </span>
+                                )}
                             </span>
                             <span className="flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground">
                                 {sel.items.length + sel.planned.length > 0 ? `${sel.items.length + sel.planned.length}件` : "明細なし"}
@@ -439,12 +431,8 @@ export function SpendPaceChart({
                     {forecast && (
                         <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2 border-dotted" style={{ borderColor: SPEND }} />このペースの見込み</span>
                     )}
-                    <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2" style={{ borderColor: PREV }} />前の期間</span>
-                    {income > 0 && (
-                        <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2 border-dashed" style={{ borderColor: INCOME }} />{bonusExcluded ? "収入（賞与を除く）" : "収入"}</span>
-                    )}
-                    {showReal && (
-                        <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2 border-dotted" style={{ borderColor: REAL_INCOME }} />実質収入（収入−投資{estimate ? "の目安" : ""}）</span>
+                    {average && (
+                        <span className="flex items-center gap-1.5"><i className="inline-block w-3.5 border-t-2" style={{ borderColor: AVERAGE }} />{averageLabel}</span>
                     )}
                     <span className="flex items-center gap-1.5"><i className="inline-block size-2.5 rounded-[2px]" style={{ background: SPEND }} />その日の支出</span>
                     {pace.dailySpecial.some((v) => v > 0) && (
@@ -457,26 +445,18 @@ export function SpendPaceChart({
                         <span className="flex items-center gap-1.5 tabular-nums"><i className="inline-block size-2.5 rounded-[2px]" style={{ background: SPEND, opacity: 0.3 }} />定期払いの予定 {formatYen(upcoming.total)}</span>
                     )}
                 </div>
-                {(hasSpendToggles || s.incomeBonus > 0) && (
+                {hasSpendToggles && (
                     <div className="flex flex-col gap-2 border-t pt-3">
-                        {s.incomeBonus > 0 && (
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                                <span className="text-muted-foreground">収入に含める</span>
-                                <ToggleChip label={`賞与 ${formatYen(s.incomeBonus)}`} color={BONUS} on={includeBonus} onChange={onIncludeBonusChange} />
-                            </div>
-                        )}
                         {filtered && (
                             <div className="text-[11px] text-muted-foreground tabular-nums">
-                                グラフの累計は{excludedLabel}を除いた {formatYen(spent)}。前の期間も同じ条件で除いています
+                                グラフの累計は{excludedLabel}を除いた {formatYen(spent)}。平均も同じ条件で除いています
                             </div>
                         )}
-                        {hasSpendToggles && (
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                                <span className="text-muted-foreground">累計に含める</span>
-                                <ToggleChip label="特別な支出" color={SPECIAL} on={includeSpecial} onChange={setIncludeSpecial} />
-                                <ToggleChip label="仕事関連の支出" color={WORK} on={includeWork} onChange={setIncludeWork} />
-                            </div>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="text-muted-foreground">累計に含める</span>
+                            <ToggleChip label="特別な支出" color={SPECIAL} on={includeSpecial} onChange={setIncludeSpecial} />
+                            <ToggleChip label="仕事関連の支出" color={WORK} on={includeWork} onChange={setIncludeWork} />
+                        </div>
                     </div>
                 )}
                 <span className="sr-only">{formatDate(data.period.start)}〜{formatDate(data.period.end)}</span>
@@ -485,8 +465,8 @@ export function SpendPaceChart({
     )
 }
 
-/** 累積グラフに含める支出の種類の切り替え（#1282）。オフのときは色の四角を薄くする */
-function ToggleChip({ label, color, on, onChange }: { label: string; color: string; on: boolean; onChange: (on: boolean) => void }) {
+/** 累積グラフに含める支出の種類（#1282）・収入に含める賞与（#1750）の切り替え。オフのときは色の四角を薄くする */
+export function ToggleChip({ label, color, on, onChange }: { label: string; color: string; on: boolean; onChange: (on: boolean) => void }) {
     return (
         <button
             type="button"

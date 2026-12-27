@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 
 import { expandSpread } from "@/lib/ledger-spread"
-import { computeSpendPace, dailyExpense, dailyExpenseItems, daysBetween, typicalSavings } from "@/lib/ledger-pace"
+import { computeSpendPace, dailyExpense, dailyExpenseItems, daysBetween } from "@/lib/ledger-pace"
 import { summarizeLedger } from "@/lib/ledger-summary"
 import type { LedgerPeriod } from "@/lib/ledger-period"
 import type { DatedSummaryEntry } from "@/lib/ledger-trend"
@@ -101,45 +101,6 @@ test("まだ始まっていない期間は日ごとの値も空", () => {
     assert.deepEqual(pace.dailySpecial, [])
 })
 
-const toSecurities = (date: string, amount: number, extra: Partial<DatedSummaryEntry> = {}): DatedSummaryEntry => ({
-    date,
-    kind: "TRANSFER",
-    status: "CONFIRMED",
-    amount,
-    excludeFromTotals: false,
-    toAccountId: 9,
-    toAccountKind: "SECURITIES",
-    lines: [],
-    ...extra,
-})
-
-test("投資の目安は、振替があった過去の期間の平均（#1014）", () => {
-    const past = [p("2026-08-01", "2026-08-10"), p("2026-09-01", "2026-09-10"), p("2026-10-01", "2026-10-10")]
-    assert.equal(typicalSavings(past, []), null)
-    const one = typicalSavings(past, [toSecurities("2026-09-05", 100000)])
-    assert.deepEqual(one, { amount: 100000, periods: 1 })
-    const two = typicalSavings(past, [toSecurities("2026-08-05", 100000), toSecurities("2026-10-05", 50000), toSecurities("2026-10-06", 50000)])
-    assert.deepEqual(two, { amount: 100000, periods: 2 })
-})
-
-test("投資の目安は、証券以外・集計外・照合待ちの振替と3期間より前を数えない", () => {
-    const past = [p("2026-07-01", "2026-07-10"), p("2026-08-01", "2026-08-10"), p("2026-09-01", "2026-09-10"), p("2026-10-01", "2026-10-10")]
-    const entries = [
-        toSecurities("2026-07-05", 900000),
-        toSecurities("2026-08-05", 30000, { toAccountKind: null }),
-        toSecurities("2026-09-05", 30000, { excludeFromTotals: true }),
-        toSecurities("2026-10-05", 30000, { status: "MATCH_PENDING" }),
-    ]
-    assert.equal(typicalSavings(past, entries), null)
-})
-
-test("投資の目安は、進行中の期間だけ持つ", () => {
-    const entries = [toSecurities("2026-09-05", 100000)]
-    assert.deepEqual(computeSpendPace(periods, entries, "2026-10-02").savingsEstimate, { amount: 100000, periods: 1 })
-    assert.equal(computeSpendPace(periods, entries, "2026-11-20").savingsEstimate, null)
-    assert.equal(computeSpendPace(periods, entries, "2026-09-20").savingsEstimate, null)
-})
-
 test("日別の支出明細は日別の棒と同じ数え方で、合計が一致する", () => {
     const period = p("2026-10-01", "2026-10-03")
     const entries = [
@@ -232,16 +193,53 @@ test("日別明細は仕事関連の品目を含む取引に印を付ける", ()
     assert.deepEqual(items["2026-10-01"].map((i) => i.work), [true, false])
 })
 
-test("computeSpendPace は前の期間の日別の特別・仕事関連も返す（累積グラフの切り替え用。#1282）", () => {
-    const prev = { ...wp, start: "2026-09-01", end: "2026-09-03" }
+// 過去の期間の平均（#2119）
+test("平均は過去の期間の同じ日までの累計を平均する（特別・仕事関連も別に持つ）", () => {
     const entries = [
-        exp("2026-09-01", 1000, { lines: [{ amount: 1000, categoryId: 3 }] }),
-        exp("2026-09-02", 2000, { lines: [{ amount: 2000, categoryId: 1 }] }),
-        exp("2026-09-02", 500, { special: true, lines: [{ amount: 500, categoryId: 3 }] }),
+        exp("2026-08-01", 1000, { lines: [{ amount: 1000, categoryId: 3 }] }),
+        exp("2026-08-02", 2000, { lines: [{ amount: 2000, categoryId: 1 }] }),
+        exp("2026-09-01", 3000),
+        exp("2026-09-02", 500, { special: true }),
     ]
-    const pace = computeSpendPace([prev, wp], entries, "2026-10-02", cats)
-    assert.deepEqual(pace.previousDailyWork, [0, 2000, 0])
-    assert.deepEqual(pace.previousDailySpecial, [0, 500, 0])
-    assert.deepEqual(pace.previous, [1000, 3500, 3500])
-    assert.deepEqual(computeSpendPace([wp], entries, "2026-10-02", cats).previousDailySpecial, [])
+    const { average } = computeSpendPace(periods, entries, "2026-10-02", cats, "2026-08-01")
+    assert.equal(average?.periods, 2)
+    assert.deepEqual(average?.total.slice(0, 2), [2000, 3250])
+    assert.deepEqual(average?.special.slice(0, 2), [0, 250])
+    assert.deepEqual(average?.work.slice(0, 2), [0, 1000])
+})
+
+test("長さの違う期間は、短ければ末日のまま延ばし、長ければ末日に合計を使う", () => {
+    const past = [p("2026-08-01", "2026-08-02"), p("2026-09-01", "2026-09-04")]
+    const entries = [exp("2026-08-02", 1000), exp("2026-09-01", 100), exp("2026-09-04", 900)]
+    const { average } = computeSpendPace([...past, wp], entries, "2026-10-01", [], "2026-08-01")
+    assert.deepEqual(average?.total, [50, 550, 1000])
+})
+
+test("最初の取引より前の期間は平均に数えず、比べる期間が無ければ null", () => {
+    const entries = monthly("2026-09-01")
+    assert.equal(computeSpendPace(periods, entries, "2026-10-02", [], "2026-09-01").average?.periods, 1)
+    assert.equal(computeSpendPace(periods, entries, "2026-10-02").average, null)
+    assert.equal(computeSpendPace([wp], entries, "2026-10-02", [], "2026-09-01").average, null)
+})
+
+test("先の期間を表示しても、進行中・未来の期間は平均に混ぜない", () => {
+    const shown = p("2026-11-01", "2026-11-10")
+    const entries = [...history, exp("2026-10-01", 999999)]
+    const { average } = computeSpendPace([...periods, shown], entries, "2026-10-05", [], "2026-08-01")
+    assert.equal(average?.periods, 2)
+    assert.equal(average?.total[9], 19000)
+})
+
+test("平均は直近12期間まで、着地の見込みは直近6期間だけを使う", () => {
+    const month = (i: number) => (i < 12 ? `2025-${String(i + 1).padStart(2, "0")}` : `2026-${String(i - 11).padStart(2, "0")}`)
+    const many = Array.from({ length: 14 }, (_, i) => p(`${month(i)}-01`, `${month(i)}-10`))
+    // 古い期間は末日にまとめて使い、直近6期間は毎日同じ形
+    const entries = many.slice(0, 13).flatMap((period, i) =>
+        i < 7 ? [exp(period.start, 1000), exp(period.end, 99000)] : monthly(period.start)
+    )
+    const current = many[13]
+    const pace = computeSpendPace(many, [...entries, ...monthly(current.start).slice(0, 5)], `${month(13)}-05`, [], many[0].start)
+    assert.equal(pace.average?.periods, 12)
+    assert.equal(pace.forecast?.landing, 19000)
+    assert.equal(pace.forecast?.band, 0)
 })
