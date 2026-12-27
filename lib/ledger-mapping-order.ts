@@ -26,8 +26,8 @@ export interface AccountMappingLayout<A, R> {
     points: MappedAccount<A, R>[]
     infoSources: R[]
     hidden: MappedAccount<A, R>[]
-    /** 対応先の選択肢（表示中の口座すべて。上と同じ順） */
-    options: { name: string | null; accounts: A[] }[]
+    /** 対応先の選択肢（表示中の口座すべて。上と同じ順）。`name` は利用者のグループ名と重なりうるので、区別には `key` を使う */
+    options: { key: string; name: string | null; accounts: A[] }[]
 }
 
 /**
@@ -74,8 +74,9 @@ export function buildAccountMappingLayout<A extends OrderableAccount, R extends 
         points: mapped(point),
         infoSources,
         hidden: mapped(accounts.filter((a) => a.hidden)),
-        options: [...sections.map((s) => ({ name: s.title, accounts: s.accounts })), { name: "ポイント", accounts: point }].filter(
-            (o) => o.accounts.length > 0
-        ),
+        options: [
+            ...sections.map((s) => ({ key: `g:${s.name ?? ""}`, name: s.title, accounts: s.accounts })),
+            { key: "points", name: "ポイント", accounts: point },
+        ].filter((o) => o.accounts.length > 0),
     }
 }
