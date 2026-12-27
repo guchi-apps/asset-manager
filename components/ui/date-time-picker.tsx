@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { CalendarIcon, ChevronRightIcon } from "lucide-react"
+import { CalendarIcon, ChevronRightIcon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
@@ -176,17 +176,19 @@ function PickerBody({
                     <span>時刻</span>
                     <span className="text-muted-foreground flex items-center gap-1 tabular-nums">
                         {formatTimeLabel(time) || "—"}
-                        <ChevronRightIcon className="size-4" />
+                        {!time && <ChevronRightIcon className="size-4" />}
                     </span>
                 </button>
-                {/* 時刻の選択画面へ入らずに消せるようにする（#2113） */}
+                {/* 時刻の選択画面へ入らずに消せるようにする（#2113）。「›」の位置に×だけを置き、押せる範囲は幅44px取る（#2118） */}
                 {time && (
                     <button
                         type="button"
                         onClick={() => onTimeChange("")}
                         aria-label="時刻をクリア"
-                        className="hover:bg-accent text-primary ml-1 min-w-14 shrink-0 rounded-md border-l px-2 text-sm">
-                        クリア
+                        className="group text-muted-foreground hover:text-foreground -ml-1 flex w-11 shrink-0 items-center justify-center rounded-md">
+                        <span className="bg-muted group-hover:bg-accent flex size-6 items-center justify-center rounded-full">
+                            <XIcon className="size-3.5" />
+                        </span>
                     </button>
                 )}
             </div>
