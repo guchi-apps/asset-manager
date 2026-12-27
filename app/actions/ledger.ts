@@ -191,6 +191,7 @@ import {
     createAccountsForUnmapped,
     loadMappingOverview,
     setAccountMapping,
+    setAccountMappingRetired,
     setCategoryMapping,
     type MappingOverview,
 } from "@/lib/ledger-sources/mapping-service"
@@ -835,6 +836,10 @@ export async function setAccountMappingAction(
         else await setAccountMapping(userId, provider, externalName, "ACCOUNT", Number(value))
         await applySourceMappings(userId, provider)
     })
+}
+
+export async function setAccountMappingRetiredAction(provider: string, externalName: string, retired: boolean): Promise<LedgerActionResult> {
+    return run("setAccountMappingRetired", (userId) => setAccountMappingRetired(userId, provider, externalName, retired === true))
 }
 
 export async function createAccountsForUnmappedAction(provider: string, names: string[]): Promise<LedgerActionResult> {

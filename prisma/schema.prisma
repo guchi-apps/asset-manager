@@ -1855,6 +1855,8 @@ model LedgerSourceAccountMapping {
   target       String   @default("ACCOUNT") @db.VarChar(16)
   /// target が ACCOUNT のときの家計簿の口座。外部キーは張らない（口座を消すときは対応も消す）。
   accountId    Int?
+  /// 以前使っていた口座の名前（Issue #2104）。取引は同じ口座へ入れ続け、Zaimの残高の照合には使わない。
+  retired      Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)

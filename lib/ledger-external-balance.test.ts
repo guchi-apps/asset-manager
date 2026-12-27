@@ -7,6 +7,21 @@ const bank = { id: 2, name: "住信SBIネット銀行", hasStatementFeed: true }
 const cash = { id: 3, name: "財布", hasStatementFeed: false }
 
 describe("matchExternalBalances", () => {
+    it("旧口座の名前は候補にせず、口座名と同じでも除く（#2104）", () => {
+        const result = matchExternalBalances(
+            [{ id: 1, name: "旧カード", hasStatementFeed: true }],
+            [
+                { externalName: "旧カード", accountId: 1, retired: true },
+                { externalName: "新カード", accountId: 1 },
+            ],
+            [
+                { name: "旧カード", amount: 0, lastUpdatedAt: null },
+                { name: "新カード", amount: -3000, lastUpdatedAt: null },
+            ]
+        )
+        assert.equal(result.get(1)?.amount, -3000)
+    })
+
     it("口座名の対応で対応付けたZaimの口座名の残高を使う", () => {
         const result = matchExternalBalances(
             [card],
