@@ -199,7 +199,7 @@ export function RecurringDepositDialog({
                                             updateDraft(draft.key, { categoryId: Number(value) })
                                         }
                                     >
-                                        <SelectTrigger className="w-full">
+                                        <SelectTrigger aria-label="資産" className="w-full">
                                             <SelectValue placeholder="資産を選ぶ" />
                                         </SelectTrigger>
                                         <SelectContent>

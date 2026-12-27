@@ -121,7 +121,7 @@ export function MappingSettings({
                         return (
                             <div key={key} className="flex flex-wrap items-center gap-2 border-b py-2 last:border-b-0 max-sm:[&>div:first-child]:basis-full">
                                 <div className="flex min-w-0 flex-1 flex-col">
-                                    <span className="truncate text-sm">{row.externalName}</span>
+                                    <span className="truncate text-sm max-md:whitespace-normal">{row.externalName}</span>
                                     <span className="text-xs text-muted-foreground">
                                         {row.balanceOnly ? (
                                             <>
@@ -168,7 +168,7 @@ export function MappingSettings({
                                     disabled={busy !== null}
                                     onValueChange={(v) => run(key, () => setAccountMappingAction("zaim", row.externalName, v))}
                                 >
-                                    <SelectTrigger size="sm" className="w-48" aria-label={`${row.externalName} の対応先`}>
+                                    <SelectTrigger size="sm" className="w-48 max-md:w-full max-md:data-[size=sm]:h-11" aria-label={`${row.externalName} の対応先`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -212,7 +212,7 @@ export function MappingSettings({
                         return (
                             <div key={key} className="flex flex-wrap items-center gap-2 border-b py-2 last:border-b-0 max-sm:[&>div:first-child]:basis-full">
                                 <div className="flex min-w-0 flex-1 flex-col">
-                                    <span className="truncate text-sm">
+                                    <span className="truncate text-sm max-md:whitespace-normal">
                                         {sourceCategoryLabel(row.externalCategory, row.externalGenre || null)}
                                     </span>
                                     <span className="text-xs text-muted-foreground">
@@ -230,7 +230,7 @@ export function MappingSettings({
                                         run(key, () => setCategoryMappingAction("zaim", row.externalCategory, row.externalGenre, v))
                                     }
                                 >
-                                    <SelectTrigger size="sm" className="w-48" aria-label={`${row.externalCategory} の対応先`}>
+                                    <SelectTrigger size="sm" className="w-48 max-md:w-full max-md:data-[size=sm]:h-11" aria-label={`${row.externalCategory} の対応先`}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>

@@ -380,7 +380,7 @@ function CategoryForm({ initialData, tagGroups, allCategories, onSave, onCancel 
             <div className="grid gap-2">
                 <Label htmlFor="parent">合算先の資産</Label>
                 <Select value={parentId?.toString() || "0"} onValueChange={(v) => setParentId(v === "0" ? null : parseInt(v))}>
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="合算先の資産">
                         <SelectValue placeholder="なし" />
                     </SelectTrigger>
                     <SelectContent>
@@ -403,7 +403,7 @@ function CategoryForm({ initialData, tagGroups, allCategories, onSave, onCancel 
                             value={tagSettings.find(s => s.groupId === group.id)?.optionId.toString() || "unselected"}
                             onValueChange={(v) => handleTagChange(group.id, v)}
                         >
-                            <SelectTrigger>
+                            <SelectTrigger aria-label={group.name}>
                                 <SelectValue placeholder="未選択" />
                             </SelectTrigger>
                             <SelectContent>
@@ -885,7 +885,7 @@ function TagGroupAssetManager({ groupId, options, onSaved }: { groupId: number, 
 
                 <div className="flex-1 min-w-[140px]">
                     <Select onValueChange={applyBulkType} disabled={selectedAssetIds.length === 0}>
-                        <SelectTrigger className="h-8 w-full">
+                        <SelectTrigger aria-label="一括適用" className="h-8 w-full">
                             <SelectValue placeholder="一括適用..." />
                         </SelectTrigger>
                         <SelectContent>
@@ -930,7 +930,7 @@ function TagGroupAssetManager({ groupId, options, onSaved }: { groupId: number, 
                                             value={asset.currentOptionId?.toString() || "unselected"}
                                             onValueChange={(v) => handleOptionChange(asset.id, v)}
                                         >
-                                            <SelectTrigger className="h-8 w-full min-w-[120px]">
+                                            <SelectTrigger aria-label={`${asset.name} の分類`} className="h-8 w-full min-w-[120px]">
                                                 <SelectValue placeholder="未設定" />
                                             </SelectTrigger>
                                             <SelectContent>
