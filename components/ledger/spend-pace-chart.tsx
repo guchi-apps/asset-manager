@@ -465,8 +465,8 @@ export function SpendPaceChart({
     )
 }
 
-/** 累積グラフに含める支出の種類（#1282）・収入に含める賞与（#1750）の切り替え。オフのときは色の四角を薄くする */
-export function ToggleChip({ label, color, on, onChange }: { label: string; color: string; on: boolean; onChange: (on: boolean) => void }) {
+/** 累積グラフに含める支出の種類（#1282）の切り替え。オフのときは色の四角を薄くする */
+function ToggleChip({ label, color, on, onChange }: { label: string; color: string; on: boolean; onChange: (on: boolean) => void }) {
     return (
         <button
             type="button"
