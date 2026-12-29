@@ -80,6 +80,8 @@ import type { AssetCategoryChoice, LedgerAccountView } from "@/lib/ledger-servic
 import { isExcludedFromReconcile, resolveAccountValuation, type AccountHoldings, type AccountValuation } from "@/lib/ledger-account-holdings"
 import {
     canRecordBalance,
+    externalSourceLabel,
+    externalSourceLabels,
     isExternalBalanceStale,
     prefersBalanceRecord,
 } from "@/lib/ledger-external-balance"
@@ -154,7 +156,7 @@ async function runWithToast(action: () => Promise<LedgerActionResult>, success: 
     return true
 }
 
-/** Zaimが金融機関から残高を取った時刻（JSTの「11/6 10:00」） */
+/** Zaim・MEが金融機関から残高を取った時刻（JSTの「11/6 10:00」） */
 function formatFetchedAt(iso: string): string {
     return new Date(iso).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })
 }
@@ -262,11 +264,22 @@ export function AccountSettings({
     const hiddenAccounts = accounts.filter((a) => a.hidden)
     const recordableAccounts = accounts.filter((a) => !a.hidden && canRecordBalance(a))
     const total = visibleAccounts.reduce((sum, a) => sum + shownBalance(a), 0)
-    // Zaimの反映時刻は全口座でほぼ同じなので、カードごとではなく上に1回だけ出す。口座ごとの時刻が取れないときはAIDEの巡回時刻
-    const zaimAsOf = accounts.reduce<string | null>((latest, a) => {
-        const at = external.balances.get(a.id)?.lastUpdatedAt
-        return at && (!latest || at > latest) ? at : latest
-    }, null) ?? (external.balances.size > 0 ? external.fetchedAt : null)
+    // 反映時刻は同じ取り込み元ならほぼ同じなので、カードごとではなく上に取り込み元ごとに1回だけ出す（#2130）。
+    // Zaimは口座ごとの時刻が取れないときAIDEの巡回時刻を出す
+    const asOfText = (["Zaim", "ME"] as const)
+        .flatMap((source) => {
+            const list = accounts.flatMap((a) => {
+                const ext = external.balances.get(a.id)
+                return ext && externalSourceLabel(ext.provider) === source ? [ext] : []
+            })
+            const latest = list.reduce<string | null>(
+                (max, ext) => (ext.lastUpdatedAt && (!max || ext.lastUpdatedAt > max) ? ext.lastUpdatedAt : max),
+                null
+            )
+            const at = latest ?? (source === "Zaim" && list.length > 0 ? external.fetchedAt : null)
+            return at ? [`${source} ${formatFetchedAt(at)} 時点`] : []
+        })
+        .join("・")
 
     const groups = groupAccounts(visibleAccounts, shownBalance)
     // 並び替えモードで扱う、グループごとの口座IDの並び。グループが無いときは全口座を未分類1つとして扱う
@@ -335,6 +348,11 @@ export function AccountSettings({
     const stalePoints = external.points.filter((p) => isExternalBalanceStale(p.lastUpdatedAt, now))
     const staleCount = staleAccounts.length + stalePoints.length
     const staleNames = [...staleAccounts.map((a) => a.name), ...stalePoints.map((p) => p.name)]
+    // 開くボタンを出す取り込み元。ポイントはZaimだけ
+    const staleSources = new Set([
+        ...staleAccounts.map((a) => externalSourceLabel(zaimBalanceOf(a)?.provider)),
+        ...(stalePoints.length > 0 ? (["Zaim"] as const) : []),
+    ])
     // ETCマイレージ（残高を見るだけの参考値）は、ETC利用の口座カードではなくポイント区画に並べる（#1581）
     const mileageAccounts = accounts.filter((a) => !a.hidden && a.mileage)
     const showPointSection = pointAccounts.length > 0 || external.points.length > 0 || mileageAccounts.length > 0
@@ -496,7 +514,7 @@ export function AccountSettings({
                 )}
                 {ext && !valuation.investment && isExternalBalanceStale(ext.lastUpdatedAt, now) && (
                     <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                        {ext.provider === "mf" ? "ME" : "Zaim"}の残高が古い{ext.lastUpdatedAt ? `（${formatFetchedAt(ext.lastUpdatedAt)}）` : ""}
+                        {externalSourceLabel(ext.provider)}の残高が古い{ext.lastUpdatedAt ? `（${formatFetchedAt(ext.lastUpdatedAt)}）` : ""}
                     </span>
                 )}
                 {recordedOn && <span className="text-xs text-muted-foreground">{formatMonthDay(recordedOn)}に記録</span>}
@@ -611,7 +629,10 @@ export function AccountSettings({
                             <span className="min-w-0">
                                 残高が古い口座があります（{staleCount}口座）：{staleNames.join("、")}
                                 {staleRecordable.length > 0 && (
-                                    <span className="block text-xs">Zaimの更新が止まっているときは、残高を自分で記録できます</span>
+                                    <span className="block text-xs">
+                                        {externalSourceLabels(staleRecordable.map((a) => zaimBalanceOf(a)?.provider))}
+                                        の更新が止まっているときは、残高を自分で記録できます
+                                    </span>
                                 )}
                             </span>
                         </span>
@@ -622,18 +643,27 @@ export function AccountSettings({
                                     残高を記録
                                 </Button>
                             )}
-                            <Button asChild size="sm" variant="outline">
-                                <a href="https://zaim.net/" target="_blank" rel="noopener noreferrer">
-                                    Zaimを開く
-                                </a>
-                            </Button>
+                            {staleSources.has("Zaim") && (
+                                <Button asChild size="sm" variant="outline">
+                                    <a href="https://zaim.net/" target="_blank" rel="noopener noreferrer">
+                                        Zaimを開く
+                                    </a>
+                                </Button>
+                            )}
+                            {staleSources.has("ME") && (
+                                <Button asChild size="sm" variant="outline">
+                                    <a href="https://moneyforward.com/" target="_blank" rel="noopener noreferrer">
+                                        MEを開く
+                                    </a>
+                                </Button>
+                            )}
                         </span>
                     </div>
                 )}
                 {visibleAccounts.length > 0 && (
                     <div className="flex flex-col items-center gap-2 pt-4 text-center">
                         <span className={cn("text-4xl font-bold tabular-nums sm:text-5xl", total < 0 && "text-destructive")}>{formatYen(total)}</span>
-                        {zaimAsOf && <span className="text-xs text-muted-foreground">Zaim {formatFetchedAt(zaimAsOf)} 時点</span>}
+                        {asOfText && <span className="text-xs text-muted-foreground">{asOfText}</span>}
                     </div>
                 )}
                 {visibleAccounts.length > 0 && sorting && (

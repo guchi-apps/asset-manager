@@ -11,6 +11,7 @@
  * 既定では差を初期残高へ足す。今日の残高調整の取引として残すこともできる。
  */
 import { isExcludedFromReconcile } from "@/lib/ledger-account-holdings"
+import { MF_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 
 export interface ExternalBalanceAccount {
@@ -83,6 +84,17 @@ export function matchExternalBalances(
         result.set(accountId, { accountId, zaimName: source.name, amount: source.amount, lastUpdatedAt: source.lastUpdatedAt })
     }
     return result
+}
+
+/** 画面に出す残高の取り込み元の名前。MEへ切り替えた口座の残高だけ `provider` が "mf"（#2130） */
+export function externalSourceLabel(provider: string | null | undefined): "ME" | "Zaim" {
+    return provider === MF_PROVIDER ? "ME" : "Zaim"
+}
+
+/** 複数の口座をまとめて言うときの名前（「Zaim」「ME」「Zaim・ME」）。空なら「Zaim」 */
+export function externalSourceLabels(providers: readonly (string | null | undefined)[]): string {
+    const labels = new Set(providers.map(externalSourceLabel))
+    return labels.size === 0 ? "Zaim" : (["Zaim", "ME"] as const).filter((l) => labels.has(l)).join("・")
 }
 
 /** 口座の最も新しい残高の記録（#2077） */
