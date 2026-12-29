@@ -45,7 +45,10 @@ export function ZaimRunDetail({
     sourceError,
     ledgerAccounts = [],
     onRegistered,
+    sourceName = "Zaim",
 }: {
+    /** 取得元の呼び名。MEは取得元のデータ・一括登録を持たない（#2129） */
+    sourceName?: "Zaim" | "ME"
     run: DataFetchRunDetail | null
     /** 表示するタブ。渡すと外から切り替えられる（カードの内訳から開くとき。#1227） */
     tab?: ZaimRunTab
@@ -66,6 +69,7 @@ export function ZaimRunDetail({
         ledgerAccounts
     )
     const sourceCount = source ? source.balances.length + source.holdings.length : 0
+    const isZaim = sourceName === "Zaim"
     // 未対応の保有銘柄（`口座名/銘柄名`）。あればこのタブから一括登録へ進める（#1726）
     const unmatchedHoldingCount = unmatched.filter(({ item }) => holdingAccountName(item.label) !== null).length
     const [isHoldingRegisterOpen, setIsHoldingRegisterOpen] = React.useState(false)
@@ -87,9 +91,11 @@ export function ZaimRunDetail({
                 <TabsTrigger value="unmatched">
                     対応付かなかった<TabCount value={unmatched.length} />
                 </TabsTrigger>
-                <TabsTrigger value="source">
-                    取得元のデータ<TabCount value={sourceCount} />
-                </TabsTrigger>
+                {isZaim && (
+                    <TabsTrigger value="source">
+                        取得元のデータ<TabCount value={sourceCount} />
+                    </TabsTrigger>
+                )}
             </TabsList>
 
             <TabsContent value="reflected">
@@ -98,7 +104,7 @@ export function ZaimRunDetail({
                         gridClass={REFLECTED_COLUMNS}
                         columns={[
                             { label: "カテゴリ" },
-                            { label: "Zaimの反映元" },
+                            { label: `${sourceName}の反映元` },
                             { label: "評価額", align: "right" },
                             { label: "前回比", align: "right" },
                         ]}
@@ -106,7 +112,7 @@ export function ZaimRunDetail({
                     {reflected.length === 0 ? (
                         <EmptyRow>この実行で反映された評価額はありません。</EmptyRow>
                     ) : (
-                        reflected.map((item) => <ReflectedRow key={item.id} item={item} />)
+                        reflected.map((item) => <ReflectedRow key={item.id} item={item} showKind={isZaim} />)
                     )}
                     <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
                         記録日は項目ごとに違います。読み取りの時刻までに当日の残高が載らない口座は、その値が属する日へ書き戻します。
@@ -115,19 +121,21 @@ export function ZaimRunDetail({
             </TabsContent>
 
             <TabsContent value="skipped">
-                <SkippedTable items={skipped} />
+                <SkippedTable items={skipped} sourceName={sourceName} />
             </TabsContent>
 
             <TabsContent value="unmatched">
                 <div className="flex flex-col gap-3">
                     <Card className="gap-0 overflow-hidden py-0">
                         <p className="border-b px-4 py-2.5 text-xs text-muted-foreground">
-                            Zaimにあって、資産にも家計簿の口座にも対応付いていない項目です。
-                            <span className="mx-1 font-medium text-foreground">「Zaim対応付け設定」</span>
-                            で表示名を登録すると反映されます。
+                            {isZaim
+                                ? "Zaimにあって、資産にも家計簿の口座にも対応付いていない項目です。"
+                                : "MEにあって、取得元をMEにした資産に使われていない項目です。Zaimで取り込んでいるものも並びます。"}
+                            <span className="mx-1 font-medium text-foreground">「対応付け設定」</span>
+                            で名前を登録すると反映されます。
                         </p>
                         {/* 取得元を見られるアカウント（Zaim連携の利用者）だけに出す。登録はZaimの認可を通る */}
-                        {source && unmatchedHoldingCount > 0 && (
+                        {isZaim && source && unmatchedHoldingCount > 0 && (
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
                                 <p className="text-xs text-muted-foreground">
                                     保有銘柄が{unmatchedHoldingCount}件あります。選んで資産としてまとめて登録できます。
@@ -142,16 +150,18 @@ export function ZaimRunDetail({
                             <EmptyRow>未対応の項目はありません。</EmptyRow>
                         ) : (
                             unmatched.map(({ item, ledgerAccount }) => (
-                                <UnmatchedRow key={item.id} item={item} ledgerAccount={ledgerAccount} />
+                                <UnmatchedRow key={item.id} item={item} ledgerAccount={ledgerAccount} showKind={isZaim} />
                             ))
                         )}
                     </Card>
 
-                    <ZaimHoldingRegisterDialog
-                        open={isHoldingRegisterOpen}
-                        onOpenChange={setIsHoldingRegisterOpen}
-                        onRegistered={onRegistered}
-                    />
+                    {isZaim && (
+                        <ZaimHoldingRegisterDialog
+                            open={isHoldingRegisterOpen}
+                            onOpenChange={setIsHoldingRegisterOpen}
+                            onRegistered={onRegistered}
+                        />
+                    )}
 
                     {ledgerManaged.length > 0 && (
                         <Card className="gap-0 overflow-hidden py-0">
@@ -227,7 +237,7 @@ function EmptyRow({ children }: { children: React.ReactNode }) {
 const ROW_GRID =
     "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-0.5 border-b px-4 py-2.5 last:border-b-0 md:gap-y-0"
 
-function ReflectedRow({ item }: { item: DataFetchItemView }) {
+function ReflectedRow({ item, showKind }: { item: DataFetchItemView; showKind: boolean }) {
     const delta = resolveValueDelta(item.amount, item.previousValue)
 
     return (
@@ -240,7 +250,7 @@ function ReflectedRow({ item }: { item: DataFetchItemView }) {
                 ¥{(item.amount ?? 0).toLocaleString()}
             </span>
             <span className="truncate text-xs text-muted-foreground md:order-2">
-                {item.source && <ZaimKindBadges names={item.source} className="mr-1.5" />}
+                {showKind && item.source && <ZaimKindBadges names={item.source} className="mr-1.5" />}
                 {item.source ?? "—"}
                 <span className="ml-1.5 tabular-nums">{formatRecordDay(item.recordDay)}</span>
             </span>
@@ -267,7 +277,7 @@ function formatDelta(diff: number): string {
  * 反映されなかった明細。理由ごとの件数を並べ、押すとその理由だけに絞る（#1227）。
  * 理由が1種類なら絞り込みは意味が無いので、件数の並びだけ出す。
  */
-function SkippedTable({ items }: { items: DataFetchItemView[] }) {
+function SkippedTable({ items, sourceName }: { items: DataFetchItemView[]; sourceName: "Zaim" | "ME" }) {
     const groups = groupSkippedItemsByReason(items)
     const [filter, setFilter] = React.useState<string | null>(null)
     const active = groups.some((group) => (group.reason ?? "") === filter) ? filter : null
@@ -280,7 +290,7 @@ function SkippedTable({ items }: { items: DataFetchItemView[] }) {
                     {groups.length > 1 && <span>理由で絞り込み:</span>}
                     {groups.map((group) => {
                         const key = group.reason ?? ""
-                        const reason = describeDataFetchReason(group.reason)
+                        const reason = describeDataFetchReason(group.reason, null, sourceName)
                         const selected = active === key
                         return (
                             <button
@@ -314,14 +324,14 @@ function SkippedTable({ items }: { items: DataFetchItemView[] }) {
             {visible.length === 0 ? (
                 <EmptyRow>保存を見送った項目はありません。</EmptyRow>
             ) : (
-                visible.map((item) => <SkippedRow key={item.id} item={item} />)
+                visible.map((item) => <SkippedRow key={item.id} item={item} sourceName={sourceName} />)
             )}
         </Card>
     )
 }
 
-function SkippedRow({ item }: { item: DataFetchItemView }) {
-    const reason = describeDataFetchReason(resolveSkippedReasonKey(item), item.detail)
+function SkippedRow({ item, sourceName }: { item: DataFetchItemView; sourceName: "Zaim" | "ME" }) {
+    const reason = describeDataFetchReason(resolveSkippedReasonKey(item), item.detail, sourceName)
 
     return (
         <div className={cn(ROW_GRID, "gap-y-1 py-3 md:items-start", SKIPPED_COLUMNS)}>
@@ -353,12 +363,21 @@ function SkippedRow({ item }: { item: DataFetchItemView }) {
     )
 }
 
-function UnmatchedRow({ item, ledgerAccount }: { item: DataFetchItemView; ledgerAccount: string | null }) {
+function UnmatchedRow({
+    item,
+    ledgerAccount,
+    showKind,
+}: {
+    item: DataFetchItemView
+    ledgerAccount: string | null
+    /** Zaimの「残高か銘柄か」の区分。MEは預金も「金融機関/名称」なので出さない */
+    showKind: boolean
+}) {
     return (
         <div className="flex items-center justify-between gap-3 border-b px-4 py-3 last:border-b-0">
             <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                    <ZaimKindBadges names={item.label} />
+                    {showKind && <ZaimKindBadges names={item.label} />}
                     <span className="truncate text-sm font-medium">{item.label}</span>
                 </div>
                 <div className="text-xs tabular-nums text-muted-foreground">

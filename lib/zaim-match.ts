@@ -47,6 +47,8 @@ export interface ZaimMatchResult {
     matched: ZaimMatchedEntry[]
     /** どの valuationAlias にも一致しなかった項目。alias にそのまま貼れる表記で返す。 */
     unmatched: string[]
+    /** 内訳を反映済みのため使わなかった合計の照合キー（二重計上の防止） */
+    shadowed: string[]
 }
 
 /** 口座単位の名称（同名行がある場合はその合計を指す） */
@@ -79,6 +81,7 @@ export function matchZaimSnapshot(
     const keys = new Set(aliasKeys)
     const matched: ZaimMatchedEntry[] = []
     const unmatched: string[] = []
+    const shadowed: string[] = []
     const usedKeys = new Set<string>()
     // 銘柄を反映済みの証券口座。残高一覧側の口座合計と二重計上しないために記録する。
     const consumedAccounts = new Set<string>()
@@ -221,7 +224,10 @@ export function matchZaimSnapshot(
     for (const balance of snapshot.balances) {
         const key = toMatchKey(balance.name)
         // 銘柄を反映済みの証券口座は、合計を足すと同じ資産を二重に数えることになる。
-        if (consumedAccounts.has(key)) continue
+        if (consumedAccounts.has(key)) {
+            if (keys.has(key) && !usedKeys.has(key)) shadowed.push(key)
+            continue
+        }
 
         if (keys.has(key) && !usedKeys.has(key)) {
             usedKeys.add(key)
@@ -236,7 +242,7 @@ export function matchZaimSnapshot(
         unmatched.push(balance.name)
     }
 
-    return { matched, unmatched }
+    return { matched, unmatched, shadowed }
 }
 
 export interface ZaimAliasCategory {
@@ -245,11 +251,67 @@ export interface ZaimAliasCategory {
     valuationAlias: string | null
 }
 
+/** 評価額の取得元。Prismaの `ValuationSource` と同じ値を使う */
+export type ValuationSourceKey = "ZAIM" | "MONEYFORWARD"
+
+export interface SourcedAliasCategory extends ZaimAliasCategory {
+    /** 省略時はZaim */
+    valuationSource?: ValuationSourceKey
+    moneyForwardAlias?: string | null
+}
+
+export interface SourceResolveResult extends ZaimResolveResult {
+    /** 取得元がこの口なのに、その名称が未入力のカテゴリ（MEのみ） */
+    aliasMissing: ZaimCategoryRef[]
+}
+
+/**
+ * 取得元1つぶんの対応付け（Issue #2129）。
+ *
+ * **対応付けは全カテゴリの名称で行い、結果だけを取得元で絞る。** 先に絞ると、同じ名称を分け合う
+ * カテゴリの片方が別の取得元へ移ったときに、残った側へ全行の合計が入る（二重計上）。
+ * 移ったカテゴリは、元の取得元の名称を持ち続けるかぎりその行を使い続ける。
+ */
+export function resolveEntriesForSource(
+    categories: SourcedAliasCategory[],
+    snapshot: ZaimSnapshot,
+    source: ValuationSourceKey
+): SourceResolveResult {
+    const targets = categories.map((category) => ({
+        id: category.id,
+        name: category.name,
+        valuationAlias: source === "ZAIM" ? category.valuationAlias : (category.moneyForwardAlias ?? null),
+    }))
+    const resolved = resolveZaimEntries(targets, snapshot)
+    const own = categories.filter((category) => (category.valuationSource ?? "ZAIM") === source)
+    const ownIds = new Set(own.map((category) => category.id))
+    const isOwn = (ref: { categoryId: number }) => ownIds.has(ref.categoryId)
+
+    return {
+        entries: resolved.entries.filter(isOwn),
+        unmatched: resolved.unmatched,
+        needsReview: resolved.needsReview.flatMap((group) => {
+            const refs = group.categories.filter(isOwn)
+            return refs.length > 0 ? [{ ...group, categories: refs }] : []
+        }),
+        missing: resolved.missing.filter(isOwn),
+        shadowed: resolved.shadowed.filter(isOwn),
+        aliasMissing:
+            source === "ZAIM"
+                ? []
+                : own
+                      .filter((category) => splitAliases(category.moneyForwardAlias ?? null).length === 0)
+                      .map((category) => ({ categoryId: category.id, categoryName: category.name })),
+    }
+}
+
 /** 保存前の対応付け設定（テスト読み込みで画面から受け取る1件） */
 export interface ZaimAliasSetting {
     id: number
     valuationAlias: string | null
     isValuationTarget: boolean
+    valuationSource?: ValuationSourceKey
+    moneyForwardAlias?: string | null
 }
 
 /**
@@ -264,8 +326,8 @@ export interface ZaimAliasSetting {
  */
 export function buildZaimAliasTargets(
     settings: ZaimAliasSetting[],
-    categories: ZaimAliasCategory[]
-): ZaimAliasCategory[] {
+    categories: SourcedAliasCategory[]
+): SourcedAliasCategory[] {
     const categoryById = new Map(categories.map((category) => [category.id, category]))
 
     return settings.flatMap((setting) => {
@@ -276,6 +338,12 @@ export function buildZaimAliasTargets(
                 id: category.id,
                 name: category.name,
                 valuationAlias: setting.valuationAlias ?? category.valuationAlias,
+                ...(setting.valuationSource
+                    ? {
+                          valuationSource: setting.valuationSource,
+                          moneyForwardAlias: setting.moneyForwardAlias ?? null,
+                      }
+                    : {}),
             },
         ]
     })
@@ -346,6 +414,8 @@ export interface ZaimResolveResult {
      * 除くのは呼び出し側の責務（`lib/zaim-sync.ts`）。
      */
     missing: ZaimMissingCategory[]
+    /** 合計を指定したが、内訳を別のカテゴリが使っているため何も反映しないカテゴリ */
+    shadowed: ZaimCategoryRef[]
 }
 
 /** `口座名/銘柄名#N` を基底名とNに分ける。`#N` 指定でなければ null */
@@ -438,7 +508,7 @@ export function resolveZaimEntries(
         })
     }
 
-    const { matched, unmatched } = matchZaimSnapshot(snapshot, categoryByAliasKey.keys())
+    const { matched, unmatched, shadowed: shadowedKeys } = matchZaimSnapshot(snapshot, categoryByAliasKey.keys())
 
     // 1つのカテゴリに複数のaliasを設定して複数一致した場合は、
     // どれか1つだけ反映して残りを捨てないよう合算する。
@@ -492,7 +562,20 @@ export function resolveZaimEntries(
     const reviewIds = new Set(needsReview.flatMap((group) => group.categories.map((c) => c.categoryId)))
     const entries = [...entryByCategoryId.values()].filter((entry) => !reviewIds.has(entry.categoryId))
 
-    return { entries, unmatched, needsReview, missing: findMissingCategories(categories, snapshot, reviewIds) }
+    const shadowed = shadowedKeys.flatMap((key) => {
+        const category = categoryByAliasKey.get(key)
+        // 別の名称で反映できているカテゴリは、反映されたものとして扱う
+        if (!category || entryByCategoryId.has(category.id)) return []
+        return [refOf(category)]
+    })
+
+    return {
+        entries,
+        unmatched,
+        needsReview,
+        missing: findMissingCategories(categories, snapshot, reviewIds),
+        shadowed,
+    }
 }
 
 /**

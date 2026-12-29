@@ -126,6 +126,10 @@ model Category {
   isValuationTarget Boolean       @default(true)
   valuationOrder    Int           @default(0)
   valuationAlias    String?
+  /// 評価額の取得元。資産ごとに1つだけ持つ（両方の値が入ると二重計上になる。Issue #2129）
+  valuationSource   ValuationSource @default(ZAIM)
+  /// マネーフォワード MEでの名称。`valuationAlias`（Zaim）とは別に持ち、取得元を戻せるようにする
+  moneyForwardAlias String?
   hidden            Boolean       @default(false)
   /// 中身として結び付けた家計簿の口座（`LedgerAccount.id`。Issue #970）。1つの口座に複数のカテゴリがぶら下がる
   /// （証券口座と銘柄）。親カテゴリを結び付けると子もその口座の中身になる（子に別の結び付けがあれば子が優先）。
@@ -792,6 +796,11 @@ model DataFetchRun {
   @@index([userId, job, startedAt])
 }
 
+enum ValuationSource {
+  ZAIM
+  MONEYFORWARD
+}
+
 enum DataFetchJob {
   /// 評価額のZaim自動取得（`scripts/zaim-sync.ts`）
   ZAIM_VALUATION
@@ -801,6 +810,8 @@ enum DataFetchJob {
   RECURRING_DEPOSIT
   /// 家計簿の明細の取り込み（`scripts/ledger-sync.ts`。Issue #817）
   LEDGER_TRANSACTIONS
+  /// 評価額のマネーフォワード MEからの自動取得（`scripts/zaim-sync.ts`。Issue #2129）
+  MF_VALUATION
 }
 
 /// 実行のきっかけ。PM2の `cron_restart` は登録時にもプロセスを1度起動するため、

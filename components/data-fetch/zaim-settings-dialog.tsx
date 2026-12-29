@@ -32,11 +32,12 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { getCategories, updateValuationSettingsAction } from "@/app/actions/categories"
-import { testZaimFetchAction } from "@/app/actions/zaim"
+import { testZaimFetchAction, type ValuationTestResult } from "@/app/actions/zaim"
+import type { ValuationSourceKey } from "@/lib/zaim-match"
 import { classifyUnmatchedItems, type LedgerAccountNameRef } from "@/lib/data-fetch-unmatched"
 
 /**
- * Zaim表示名（`valuationAlias`）の対応付け設定。
+ * 取得元（Zaim・マネーフォワード ME）と、その名称の対応付け設定（`valuationAlias`・`moneyForwardAlias`。#2129）。
  *
  * もとは「評価額一括更新」画面の「表示設定」だった（#340で移設）。一括更新の手入力は
  * 使われなくなったが、**Zaimとの対応付けはこのダイアログにしか無い**ため、未対応の項目が
@@ -51,7 +52,11 @@ interface ValuationCategory {
     valuationOrder: number | null
     isValuationTarget: boolean | null
     valuationAlias: string | null
+    valuationSource: ValuationSourceKey
+    moneyForwardAlias: string | null
 }
+
+type TestResults = { zaim: ValuationTestResult; moneyForward: ValuationTestResult }
 
 export function ZaimSettingsDialog({
     open,
@@ -71,10 +76,7 @@ export function ZaimSettingsDialog({
     const [isSaving, setIsSaving] = React.useState(false)
     const [showHidden, setShowHidden] = React.useState(false)
     const [isTesting, setIsTesting] = React.useState(false)
-    const [testResult, setTestResult] = React.useState<{
-        entries: { categoryId: number; categoryName: string; sources: string[]; amount: number }[]
-        unmatched: string[]
-    } | null>(null)
+    const [testResult, setTestResult] = React.useState<TestResults | null>(null)
 
     // 開くたびに読み直す。閉じているあいだに他の画面でカテゴリが増えていることがある。
     React.useEffect(() => {
@@ -103,13 +105,6 @@ export function ZaimSettingsDialog({
             cancelled = true
         }
     }, [open])
-
-    // 家計簿の口座で管理しているものは投資資産への対応付けが要らないので、未対応に並べない（#2102）
-    const { unmatched, ledger: ledgerManaged } = classifyUnmatchedItems(
-        testResult?.unmatched ?? [],
-        (name) => name,
-        ledgerAccounts
-    )
 
     const targetCount = items.filter((item) => item.isValuationTarget).length
     const hiddenCount = items.filter((item) => !item.isValuationTarget).length
@@ -141,15 +136,11 @@ export function ZaimSettingsDialog({
         )
     }
 
-    const updateAlias = (id: number, valuationAlias: string) => {
-        setItems((current) =>
-            current.map((item) =>
-                item.id === id ? { ...item, valuationAlias: valuationAlias || null } : item
-            )
-        )
+    const updateItem = (id: number, patch: Partial<ValuationCategory>) => {
+        setItems((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)))
     }
 
-    // 保存前の編集中のZaim表示名で対応付けを試す。DBへは書き込まない。
+    // 保存前の編集中の名称・取得元で対応付けを試す。DBへは書き込まない。
     const handleTestFetch = async () => {
         setIsTesting(true)
         try {
@@ -158,6 +149,8 @@ export function ZaimSettingsDialog({
                     id: item.id,
                     valuationAlias: item.valuationAlias?.trim() || null,
                     isValuationTarget: !!item.isValuationTarget,
+                    valuationSource: item.valuationSource,
+                    moneyForwardAlias: item.moneyForwardAlias?.trim() || null,
                 }))
             )
             if (!result.success) {
@@ -165,10 +158,10 @@ export function ZaimSettingsDialog({
                 setTestResult(null)
                 return
             }
-            if (result.freshness.empty) {
+            if (result.zaim.success && result.zaim.freshness.empty) {
                 toast.warning("Zaimの読み取り結果がまだありません")
             }
-            setTestResult({ entries: result.entries, unmatched: result.unmatched })
+            setTestResult({ zaim: result.zaim, moneyForward: result.moneyForward })
         } finally {
             setIsTesting(false)
         }
@@ -183,9 +176,11 @@ export function ZaimSettingsDialog({
                     valuationOrder: index,
                     isValuationTarget: !!item.isValuationTarget,
                     valuationAlias: item.valuationAlias?.trim() || null,
+                    valuationSource: item.valuationSource,
+                    moneyForwardAlias: item.moneyForwardAlias?.trim() || null,
                 }))
             )
-            toast.success("Zaim対応付け設定を保存しました")
+            toast.success("対応付け設定を保存しました")
             onOpenChange(false)
             onSaved?.()
         } catch (error) {
@@ -200,20 +195,24 @@ export function ZaimSettingsDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="max-h-[80vh] flex flex-col overflow-y-auto sm:max-w-[560px]">
                 <DialogHeader>
-                    <DialogTitle>Zaim対応付け設定</DialogTitle>
+                    <DialogTitle>対応付け設定</DialogTitle>
                     <DialogDescription>
-                        投資資産ごとに、Zaimでの名前を設定します。
+                        投資資産ごとに、評価額の取得元と、そこでの名前を設定します。
                     </DialogDescription>
                 </DialogHeader>
 
                 <details className="shrink-0 rounded-md border px-3 py-2 text-xs text-muted-foreground">
-                    <summary className="cursor-pointer font-medium text-foreground">Zaimでの名前の書き方</summary>
+                    <summary className="cursor-pointer font-medium text-foreground">名前の書き方</summary>
                     <ul className="mt-1.5 list-disc space-y-1 pl-4">
                         <li>名前を設定した投資資産だけを自動で取得します</li>
                         <li>口座の残高は「口座名」、証券口座の銘柄は「口座名/銘柄名」で書きます</li>
                         <li>
-                            同じ銘柄を旧NISA・新NISAなどに分けているときは、両方に同じ名前を付けると、Zaimの表示順に上から割り当てます
+                            同じ銘柄を旧NISA・新NISAなどに分けているときは、両方に同じ名前を付けると、取得元の表示順に上から割り当てます
                         </li>
+                        <li>
+                            ME（マネーフォワード ME）は「金融機関/銘柄名」「金融機関/預金の名前」で書きます。金融機関名だけならその合計です
+                        </li>
+                        <li>MEではカードやローンの残高を読めないため、それらはZaimのままにしてください</li>
                     </ul>
                 </details>
 
@@ -254,7 +253,7 @@ export function ZaimSettingsDialog({
                                             key={item.id}
                                             item={item}
                                             onToggle={() => toggleVisibility(item.id)}
-                                            onAliasChange={(alias) => updateAlias(item.id, alias)}
+                                            onChange={(patch) => updateItem(item.id, patch)}
                                         />
                                     ))}
                                 </div>
@@ -264,69 +263,10 @@ export function ZaimSettingsDialog({
                 </div>
 
                 {testResult && (
-                    <div className="rounded-md border bg-muted/40 p-3 max-h-[25vh] overflow-y-auto text-xs space-y-3">
-                        <div>
-                            <div className="font-medium mb-1">
-                                反映される投資資産（{testResult.entries.length}件）
-                            </div>
-                            {testResult.entries.length === 0 ? (
-                                <p className="text-muted-foreground">
-                                    一致した項目がありません。下の未対応の名前を投資資産に設定してください。
-                                </p>
-                            ) : (
-                                <ul className="space-y-1">
-                                    {testResult.entries.map((entry) => (
-                                        <li key={entry.categoryId} className="flex justify-between gap-2">
-                                            <span className="min-w-0">
-                                                <span className="font-medium">{entry.categoryName}</span>
-                                                <span className="text-muted-foreground">
-                                                    {" ← "}
-                                                    {entry.sources.join(" + ")}
-                                                </span>
-                                            </span>
-                                            <span className="tabular-nums whitespace-nowrap">
-                                                ¥{entry.amount.toLocaleString()}
-                                            </span>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </div>
-
-                        <div>
-                            <div className="font-medium mb-1">
-                                未対応（{unmatched.length}件）
-                            </div>
-                            {unmatched.length === 0 ? (
-                                <p className="text-muted-foreground">すべて対応付けできています。</p>
-                            ) : (
-                                <ul className="space-y-1">
-                                    {unmatched.map(({ item: name }) => (
-                                        <li key={name} className="flex items-center justify-between gap-2">
-                                            <span className="font-mono min-w-0 break-all">{name}</span>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon"
-                                                className="h-6 w-6 shrink-0"
-                                                title="コピー"
-                                                onClick={() => {
-                                                    navigator.clipboard.writeText(name)
-                                                    toast.success("コピーしました")
-                                                }}
-                                            >
-                                                <Copy className="h-3 w-3" />
-                                            </Button>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                            {ledgerManaged.length > 0 && (
-                                <p className="mt-2 text-muted-foreground">
-                                    ほかに家計簿の口座で管理中のものが{ledgerManaged.length}件あります（対応付けは不要）
-                                </p>
-                            )}
-                        </div>
+                    <div className="rounded-md border bg-muted/40 p-3 max-h-[25vh] overflow-y-auto text-xs space-y-4">
+                        <TestSection title="Zaim" result={testResult.zaim} ledgerAccounts={ledgerAccounts} />
+                        {/* MEの未対応はZaimで受け持つ口座も並ぶので、家計簿の口座では分けない */}
+                        <TestSection title="マネーフォワード ME" result={testResult.moneyForward} />
                     </div>
                 )}
 
@@ -369,15 +309,105 @@ function sortByValuationOrder(categories: ValuationCategory[]): ValuationCategor
     })
 }
 
+/** テスト読み込みの結果（取得元1つぶん） */
+function TestSection({
+    title,
+    result,
+    ledgerAccounts = [],
+}: {
+    title: string
+    result: ValuationTestResult
+    ledgerAccounts?: LedgerAccountNameRef[]
+}) {
+    if (!result.success) {
+        return (
+            <div>
+                <div className="font-semibold">{title}</div>
+                <p className="text-muted-foreground">{result.error}</p>
+            </div>
+        )
+    }
+    // 家計簿の口座で管理しているものは投資資産への対応付けが要らないので、未対応に並べない（#2102）
+    const { unmatched, ledger: ledgerManaged } = classifyUnmatchedItems(
+        result.unmatched,
+        (name) => name,
+        ledgerAccounts
+    )
+
+    return (
+        <div className="space-y-3">
+            <div className="font-semibold">{title}</div>
+            {result.warning && <p className="text-amber-600 dark:text-amber-500">{result.warning}</p>}
+            <div>
+                <div className="font-medium mb-1">反映される投資資産（{result.entries.length}件）</div>
+                {result.entries.length === 0 ? (
+                    <p className="text-muted-foreground">一致した項目がありません。</p>
+                ) : (
+                    <ul className="space-y-1">
+                        {result.entries.map((entry) => (
+                            <li key={entry.categoryId} className="flex justify-between gap-2">
+                                <span className="min-w-0">
+                                    <span className="font-medium">{entry.categoryName}</span>
+                                    <span className="text-muted-foreground">
+                                        {" ← "}
+                                        {entry.sources.join(" + ")}
+                                    </span>
+                                </span>
+                                <span className="tabular-nums whitespace-nowrap">
+                                    ¥{entry.amount.toLocaleString()}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+
+            <div>
+                <div className="font-medium mb-1">未対応（{unmatched.length}件）</div>
+                {unmatched.length === 0 ? (
+                    <p className="text-muted-foreground">すべて対応付けできています。</p>
+                ) : (
+                    <ul className="space-y-1">
+                        {unmatched.map(({ item: name }, index) => (
+                            <li key={`${name}-${index}`} className="flex items-center justify-between gap-2">
+                                <span className="font-mono min-w-0 break-all">{name}</span>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-6 w-6 shrink-0"
+                                    title="コピー"
+                                    onClick={() => {
+                                        navigator.clipboard.writeText(name)
+                                        toast.success("コピーしました")
+                                    }}
+                                >
+                                    <Copy className="h-3 w-3" />
+                                </Button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {ledgerManaged.length > 0 && (
+                    <p className="mt-2 text-muted-foreground">
+                        ほかに家計簿の口座で管理中のものが{ledgerManaged.length}件あります（対応付けは不要）
+                    </p>
+                )}
+            </div>
+        </div>
+    )
+}
+
 function ZaimSettingItem({
     item,
     onToggle,
-    onAliasChange,
+    onChange,
 }: {
     item: ValuationCategory
     onToggle: () => void
-    onAliasChange: (alias: string) => void
+    onChange: (patch: Partial<ValuationCategory>) => void
 }) {
+    const isMoneyForward = item.valuationSource === "MONEYFORWARD"
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
         id: item.id,
     })
@@ -423,12 +453,31 @@ function ZaimSettingItem({
             </div>
 
             {item.isValuationTarget && (
-                <div className="px-3 pb-3 pt-0">
+                <div className="flex items-center gap-2 px-3 pb-3 pt-0">
+                    <div role="group" aria-label={`${item.name}の取得元`} className="flex shrink-0 rounded-md border p-0.5">
+                        {(["ZAIM", "MONEYFORWARD"] as const).map((source) => (
+                            <button
+                                key={source}
+                                type="button"
+                                aria-pressed={item.valuationSource === source}
+                                onClick={() => onChange({ valuationSource: source })}
+                                className={`rounded px-2 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${item.valuationSource === source ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                            >
+                                {source === "ZAIM" ? "Zaim" : "ME"}
+                            </button>
+                        ))}
+                    </div>
                     <Input
-                        className="h-8 text-xs"
-                        placeholder="Zaimでの名前（例: SBI証券/オルカン）"
-                        value={item.valuationAlias ?? ""}
-                        onChange={(e) => onAliasChange(e.target.value)}
+                        className="h-8 min-w-0 text-xs"
+                        placeholder={isMoneyForward ? "MEでの名前（例: SBI証券/オルカン）" : "Zaimでの名前（例: SBI証券/オルカン）"}
+                        value={(isMoneyForward ? item.moneyForwardAlias : item.valuationAlias) ?? ""}
+                        onChange={(e) =>
+                            onChange(
+                                isMoneyForward
+                                    ? { moneyForwardAlias: e.target.value || null }
+                                    : { valuationAlias: e.target.value || null }
+                            )
+                        }
                     />
                 </div>
             )}

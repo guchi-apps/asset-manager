@@ -60,18 +60,21 @@ export function formatZaimFetchedAt(fetchedAt: string): string {
  * 画面のボタン横に出す一行。「いつの値なのか」を取得前から分かるようにする。
  * 取得できていない・古すぎる場合は `warn` を立て、呼び出し側で色を変える。
  */
-export function describeZaimFreshness(freshness: ZaimFreshness): {
+export function describeZaimFreshness(
+    freshness: ZaimFreshness,
+    sourceName = "Zaim"
+): {
     label: string
     warn: boolean
 } {
     if (freshness.empty || !freshness.fetchedAt) {
-        return { label: "Zaim取得: まだ取得できていません", warn: true }
+        return { label: `${sourceName}取得: まだ取得できていません`, warn: true }
     }
 
     const age =
         freshness.ageMinutes === null ? "" : `（${formatZaimAge(freshness.ageMinutes)}）`
     return {
-        label: `Zaim取得: ${formatZaimFetchedAt(freshness.fetchedAt)}${age}`,
+        label: `${sourceName}取得: ${formatZaimFetchedAt(freshness.fetchedAt)}${age}`,
         warn: freshness.stale,
     }
 }

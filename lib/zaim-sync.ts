@@ -6,13 +6,19 @@ import {
     upsertValuationChange,
 } from "@/lib/valuation-change"
 import { fetchZaimSnapshotFromAide } from "@/lib/zaim-aide"
+import { fetchMoneyForwardSnapshotFromAide, type MoneyForwardSnapshot } from "@/lib/moneyforward-aide"
 import {
     isStaleForDay,
     resolveEntryRecordDayKey,
     resolveZaimRecordedAt,
     type ZaimFreshness,
 } from "@/lib/zaim-freshness"
-import { holdingRowName, resolveZaimEntries, type ZaimResolvedEntry } from "@/lib/zaim-match"
+import {
+    holdingRowName,
+    resolveEntriesForSource,
+    type ValuationSourceKey,
+    type ZaimResolvedEntry,
+} from "@/lib/zaim-match"
 import { getZaimAllowedEmails } from "@/lib/zaim-access"
 import {
     canOverwriteRecordDay,
@@ -126,9 +132,15 @@ export interface ZaimSyncResult {
      * `requireFresh` を付けた実行（定期実行）でだけ true になりうる。
      */
     staleSkipped: boolean
+    /** どの取得元の実行か（#2129） */
+    source: ValuationSourceKey
+    /** MEの取得停止の理由。Zaimと、停止していないMEは null */
+    stopped: MoneyForwardSnapshot["stopped"]
 }
 
 export interface ZaimSyncOptions {
+    /** 取得元。省略時はZaim。この取得元を選んだカテゴリだけへ反映する（#2129） */
+    source?: ValuationSourceKey
     /**
      * 記録日を明示する。指定した場合は**全項目をその日へ**記録し、書き戻しを行わない。
      *
@@ -186,11 +198,20 @@ export interface ZaimSyncOptions {
     requireFresh?: boolean
 }
 
+/** 取得元がマネーフォワード MEの、自動取得の対象があるか。無ければMEは読まない（#2129） */
+export async function hasMoneyForwardTargets(userId: string): Promise<boolean> {
+    const count = await prisma.category.count({
+        where: { userId, isValuationTarget: true, valuationSource: "MONEYFORWARD" },
+    })
+    return count > 0
+}
+
 export async function syncZaimValuations(
     userId: string,
     options: ZaimSyncOptions = {}
 ): Promise<ZaimSyncResult> {
     const {
+        source = "ZAIM",
         dryRun = false,
         overwriteExisting = true,
         overwriteTodayOnly = false,
@@ -199,7 +220,11 @@ export async function syncZaimValuations(
         requireFresh = false,
     } = options
 
-    const { snapshot, ...freshness } = await fetchZaimSnapshotFromAide()
+    const fetched =
+        source === "MONEYFORWARD"
+            ? await fetchMoneyForwardSnapshotFromAide()
+            : { ...(await fetchZaimSnapshotFromAide()), stopped: null }
+    const { snapshot, stopped, ...freshness } = fetched
     const now = new Date()
     const recordedAt = options.recordedAt ?? resolveZaimRecordedAt(freshness.fetchedAt, now)
     const recordDayKey = getCalendarDayKey(recordedAt)
@@ -230,11 +255,20 @@ export async function syncZaimValuations(
             id: true,
             name: true,
             valuationAlias: true,
+            valuationSource: true,
+            moneyForwardAlias: true,
         },
         orderBy: [{ valuationOrder: "asc" }, { id: "asc" }],
     })
 
-    const { entries: resolved, unmatched, needsReview, missing } = resolveZaimEntries(categories, snapshot)
+    const {
+        entries: resolved,
+        unmatched,
+        needsReview,
+        missing,
+        shadowed,
+        aliasMissing,
+    } = resolveEntriesForSource(categories, snapshot, source)
 
     // 未対応の項目は名称しか返らない。画面へ金額まで出せるよう、取得結果から引き直す
     // （`matchZaimSnapshot` が報告に使う表記と同じキーで並べる）。
@@ -265,6 +299,8 @@ export async function syncZaimValuations(
         recordDayKey,
         freshness,
         staleSkipped,
+        source,
+        stopped,
     })
 
     if (dryRun) return nothingSaved(false)
@@ -300,6 +336,25 @@ export async function syncZaimValuations(
                 detail: `${group.name}（指定 ${group.expectedRows}行・Zaimの行 ${group.foundRows}行）`,
             })
         }
+    }
+    // MEを選んだのに名称が無い・合計の内訳を別のアセットが使っている、は何も反映されないことを出す（#2129）
+    const unreflected = [
+        ...aliasMissing.map((category) => ({ ...category, reason: "aliasMissing" as const })),
+        // Zaimは従来どおり黙って内訳を優先する
+        ...(source === "MONEYFORWARD"
+            ? shadowed.map((category) => ({ ...category, reason: "breakdownUsed" as const }))
+            : []),
+    ]
+    for (const category of unreflected) {
+        skippedEntries.push({
+            categoryId: category.categoryId,
+            categoryName: category.categoryName,
+            amount: null,
+            recordDayKey,
+            baselineValue: await currentValueOn(category.categoryId, recordDayKey),
+            lastUpdatedAt: null,
+            reason: category.reason,
+        })
     }
     // 巡回結果が古い・空の回は、取得の欠けと見分けられないため出さない。
     if (!freshness.empty && !freshness.stale) {
@@ -396,5 +451,7 @@ export async function syncZaimValuations(
         recordDayKey,
         freshness,
         staleSkipped: false,
+        source,
+        stopped,
     }
 }

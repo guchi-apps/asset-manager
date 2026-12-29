@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { findZaimSyncUser, syncZaimValuations } from "@/lib/zaim-sync"
+import { findZaimSyncUser, hasMoneyForwardTargets, syncZaimValuations } from "@/lib/zaim-sync"
 import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
 
 async function isAuthorized(request: NextRequest): Promise<boolean> {
@@ -29,17 +29,29 @@ export async function POST(request: NextRequest) {
     // 対応付けの初期設定用に、DBへ書き込まず取得結果だけを確認できるようにする。
     const dryRun = request.nextUrl.searchParams.get("dryRun") === "1"
 
-    try {
-        const result = await syncZaimValuations(user.id, {
-            dryRun,
-            // 記録日はAIDEが巡回した時刻から決まる（#254）。巡回が何日も止まっていると
-            // 過去日の記録を上書きしてしまうため、古い・空のキャッシュでは何も保存しない。
-            // 見送ったことは応答の `staleSkipped` と `freshness` で分かる。
-            requireFresh: true,
-        })
-        return NextResponse.json({ success: true, ...result })
-    } catch (error) {
-        console.error("Zaim automatic sync failed:", error)
+    // 記録日はAIDEが巡回した時刻から決まる（#254）。巡回が何日も止まっていると
+    // 過去日の記録を上書きしてしまうため、古い・空のキャッシュでは何も保存しない。
+    // 見送ったことは応答の `staleSkipped` と `freshness` で分かる。
+    const run = async (source: "ZAIM" | "MONEYFORWARD") => {
+        try {
+            return await syncZaimValuations(user.id, { source, dryRun, requireFresh: true })
+        } catch (error) {
+            console.error(`${source} automatic sync failed:`, error)
+            return null
+        }
+    }
+
+    // 取得元は独立して反映し、片方が失敗してももう片方は続ける（#2129）
+    const result = await run("ZAIM")
+    const usesMoneyForward = await hasMoneyForwardTargets(user.id)
+    const moneyForward = usesMoneyForward ? await run("MONEYFORWARD") : null
+    const failed = !result || (usesMoneyForward && !moneyForward)
+
+    if (!result && !moneyForward) {
         return NextResponse.json({ error: "Zaim sync failed" }, { status: 502 })
     }
+    return NextResponse.json(
+        { success: !failed, ...result, ...(usesMoneyForward ? { moneyForward } : {}) },
+        { status: failed ? 502 : 200 }
+    )
 }
