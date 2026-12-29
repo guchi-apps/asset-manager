@@ -12,6 +12,8 @@ import {
     isCoveredDate,
     isInfoSourceRecord,
     isTransferInRecord,
+    keepMergedSide,
+    pickAccountDetailNames,
     pickDraftsCoveredBySource,
     pickLateArrivals,
     pickMergedIntoTransfer,
@@ -188,6 +190,32 @@ describe("changedFields / splitChanges", () => {
 
     it("手直しした項目はぶつかりとして分ける", () => {
         assert.deepEqual(splitChanges(["amount", "lines", "memo"], ["lines"]), { apply: ["amount", "memo"], conflicts: ["lines"] })
+    })
+})
+
+describe("まとめた振替に内訳が届く", () => {
+    const merged = { sourceFromName: "テストカード", sourceToName: "テスト銀行" }
+
+    it("名前は明細の側だけを更新し、取引に名前が無い側は触らない", () => {
+        const draft = buildEntryDraft(record({ fromName: "テストカード／本人" }), resolver)
+        assert.deepEqual(pickAccountDetailNames(draft, merged), { sourceFromName: "テストカード／本人" })
+        assert.deepEqual(pickAccountDetailNames(draft, { sourceFromName: null, sourceToName: "テスト銀行" }), {})
+    })
+
+    it("支出・収入の口座を反映するときは反対側を書き換えない", () => {
+        const expense = buildEntryDraft(record(), resolver)
+        assert.deepEqual(keepMergedSide(pickEntryUpdate(expense, ["accounts"]), expense.kind, "TRANSFER", ["accounts"]), {
+            fromAccountId: 7,
+            sourceFromName: "テストカード",
+        })
+        const income = buildEntryDraft(record({ kind: "INCOME", fromName: null, toName: "テストカード" }), resolver)
+        assert.deepEqual(keepMergedSide(pickEntryUpdate(income, ["accounts"]), income.kind, "TRANSFER", ["accounts"]), {
+            toAccountId: 7,
+            sourceToName: "テストカード",
+        })
+        // 明細の種別そのものが変わったときは両側を反映する
+        const data = pickEntryUpdate(expense, ["kind", "accounts"])
+        assert.deepEqual(keepMergedSide(data, expense.kind, "TRANSFER", ["kind", "accounts"]), data)
     })
 })
 
