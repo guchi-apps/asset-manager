@@ -32,6 +32,19 @@ test("内容をお店にし、未分類は分類なし、計算対象外は集�
     assert.equal(snapshot.records[1].excluded, true)
 })
 
+test("19桁の文字列のidは桁を落とさず、桁落ちした数値のidは取り込まない", () => {
+    const snapshot = parseMfTransactions({
+        entries: [
+            entry({ id: "1234567890123456789" }),
+            entry({ id: "1234567890123456788" }),
+            entry({ id: Number("1234567890123456789") }),
+            entry({ id: "abc" }),
+        ],
+    })
+    assert.deepEqual(snapshot.records.map((r) => r.externalId), ["1234567890123456789", "1234567890123456788"])
+    assert.equal(snapshot.skippedNoId, 2)
+})
+
 test("読めた月が無ければ、当月を推定せず「見当たらない」の対象にしない", () => {
     const snapshot = parseMfTransactions({ fetchedAt: "2027-01-06T08:10:00+09:00", months: [], entries: [] })
     assert.deepEqual(snapshot.coveredMonths, [])

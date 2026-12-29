@@ -25,9 +25,14 @@ function integer(value: unknown): number | null {
     return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : null
 }
 
+/**
+ * 明細idを文字列にする。MEのidは19桁あるため、数字の文字列は `Number` を経由せずそのまま使う（#2137）。
+ * 安全な整数を超える数値は桁落ちしていて、別の明細と取り違えるので、idが無いものとして扱う。
+ */
 function moneyId(value: unknown): string | null {
+    if (typeof value === "string") return /^[1-9]\d*$/.test(value) ? value : null
     const n = integer(value)
-    return n !== null && n > 0 ? String(n) : null
+    return n !== null && n > 0 && Number.isSafeInteger(n) ? String(n) : null
 }
 
 /** AIDEが種別を返せばそれを使い、無ければ口座の有無から推定する */
