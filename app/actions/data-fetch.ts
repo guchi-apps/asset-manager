@@ -29,7 +29,7 @@ import type { ImportBatchView } from "@/lib/ledger-sources/csv-service"
 import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service"
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
 import { MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
-import { loadMfAccountNames } from "@/lib/ledger-sources/import-source-service"
+import { loadMfAccountNames, type MfAccountNames } from "@/lib/ledger-sources/import-source-service"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
 
 /**
@@ -195,10 +195,17 @@ async function loadMoneyForwardState(): Promise<NonNullable<DataFetchPageData["m
     }
 }
 
-/** 口座名の対応に、MEの明細・残高に出てくる口座名と明細の件数を足す（#2130） */
-function withMfAccountNames(mapping: MappingOverview, names: ReadonlyMap<string, number>): MappingOverview {
-    const rest = new Map(names)
+/** 口座名の対応に、MEの明細・残高に出てくる口座名と明細の件数を足す（#2130）。残高の内訳の行は「残高のみ」にする（#2140） */
+function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows }: MfAccountNames): MappingOverview {
+    const rest = new Map(counts)
+    const restBalances = new Map([...balanceRows].filter(([name]) => !counts.has(name)))
     const accounts = mapping.accounts.map((a) => {
+        const balance = a.provider === MF_PROVIDER && a.entryCount === 0 ? restBalances.get(a.externalName) : undefined
+        if (balance !== undefined) {
+            restBalances.delete(a.externalName)
+            return { ...a, balanceOnly: true, balanceAmount: balance }
+        }
+        if (a.provider === MF_PROVIDER) restBalances.delete(a.externalName)
         if (a.provider !== MF_PROVIDER || !rest.has(a.externalName)) return a
         const sourceCount = rest.get(a.externalName)
         rest.delete(a.externalName)
@@ -217,6 +224,20 @@ function withMfAccountNames(mapping: MappingOverview, names: ReadonlyMap<string,
             lastEntryDate: null,
             balanceOnly: false,
             balanceAmount: null,
+        })
+    }
+    for (const [externalName, balanceAmount] of restBalances) {
+        accounts.push({
+            provider: MF_PROVIDER,
+            externalName,
+            entryCount: 0,
+            target: null,
+            accountId: null,
+            retired: false,
+            zaimHidden: false,
+            lastEntryDate: null,
+            balanceOnly: true,
+            balanceAmount,
         })
     }
     return { ...mapping, accounts }

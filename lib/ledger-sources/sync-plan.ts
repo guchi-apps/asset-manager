@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto"
 import type { SourceRecordInput } from "@/lib/ledger-sources/types"
 import type { ClassifiedBy, ClassifyInput, RuleSubject } from "@/lib/ledger-rules"
-import { looseAccountKey } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, looseAccountKey } from "@/lib/ledger-sources/mapping"
 
 export const ENTRY_FIELDS = ["kind", "date", "amount", "accounts", "place", "memo", "excludeFromTotals", "lines"] as const
 export type EntryField = (typeof ENTRY_FIELDS)[number]
@@ -69,6 +69,22 @@ export function changedFields(prev: SourceRecordInput, next: SourceRecordInput):
     // 金額が変われば品目も作り直す（合計を合わせるため）
     if (!sameLines(prev, next) || prev.amount !== next.amount) changed.push("lines")
     return changed
+}
+
+/**
+ * 口座名の違いがカード・口座の内訳の有無や表記だけで、対応先の口座も同じか（#2140。MEの明細に内訳が届き始めたとき）
+ */
+export function isSameAccountDetailChange(
+    prev: Pick<SourceRecordInput, "fromName" | "toName">,
+    next: Pick<SourceRecordInput, "fromName" | "toName">,
+    accountIdOf: (name: string) => number | null
+): boolean {
+    return (["fromName", "toName"] as const).every((side) => {
+        const a = prev[side]
+        const b = next[side]
+        if (a === b) return true
+        return a !== null && b !== null && baseAccountName(a) === baseAccountName(b) && accountIdOf(a) === accountIdOf(b)
+    })
 }
 
 /** 変わった項目を、自動で反映するものと、手直しとぶつかるものに分ける */

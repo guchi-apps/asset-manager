@@ -27,6 +27,7 @@ import {
     coveredDateRange,
     hashSourceRecord,
     isInfoSourceRecord,
+    isSameAccountDetailChange,
     isTransferInRecord,
     pickEntryUpdate,
     readEditedFields,
@@ -507,6 +508,14 @@ export async function syncSourceSnapshotLocked(
             if (entryIdsWithReceipt.has(entryId)) conflicts = []
         }
         const draft = buildEntryDraft(next, resolver)
+        // 内訳が付いただけで口座が同じなら確認に出さず、名前だけを更新する（後で対応を変えたときに付け替えられるように。#2140）
+        if (provider === MF_PROVIDER && conflicts.includes("accounts") && isSameAccountDetailChange(prev, next, accountIdOf)) {
+            conflicts = conflicts.filter((field) => field !== "accounts")
+            await prisma.ledgerEntry.update({
+                where: { id: entryId },
+                data: { sourceFromName: draft.sourceFromName, sourceToName: draft.sourceToName },
+            })
+        }
         if (apply.length > 0) {
             const data = pickEntryUpdate(draft, apply)
             if (apply.includes("lines")) {
