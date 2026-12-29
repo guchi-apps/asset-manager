@@ -6,7 +6,7 @@ import { writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import { prisma } from "@/lib/prisma"
 import { classify, findRule, isTransferIn, transferToAccount, RULE_FIELDS, sortRules, type ClassificationRule, type ParsedRule, type RuleField, type RuleTarget } from "@/lib/ledger-rules"
 import { loadClassificationRules, loadMappingResolver, loadPlaceHistory, readRuleTarget } from "@/lib/ledger-sources/mapping-service"
-import { ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { MF_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { readEditedFields } from "@/lib/ledger-sources/sync-plan"
 import { loadAiConfidenceSummary, loadAiSuggestions } from "@/lib/ledger-ai-classify-service"
 import { countUnclassifiedLines } from "@/lib/ledger-rule-suggest-service"
@@ -158,10 +158,11 @@ interface ApplyPlan {
 }
 
 async function computeApplyPlan(userId: string): Promise<ApplyPlan & { preview: ApplyRulesPreview }> {
-    const [rules, history, resolver] = await Promise.all([
+    const [rules, history, resolver, mfResolver] = await Promise.all([
         loadClassificationRules(userId),
         loadPlaceHistory(userId),
         loadMappingResolver(userId, ZAIM_PROVIDER, "csv"),
+        loadMappingResolver(userId, MF_PROVIDER),
     ])
 
     const entries = await prisma.ledgerEntry.findMany({
@@ -174,6 +175,7 @@ async function computeApplyPlan(userId: string): Promise<ApplyPlan & { preview: 
             place: true,
             memo: true,
             origin: true,
+            sourceProvider: true,
             editedFields: true,
             excludeFromTotals: true,
             lines: {
@@ -218,7 +220,8 @@ async function computeApplyPlan(userId: string): Promise<ApplyPlan & { preview: 
                 continue
             }
         }
-        const context = { rules, history, sourceCategory: entry.origin === "CSV" ? resolver.category : null }
+        const sourceCategory = entry.sourceProvider === MF_PROVIDER ? mfResolver.category : entry.origin === "CSV" ? resolver.category : null
+        const context = { rules, history, sourceCategory }
         for (const line of entry.lines) {
             if (line.classifiedBy === "MANUAL") continue
             const next = classify(context, {

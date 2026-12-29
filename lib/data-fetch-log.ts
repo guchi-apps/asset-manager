@@ -23,7 +23,7 @@ import {
     type DataFetchTriggerKey,
 } from "@/lib/data-fetch-view"
 import { excludeLedgerManagedUnmatched, type LedgerAccountNameRef } from "@/lib/data-fetch-unmatched"
-import { ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { LEDGER_PROVIDERS } from "@/lib/ledger-sources/mapping"
 
 /**
  * 記録を残す期間。毎晩2本×明細数ぶん増えるため、際限なく貯めない。
@@ -313,7 +313,7 @@ export async function loadLedgerAccountNames(userId: string): Promise<LedgerAcco
             orderBy: [{ order: "asc" }, { id: "asc" }],
         }),
         prisma.ledgerSourceAccountMapping.findMany({
-            where: { userId, provider: ZAIM_PROVIDER, target: "ACCOUNT", accountId: { not: null } },
+            where: { userId, provider: { in: [...LEDGER_PROVIDERS] }, target: "ACCOUNT", accountId: { not: null } },
             select: { externalName: true, accountId: true },
         }),
     ])

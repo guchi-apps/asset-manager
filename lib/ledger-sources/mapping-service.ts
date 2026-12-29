@@ -13,6 +13,8 @@ import {
     laterDate,
     resolveCategoryMapping,
     ZAIM_PROVIDER,
+    LEDGER_PROVIDERS,
+    MF_PROVIDER,
     type AccountMappingTarget,
     type ExternalAccountClass,
     type ExternalAccountMappingRow,
@@ -53,6 +55,8 @@ export interface AccountNameView {
     balanceOnly: boolean
     /** `balanceOnly` の行の、Zaimの残高（円）。それ以外は null */
     balanceAmount: number | null
+    /** MEの行で、AIDEが持っている明細の件数（#2130）。取り込み前の名前にも付く */
+    sourceCount?: number
 }
 
 export interface CategoryNameView {
@@ -87,11 +91,16 @@ export async function loadMappingOverview(userId: string): Promise<MappingOvervi
             _max: { date: true },
         }),
         prisma.ledgerSourceAccountMapping.findMany({ where: { userId } }),
-        prisma.ledgerLine.groupBy({
-            by: ["sourceCategoryName", "sourceGenreName"],
-            where: { entry: { userId, sourceProvider: { not: null } }, sourceCategoryName: { not: null } },
-            _count: { _all: true },
-        }),
+        Promise.all(
+            LEDGER_PROVIDERS.map(async (provider) => ({
+                provider,
+                groups: await prisma.ledgerLine.groupBy({
+                    by: ["sourceCategoryName", "sourceGenreName"],
+                    where: { entry: { userId, sourceProvider: provider }, sourceCategoryName: { not: null } },
+                    _count: { _all: true },
+                }),
+            }))
+        ),
         prisma.ledgerSourceCategoryMapping.findMany({ where: { userId } }),
         prisma.zaimAccount.findMany({ where: { userId, active: false }, select: { name: true } }),
     ])
@@ -130,42 +139,44 @@ export async function loadMappingOverview(userId: string): Promise<MappingOvervi
         accounts.set(key, view)
     }
 
-    // 取り込み元は今のところZaimだけなので、品目の分類名は "zaim" の対応として扱う
-    const provider = "zaim"
-    const rows = categoryMappings.filter((m) => m.provider === provider)
-    const categories: CategoryNameView[] = lineGroups.map((g) => {
-        const externalCategory = g.sourceCategoryName as string
-        const externalGenre = g.sourceGenreName ?? ""
-        return {
-            provider,
-            externalCategory,
-            externalGenre,
-            lineCount: g._count._all,
-            categoryId:
-                rows.find((m) => m.externalCategory === externalCategory && m.externalGenre === externalGenre)?.categoryId ??
-                null,
-            resolvedCategoryId: resolveCategoryMapping(rows, externalCategory, externalGenre || null),
-        }
-    })
-    // まだ品目に出てこない対応（先に作った対応）も一覧に残す
-    for (const m of rows) {
-        if (!categories.some((c) => c.externalCategory === m.externalCategory && c.externalGenre === m.externalGenre)) {
-            categories.push({
+    const categories: CategoryNameView[] = []
+    for (const { provider, groups } of lineGroups) {
+        const rows = categoryMappings.filter((m) => m.provider === provider)
+        const own: CategoryNameView[] = groups.map((g) => {
+            const externalCategory = g.sourceCategoryName as string
+            const externalGenre = g.sourceGenreName ?? ""
+            return {
                 provider,
-                externalCategory: m.externalCategory,
-                externalGenre: m.externalGenre,
-                lineCount: 0,
-                categoryId: m.categoryId,
-                resolvedCategoryId: m.categoryId,
-            })
+                externalCategory,
+                externalGenre,
+                lineCount: g._count._all,
+                categoryId:
+                    rows.find((m) => m.externalCategory === externalCategory && m.externalGenre === externalGenre)?.categoryId ??
+                    null,
+                resolvedCategoryId: resolveCategoryMapping(rows, externalCategory, externalGenre || null),
+            }
+        })
+        // まだ品目に出てこない対応（先に作った対応）も一覧に残す
+        for (const m of rows) {
+            if (!own.some((c) => c.externalCategory === m.externalCategory && c.externalGenre === m.externalGenre)) {
+                own.push({
+                    provider,
+                    externalCategory: m.externalCategory,
+                    externalGenre: m.externalGenre,
+                    lineCount: 0,
+                    categoryId: m.categoryId,
+                    resolvedCategoryId: m.categoryId,
+                })
+            }
         }
+        own.sort(
+            (x, y) =>
+                x.externalCategory.localeCompare(y.externalCategory, "ja") || x.externalGenre.localeCompare(y.externalGenre, "ja")
+        )
+        categories.push(...own)
     }
 
     const sortedAccounts = [...accounts.values()].sort((a, b) => b.entryCount - a.entryCount || a.externalName.localeCompare(b.externalName, "ja"))
-    categories.sort(
-        (a, b) =>
-            a.externalCategory.localeCompare(b.externalCategory, "ja") || a.externalGenre.localeCompare(b.externalGenre, "ja")
-    )
     return { accounts: sortedAccounts, categories }
 }
 
@@ -353,7 +364,8 @@ export async function applySourceMappings(userId: string, provider: string): Pro
     // 取り込み元の分類で付け直すのは、CSVから移した過去の取引だけ。継続取り込みの取引は Zaim の分類を使わない（#834）
     const lines = await prisma.ledgerLine.findMany({
         where: {
-            entry: { userId, sourceProvider: provider, origin: "CSV" },
+            // MEは継続取り込みでも対応表の分類を使うので、取り込んだ取引の品目にも付け直す（#2130）
+            entry: { userId, sourceProvider: provider, origin: provider === MF_PROVIDER ? "SOURCE" : "CSV" },
             sourceCategoryName: { not: null },
             OR: [{ classifiedBy: null }, { classifiedBy: "SOURCE" }],
         },
@@ -450,7 +462,8 @@ export async function loadMappingResolver(userId: string, provider: string, mode
         if (id == null) return null
         return kindById.get(id) === entryKind ? id : null
     }
-    const context: ClassifyContext = { rules, history, sourceCategory: mode === "csv" ? category : null }
+    // MEの分類は、ルールと同じお店の手での分類で決まらないときだけ対応表を通して使う（#2130）。Zaimの継続取り込みでは使わない
+    const context: ClassifyContext = { rules, history, sourceCategory: mode === "csv" || provider === MF_PROVIDER ? category : null }
     return {
         account(name: string | null): { accountId: number | null; infoSource: boolean } {
             if (!name) return { accountId: null, infoSource: false }

@@ -67,6 +67,8 @@ import { deleteMileageSnapshot, saveMileageSnapshot } from "@/lib/ledger-mileage
 import { parseMileageSnapshotInput } from "@/lib/etc-mileage"
 import type { SpendPace } from "@/lib/ledger-pace"
 import { syncZaimLedger } from "@/lib/ledger-sources/zaim/fetch"
+import { syncMfLedger } from "@/lib/ledger-sources/mf/fetch"
+import { setAccountImportSource } from "@/lib/ledger-sources/import-source-service"
 import { describeLinkedReceiptSync, syncLinkedReceipts } from "@/lib/linked-receipt-sync"
 import { loadExternalBalances, type ExternalBalancesView } from "@/lib/ledger-external-balance-service"
 import { getCalendarDayKey } from "@/lib/valuation-day"
@@ -74,6 +76,7 @@ import { parseReconcileMode, type ReconcileMode } from "@/lib/ledger-external-ba
 import {
     loadLedgerSyncStatus,
     resolveChangedRecord,
+    resolveDuplicateRecord,
     resolveMissingRecord,
     setSourceStartDate,
     type LedgerSyncStatusView,
@@ -844,6 +847,11 @@ export async function setAccountMappingRetiredAction(provider: string, externalN
     return run("setAccountMappingRetired", (userId) => setAccountMappingRetired(userId, provider, externalName, retired === true))
 }
 
+/** 口座の取り込み元（Zaim / ME）と切り替え日を保存する（#2130） */
+export async function setAccountImportSourceAction(accountId: number, provider: string, switchDate: string | null): Promise<LedgerActionResult> {
+    return run("setAccountImportSource", (userId) => setAccountImportSource(userId, accountId, provider, switchDate))
+}
+
 export async function createAccountsForUnmappedAction(provider: string, names: string[]): Promise<LedgerActionResult> {
     return run("createAccountsForUnmapped", async (userId) => {
         await createAccountsForUnmapped(userId, provider, names.filter((n) => typeof n === "string" && n.trim()))
@@ -1159,7 +1167,17 @@ async function runLedgerSyncCore(): Promise<LedgerSyncCoreResult> {
         revalidatePath(LEDGER_PATH)
         revalidatePath(DATA_FETCH_PATH)
         revalidatePath(ZAIM_REVIEW_PATH)
-        if (result.status === "FAILED") return { success: false, error: result.message }
+        // MEを取り込み元にした口座があれば続けて取り込む（#2130）。失敗してもZaimの取り込みは成功のまま返す
+        let mf: Awaited<ReturnType<typeof syncMfLedger>> = null
+        let mfError: string | null = null
+        try {
+            mf = await syncMfLedger(user.id, { trigger: "MANUAL" })
+        } catch (error) {
+            console.error("[ledger:runLedgerSync] MEの取り込みに失敗しました", error)
+            mfError = error instanceof Error ? error.message : "理由不明"
+        }
+        const mfMessage = mf ? ` / ME: ${mf.message}` : mfError ? ` / MEの取り込みに失敗しました（${mfError}）` : ""
+        if (result.status === "FAILED") return { success: false, error: `${result.message}${mfMessage}` }
         // 続けてスマートレシート・Amazonの明細を取り込む（#1005）。失敗しても家計簿の取り込みは成功のまま返す
         let linked: string
         try {
@@ -1171,10 +1189,10 @@ async function runLedgerSyncCore(): Promise<LedgerSyncCoreResult> {
         revalidatePath("/receipts")
         return {
             success: true,
-            message: `${result.message} / ${linked}`,
+            message: `${result.message}${mfMessage} / ${linked}`,
             status: result.status,
-            added: result.added,
-            updated: result.updated,
+            added: result.added + (mf?.added ?? 0),
+            updated: result.updated + (mf?.updated ?? 0),
             fetchedAt: pickAideFetchedAt(result.aidePayload?.body),
         }
     } catch (error) {
@@ -1257,6 +1275,10 @@ export async function getZaimRefetchJobAction(jobId: string): Promise<ZaimRefetc
 
 export async function resolveChangedRecordAction(recordId: number, choice: string): Promise<LedgerActionResult> {
     return run("resolveChangedRecord", (userId) => resolveChangedRecord(userId, recordId, choice === "source" ? "source" : "keep"))
+}
+
+export async function resolveDuplicateRecordAction(recordId: number, choice: string): Promise<LedgerActionResult> {
+    return run("resolveDuplicateRecord", (userId) => resolveDuplicateRecord(userId, recordId, choice === "separate" ? "separate" : "same"))
 }
 
 export async function resolveMissingRecordAction(recordId: number, choice: string): Promise<LedgerActionResult> {

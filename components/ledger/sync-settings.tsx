@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label"
 import { formatDate, formatYen } from "@/components/ledger/format"
 import {
     resolveChangedRecordAction,
+    resolveDuplicateRecordAction,
     resolveMissingRecordAction,
     runLedgerSyncAction,
     setSourceStartDateAction,
@@ -20,6 +21,7 @@ import {
 } from "@/app/actions/ledger"
 import type { LedgerSyncStatusView, ReviewItemView } from "@/lib/ledger-sources/review-service"
 import { HelpTip } from "@/components/ui/help-tip"
+import { providerLabel } from "@/lib/ledger-sources/mapping"
 
 const STATUS_LABELS: Record<string, string> = {
     SUCCESS: "成功",
@@ -185,6 +187,40 @@ function ReviewRow({
 }) {
     const key = `r:${item.recordId}`
     const disabled = busy !== null
+    const source = providerLabel(item.provider)
+    if (item.state === "DUPLICATE" && item.other) {
+        const other = item.other
+        const sides = [
+            { provider: providerLabel(other.provider), heading: "取り込み済み", date: other.date, amount: other.amount, summary: other.summary },
+            { provider: source, heading: "後から届いた明細", date: item.date, amount: item.amount, summary: item.title },
+        ]
+        return (
+            <div className="flex flex-col gap-2 border-b py-3 last:border-b-0">
+                <p className="text-sm font-medium">ZaimとMEで同じお金かもしれません（決めるまで、後から届いた方は取り込みません）</p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {sides.map((s) => (
+                        <div key={s.heading} className="min-w-0 rounded-md border p-2 text-sm">
+                            <p className="text-xs text-muted-foreground">
+                                {s.provider} {s.heading}
+                            </p>
+                            <p className="tabular-nums">
+                                {formatDate(s.date)}　<span className="font-semibold">{formatYen(s.amount)}</span>
+                            </p>
+                            <p className="truncate">{s.summary}</p>
+                        </div>
+                    ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    <Button size="sm" disabled={disabled} onClick={() => run(key, () => resolveDuplicateRecordAction(item.recordId, "same"), "1件にまとめました")}>
+                        同じ（振替を残して1件にする）
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={disabled} onClick={() => run(key, () => resolveDuplicateRecordAction(item.recordId, "separate"), "別の支払いとして取り込みました")}>
+                        別の支払い（取り込む）
+                    </Button>
+                </div>
+            </div>
+        )
+    }
     return (
         <div className="flex flex-col gap-2 border-b py-3 last:border-b-0">
             <div className="flex items-start justify-between gap-2">
@@ -197,11 +233,11 @@ function ReviewRow({
             {item.state === "CHANGED" ? (
                 <>
                     <p className="text-xs text-muted-foreground">
-                        Zaim側で「{item.pendingLabels.join("、")}」が変わりました。Zaimの今の値: {item.sourceSummary}
+                        {source}側で「{item.pendingLabels.join("、")}」が変わりました。{source}の今の値: {item.sourceSummary}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                        <Button size="sm" variant="outline" disabled={disabled} onClick={() => run(key, () => resolveChangedRecordAction(item.recordId, "source"), "Zaimの値にしました")}>
-                            Zaimの値にする
+                        <Button size="sm" variant="outline" disabled={disabled} onClick={() => run(key, () => resolveChangedRecordAction(item.recordId, "source"), `${source}の値にしました`)}>
+                            {source}の値にする
                         </Button>
                         <Button size="sm" variant="ghost" disabled={disabled} onClick={() => run(key, () => resolveChangedRecordAction(item.recordId, "keep"), "家計簿の値を残しました")}>
                             家計簿の値を残す
@@ -211,7 +247,7 @@ function ReviewRow({
             ) : (
                 <>
                     <p className="text-xs text-muted-foreground">
-                        Zaimで見当たりません{item.missingSince ? `（${formatDateTime(item.missingSince)} の取り込みから）` : ""}。Zaimで削除・統合した明細なら、取引を消すか集計から外してください。
+                        {source}で見当たりません{item.missingSince ? `（${formatDateTime(item.missingSince)} の取り込みから）` : ""}。{source}で削除・統合した明細なら、取引を消すか集計から外してください。
                     </p>
                     <div className="flex flex-wrap gap-2">
                         <Button size="sm" variant="outline" disabled={disabled} onClick={() => run(key, () => resolveMissingRecordAction(item.recordId, "delete"), "取引を削除しました")}>

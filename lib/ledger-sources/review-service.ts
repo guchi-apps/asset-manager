@@ -10,6 +10,9 @@ import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import { loadRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import { loadMatchReviews, loadUnmatchedPendings, type MatchReviewView, type UnmatchedPendingView } from "@/lib/ledger-receipt-service"
 import { loadMappingResolver } from "@/lib/ledger-sources/mapping-service"
+import { mergeStatementIntoEntry, releaseDuplicates } from "@/lib/ledger-sources/duplicate-service"
+import { ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { acquireLedgerSyncLock, emptyCounts, placeNewStatement, releaseLedgerSyncLock } from "@/lib/ledger-sources/sync-service"
 import type { SourceRecordInput } from "@/lib/ledger-sources/types"
 import {
     buildEntryDraft,
@@ -21,7 +24,11 @@ import {
 
 export interface ReviewItemView {
     recordId: number
-    state: "CHANGED" | "MISSING"
+    state: "CHANGED" | "MISSING" | "DUPLICATE"
+    /** 取り込み元 */
+    provider: string
+    /** DUPLICATE のとき、同じかもしれない取り込み済みの取引 */
+    other: { provider: string; date: string; amount: number; summary: string } | null
     date: string
     amount: number
     title: string
@@ -61,7 +68,11 @@ export async function loadLedgerSyncStatus(userId: string): Promise<LedgerSyncSt
             select: { startedAt: true, status: true, message: true },
         }),
         prisma.ledgerSourceRecord.findMany({
-            where: { userId, state: { in: ["CHANGED", "MISSING"] } },
+            where: {
+                userId,
+                // もう一方の取り込み元と同じかもしれず確認待ちの明細（#2130）も並べる
+                OR: [{ state: { in: ["CHANGED", "MISSING"] } }, { duplicateOfEntryId: { not: null }, ignoredAt: null, entryId: null }],
+            },
             orderBy: [{ date: "desc" }, { id: "desc" }],
             take: 200,
         }),
@@ -71,16 +82,26 @@ export async function loadLedgerSyncStatus(userId: string): Promise<LedgerSyncSt
         loadMatchReviews(userId),
         loadUnmatchedPendings(userId),
     ])
+    const others = await loadDuplicateTargets(
+        userId,
+        rows.flatMap((row) => (row.duplicateOfEntryId != null && row.entryId == null && !row.ignoredAt ? [row.duplicateOfEntryId] : []))
+    )
     return {
         startDate: user?.ledgerSourceStartDate ?? null,
         lastRun: lastRun
             ? { startedAt: lastRun.startedAt.toISOString(), status: lastRun.status, message: lastRun.message }
             : null,
-        review: rows.map((row) => {
+        review: rows.flatMap((row) => {
             const payload = row.payload as unknown as SourceRecordInput
-            return {
+            const held = row.duplicateOfEntryId != null && row.entryId == null && !row.ignoredAt
+            const other = held ? (others.get(row.duplicateOfEntryId as number) ?? null) : null
+            // 相手が消えた確認待ちは、次の取り込みで取り込み直すので出さない
+            if (held && !other) return []
+            return [{
                 recordId: row.id,
-                state: row.state === "MISSING" ? "MISSING" : "CHANGED",
+                state: held ? ("DUPLICATE" as const) : row.state === "MISSING" ? ("MISSING" as const) : ("CHANGED" as const),
+                provider: row.provider,
+                other,
                 date: row.date,
                 amount: row.amount,
                 title: payload?.place ?? payload?.name ?? "（名前なし）",
@@ -88,11 +109,82 @@ export async function loadLedgerSyncStatus(userId: string): Promise<LedgerSyncSt
                 pendingLabels: readEditedFields(row.pendingFields).map((f) => ENTRY_FIELD_LABELS[f]),
                 sourceSummary: payload ? describeSource(payload) : "",
                 missingSince: row.missingSince?.toISOString() ?? null,
-            }
+            }]
         }),
         detailMissingCount,
         matches,
         unmatched,
+    }
+}
+
+async function loadDuplicateTargets(userId: string, ids: number[]): Promise<Map<number, NonNullable<ReviewItemView["other"]>>> {
+    if (ids.length === 0) return new Map()
+    const entries = await prisma.ledgerEntry.findMany({
+        where: { userId, id: { in: ids } },
+        select: {
+            id: true,
+            kind: true,
+            date: true,
+            amount: true,
+            place: true,
+            sourceProvider: true,
+            fromAccount: { select: { name: true } },
+            toAccount: { select: { name: true } },
+        },
+    })
+    return new Map(
+        entries.map((e) => [
+            e.id,
+            {
+                provider: e.sourceProvider ?? ZAIM_PROVIDER,
+                date: e.date,
+                amount: e.amount,
+                summary: describeSides(e.kind, e.fromAccount?.name ?? null, e.toAccount?.name ?? null, e.place),
+            },
+        ])
+    )
+}
+
+/** 「振替 A → B」「支出 A「お店」」 */
+function describeSides(kind: string, from: string | null, to: string | null, place: string | null): string {
+    if (kind === "TRANSFER") return `振替 ${from ?? "口座未定"} → ${to ?? "口座未定"}`
+    const account = (kind === "INCOME" ? to : from) ?? "口座未定"
+    return `${kind === "INCOME" ? "収入" : "支出"} ${account}${place ? `「${place}」` : ""}`
+}
+
+/**
+ * もう一方の取り込み元と同じかもしれない明細の扱いを決める（#2130）。
+ * - "same": 同じものとして1件にする（振替を残す）
+ * - "separate": 別の支払いとして取り込む
+ */
+export async function resolveDuplicateRecord(userId: string, recordId: number, choice: "same" | "separate"): Promise<void> {
+    const lockedAt = await acquireLedgerSyncLock(userId)
+    if (!lockedAt) throw new Error("取り込みの実行中です。終わってからもう一度お試しください")
+    try {
+        const row = await findRecord(userId, recordId)
+        if (row.duplicateOfEntryId == null || row.entryId != null || row.ignoredAt) throw new Error("確認が必要な状態ではありません")
+        const record = row.payload as unknown as SourceRecordInput
+        const resolver = await loadMappingResolver(userId, row.provider)
+        const targetId = row.duplicateOfEntryId
+        await prisma.$transaction(async (tx) => {
+            if (choice === "separate") {
+                const entryId = await placeNewStatement(tx, userId, row.provider, record, resolver, emptyCounts())
+                await tx.ledgerSourceRecord.update({ where: { id: row.id }, data: { entryId, duplicateOfEntryId: null } })
+                return
+            }
+            const target = await tx.ledgerEntry.findFirst({
+                where: { id: targetId, userId },
+                select: { id: true, kind: true, date: true, amount: true, fromAccountId: true, toAccountId: true, sourceFromName: true, sourceToName: true },
+            })
+            if (!target) throw new Error("相手の取引が無くなりました。次の取り込みで取り込み直します")
+            const draft = buildEntryDraft(record, resolver)
+            const result = await mergeStatementIntoEntry(tx, userId, row.id, { ...draft, provider: row.provider }, target, new Date())
+            if (result === "blocked") {
+                throw new Error("相手の取引に手直しやレシートなどが付いているため、振替にまとめられません。先に外してください")
+            }
+        })
+    } finally {
+        await releaseLedgerSyncLock(userId, lockedAt)
     }
 }
 
@@ -165,6 +257,7 @@ export async function resolveMissingRecord(
         const entry = await prisma.ledgerEntry.findFirst({ where: { id: row.entryId, userId }, select: { id: true, editedFields: true } })
         if (entry && choice === "delete") {
             const adjustments = await loadRemovedPointBaseAdjustments(prisma, userId, [entry.id])
+            await prisma.$transaction((tx) => releaseDuplicates(tx, userId, entry.id))
             await prisma.$transaction([
                 ...(adjustments.length > 0 ? [prisma.ledgerEntry.createMany({ data: adjustments })] : []),
                 prisma.ledgerLine.deleteMany({ where: { entryId: entry.id } }),

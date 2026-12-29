@@ -14,7 +14,7 @@
 import type { Prisma } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
-import { ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { LEDGER_PROVIDERS, MF_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { categoryPathText } from "@/lib/ledger-filters"
 import { LINKED_RECEIPT_SOURCES } from "@/lib/ledger-receipt-status"
 
@@ -26,8 +26,8 @@ const LINKED_SOURCE_LABELS: Record<string, string> = { SMART_RECEIPT: "スマー
  */
 export function zaimReviewWhere(userId: string, linkedEntryIds: readonly number[], unreviewed: boolean): Prisma.LedgerEntryWhereInput {
     const zaim: Prisma.LedgerEntryWhereInput = unreviewed
-        ? { origin: "SOURCE", sourceProvider: ZAIM_PROVIDER, status: "CONFIRMED" }
-        : { origin: "SOURCE", sourceProvider: ZAIM_PROVIDER }
+        ? { origin: "SOURCE", sourceProvider: { in: [...LEDGER_PROVIDERS] }, status: "CONFIRMED" }
+        : { origin: "SOURCE", sourceProvider: { in: [...LEDGER_PROVIDERS] } }
     const or: Prisma.LedgerEntryWhereInput[] = [zaim]
     if (linkedEntryIds.length > 0) or.push({ origin: "RECEIPT", id: { in: [...linkedEntryIds] } })
     return { userId, zaimReviewedAt: unreviewed ? null : { not: null }, OR: or }
@@ -75,6 +75,8 @@ export interface ZaimReviewEntryView {
     memo: string | null
     /** 付いているスマートレシート・Amazonの表示名（#1479）。無ければ空 */
     linkedSources: string[]
+    /** マネーフォワード MEから取り込んだ取引か（#2130） */
+    fromMf: boolean
     /** カード明細の反映待ち（`PENDING_STATEMENT`）か */
     pending: boolean
 }
@@ -127,6 +129,7 @@ export async function loadUnreviewedZaimEntries(userId: string): Promise<ZaimRev
             title: e.place || line?.name || "（品目なし）",
             memo: e.memo?.trim() || null,
             linkedSources: [...(sourcesByEntry.get(e.id) ?? [])],
+            fromMf: e.sourceProvider === MF_PROVIDER,
             pending: e.status === "PENDING_STATEMENT",
         }
     })

@@ -36,8 +36,10 @@ export interface ExternalBalanceSource {
 
 export interface ExternalBalance {
     accountId: number
-    /** 使ったZaimの口座名 */
+    /** 使ったZaimの口座名（MEの口座はMEの金融機関名） */
     zaimName: string
+    /** MEの残高なら "mf"（#2130） */
+    provider?: string
     amount: number
     lastUpdatedAt: string | null
 }

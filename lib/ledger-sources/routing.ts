@@ -1,0 +1,52 @@
+/**
+ * 口座ごとの取り込み元と切り替え日で、新しい明細を取り込むかを決める（Issue #2130）。DBに触らない純粋な関数。
+ *
+ * 判定するのは記録の無い新しい明細だけ。記録済みの明細は今までどおり処理する（切り替えで「見当たらない」にしない）。
+ */
+import { MF_PROVIDER } from "@/lib/ledger-sources/mapping"
+import type { SourceRecordInput } from "@/lib/ledger-sources/types"
+
+export interface AccountImportSetting {
+    id: number
+    importProvider: string | null
+    importSwitchDate: string | null
+}
+
+/** その日の明細をMEから取り込む口座か */
+export function isMfAccountAt(account: AccountImportSetting | undefined, date: string): boolean {
+    return account?.importProvider === MF_PROVIDER && account.importSwitchDate != null && date >= account.importSwitchDate
+}
+
+/** MEを取り込み元にした口座の、最も早い切り替え日。1つも無ければ null（MEは使っていない） */
+export function earliestMfSwitchDate(accounts: Iterable<AccountImportSetting>): string | null {
+    let earliest: string | null = null
+    for (const a of accounts) {
+        if (a.importProvider !== MF_PROVIDER || !a.importSwitchDate) continue
+        if (earliest === null || a.importSwitchDate < earliest) earliest = a.importSwitchDate
+    }
+    return earliest
+}
+
+/** 明細が使う口座名（支出は出金元、収入は入金先、振替は両方） */
+export function accountNamesOf(record: Pick<SourceRecordInput, "kind" | "fromName" | "toName">): string[] {
+    const names = record.kind === "EXPENSE" ? [record.fromName] : record.kind === "INCOME" ? [record.toName] : [record.fromName, record.toName]
+    return names.filter((n): n is string => !!n)
+}
+
+/**
+ * 新しい明細を取り込むか。
+ * - Zaim: 使う口座がすべてMEへ切り替え済みなら取り込まない（片側だけMEの振替は両方から受け、重複の判定に任せる）
+ * - ME: 使う口座名がすべて口座へ対応付いていて、どれかがMEへ切り替え済みのときだけ取り込む
+ */
+export function acceptsRecord(
+    provider: string,
+    record: Pick<SourceRecordInput, "kind" | "date" | "fromName" | "toName">,
+    accountIdOf: (name: string) => number | null,
+    accounts: ReadonlyMap<number, AccountImportSetting>
+): boolean {
+    const names = accountNamesOf(record)
+    const ids = names.map(accountIdOf)
+    const mf = ids.map((id) => (id === null ? false : isMfAccountAt(accounts.get(id), record.date)))
+    if (provider === MF_PROVIDER) return names.length > 0 && ids.every((id) => id !== null) && mf.some(Boolean)
+    return names.length === 0 || !mf.every(Boolean)
+}

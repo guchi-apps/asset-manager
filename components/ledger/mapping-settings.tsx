@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
     createAccountsForUnmappedAction,
+    setAccountImportSourceAction,
     setAccountMappingAction,
     setAccountMappingRetiredAction,
     setCategoryMappingAction,
@@ -22,7 +23,9 @@ import type { AccountNameView, MappingOverview } from "@/lib/ledger-sources/mapp
 import { MergeAccountDialog } from "@/components/ledger/account-settings"
 import { buildAccountMappingLayout, type MappedAccount } from "@/lib/ledger-mapping-order"
 import { accountDotColor } from "@/lib/ledger-filters"
-import { sourceCategoryLabel } from "@/lib/ledger-sources/mapping"
+import { LEDGER_PROVIDERS, MF_PROVIDER, providerLabel, sourceCategoryLabel } from "@/lib/ledger-sources/mapping"
+import { DateField } from "@/components/ui/date-field"
+import { getCalendarDayKey } from "@/lib/valuation-day"
 import { formatYen } from "@/components/ledger/format"
 import { HelpTip } from "@/components/ui/help-tip"
 
@@ -48,8 +51,85 @@ function useRunner(onChanged: () => void) {
     return { busy, run }
 }
 
+/** 取り込み元の名前のバッジ */
+function ProviderBadge({ provider }: { provider: string }) {
+    return (
+        <Badge
+            variant="outline"
+            className={
+                provider === MF_PROVIDER
+                    ? "shrink-0 border-orange-600 text-orange-700 dark:border-orange-300 dark:text-orange-300"
+                    : "shrink-0 border-teal-700 text-teal-700 dark:border-teal-300 dark:text-teal-300"
+            }
+        >
+            {providerLabel(provider)}
+        </Badge>
+    )
+}
+
+/** 口座ごとの取り込み元と切り替え日（Issue #2130）。MEは日付を決めて保存するまで切り替わらない */
+function ImportSourceControl({ account, busy, run }: { account: LedgerAccountView; busy: string | null; run: ReturnType<typeof useRunner>["run"] }) {
+    const saved = account.importProvider === MF_PROVIDER
+    const [mf, setMf] = React.useState(saved)
+    const [date, setDate] = React.useState(account.importSwitchDate ?? getCalendarDayKey(new Date()))
+    const key = `source:${account.id}`
+    const dirty = mf && (!saved || date !== account.importSwitchDate)
+    const dateId = `switch-date-${account.id}`
+
+    React.useEffect(() => {
+        setMf(account.importProvider === MF_PROVIDER)
+        if (account.importSwitchDate) setDate(account.importSwitchDate)
+    }, [account.importProvider, account.importSwitchDate])
+
+    return (
+        <div className="mb-2 flex flex-col gap-2 rounded-md bg-muted/50 p-2">
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">取り込み元</span>
+                <Select
+                    value={mf ? MF_PROVIDER : "zaim"}
+                    disabled={busy !== null}
+                    onValueChange={(v) => {
+                        setMf(v === MF_PROVIDER)
+                        if (v !== MF_PROVIDER && saved) run(key, () => setAccountImportSourceAction(account.id, "zaim", null), "取り込み元をZaimにしました")
+                    }}
+                >
+                    <SelectTrigger size="sm" className="w-52 max-md:data-[size=sm]:h-11" aria-label={`${account.name} の取り込み元`}>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="zaim">Zaim</SelectItem>
+                        <SelectItem value={MF_PROVIDER}>マネーフォワード ME</SelectItem>
+                    </SelectContent>
+                </Select>
+                {mf && (
+                    <>
+                        <label htmlFor={dateId} className="text-xs text-muted-foreground">
+                            切り替え日
+                        </label>
+                        <DateField id={dateId} value={date} onChange={setDate} className="w-44" />
+                        {dirty && (
+                            <Button
+                                size="sm"
+                                disabled={busy !== null || !date}
+                                onClick={() => run(key, () => setAccountImportSourceAction(account.id, MF_PROVIDER, date), "取り込み元をMEにしました")}
+                            >
+                                保存
+                            </Button>
+                        )}
+                    </>
+                )}
+            </div>
+            {mf && saved && !dirty && (
+                <p className="text-xs text-muted-foreground">
+                    {date.replaceAll("-", "/")} 以降はMEから取り込みます。それより前の明細はそのまま残ります。
+                </p>
+            )}
+        </div>
+    )
+}
+
 /**
- * 取り込み元（Zaim）の口座名と、家計簿の口座の対応（Issue #816）。口座画面と同じ順に、口座ごとにまとめて出す（#2104）。
+ * 取り込み元（Zaim・ME）の口座名と、家計簿の口座の対応（Issue #816）。口座画面と同じ順に、口座ごとにまとめて出す（#2104）。
  * 対応を変えると、取り込み済みの取引にもすぐ適用する（手で選んだ口座は変えない）。
  */
 export function AccountMappingSettings({
@@ -64,17 +144,19 @@ export function AccountMappingSettings({
     const { busy, run } = useRunner(onChanged)
     const [mergeSource, setMergeSource] = React.useState<LedgerAccountView | null>(null)
     // 残高だけの口座名（#1132）は家計簿に要らない口座（積立の目的別口座など）も混ざるので、まとめて作る対象から外し、行ごとに作る
-    const unmappedNames = mapping.accounts.filter((a) => a.target === null && !a.balanceOnly)
+    // 取り込み前のMEの名前（#2130）は、ふつう既存の口座に当たるため、まとめて作る対象にしない（重複した口座を作らない）
+    const unmappedNames = mapping.accounts.filter((a) => a.target === null && !a.balanceOnly && !(a.sourceCount !== undefined && a.entryCount === 0))
     const layout = React.useMemo(() => buildAccountMappingLayout(mapping.accounts, accounts), [mapping.accounts, accounts])
 
     const renderRow = (row: AccountNameView) => {
         const value = row.target === "INFO_SOURCE" ? INFO : row.accountId != null ? String(row.accountId) : UNSET
-        const key = `a:${row.externalName}`
+        const key = `a:${row.provider}:${row.externalName}`
         const retiredId = `retired-${row.provider}-${row.externalName}`
         return (
             <div key={key} className="flex flex-wrap items-center gap-2 border-t py-2 max-sm:[&>div:first-child]:basis-full">
                 <div className="flex min-w-0 flex-1 flex-col">
                     <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                        <ProviderBadge provider={row.provider} />
                         <span className="truncate max-md:whitespace-normal" title={row.externalName}>
                             {row.externalName}
                         </span>
@@ -84,6 +166,12 @@ export function AccountMappingSettings({
                         {row.balanceOnly ? (
                             <>
                                 <span className="mr-3">取引なし</span>Zaimの残高 {formatYen(row.balanceAmount ?? 0)}
+                            </>
+                        ) : row.entryCount === 0 && row.sourceCount !== undefined ? (
+                            <>
+                                <span className="mr-3">明細 {row.sourceCount}件</span>
+                                {row.accountId != null && accounts.find((a) => a.id === row.accountId)?.importProvider !== MF_PROVIDER &&
+                                    "取り込み元がZaimのため取り込みません"}
                             </>
                         ) : (
                             <>
@@ -101,7 +189,7 @@ export function AccountMappingSettings({
                             size="sm"
                             disabled={busy !== null}
                             onClick={() =>
-                                run(`${key}:create`, () => createAccountsForUnmappedAction("zaim", [row.externalName]), `「${row.externalName}」の口座を作りました`)
+                                run(`${key}:create`, () => createAccountsForUnmappedAction(row.provider, [row.externalName]), `「${row.externalName}」の口座を作りました`)
                             }
                         >
                             {busy === `${key}:create` ? <Loader2 className="animate-spin" /> : <Wand2 />}
@@ -112,7 +200,7 @@ export function AccountMappingSettings({
                 {row.zaimHidden && (
                     <Badge variant="outline" className="border-teal-700 text-teal-700 dark:border-teal-300 dark:text-teal-300">Zaimで非表示</Badge>
                 )}
-                <Select value={value} disabled={busy !== null} onValueChange={(v) => run(key, () => setAccountMappingAction("zaim", row.externalName, v))}>
+                <Select value={value} disabled={busy !== null} onValueChange={(v) => run(key, () => setAccountMappingAction(row.provider, row.externalName, v))}>
                     <SelectTrigger size="sm" className="w-48 max-sm:min-w-0 max-sm:flex-1 max-md:data-[size=sm]:h-11" aria-label={`${row.externalName} の対応先`}>
                         <SelectValue />
                     </SelectTrigger>
@@ -145,7 +233,7 @@ export function AccountMappingSettings({
                             id={retiredId}
                             checked={row.retired}
                             disabled={busy !== null}
-                            onCheckedChange={(v) => run(`${key}:retired`, () => setAccountMappingRetiredAction("zaim", row.externalName, v === true))}
+                            onCheckedChange={(v) => run(`${key}:retired`, () => setAccountMappingRetiredAction(row.provider, row.externalName, v === true))}
                         />
                         <label htmlFor={retiredId} className="text-xs">
                             旧口座
@@ -173,6 +261,7 @@ export function AccountMappingSettings({
                     </Button>
                 )}
             </div>
+            <ImportSourceControl account={account} busy={busy} run={run} />
             {rows.map(renderRow)}
         </div>
     )
@@ -193,7 +282,7 @@ export function AccountMappingSettings({
         <Card>
             <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <CardDescription className="flex items-center gap-1.5">
-                    Zaimの口座名を、家計簿の口座へ対応付けます。
+                    Zaim・MEの口座名を、家計簿の口座へ対応付けます。取り込み元は口座ごとに選びます。
                     <HelpTip>
                         スマートレシートやAmazonのような連携サービスは「情報源」にすると取引にしません（支払いはカード明細で数えます）。
                         Zaimに残高だけがある口座は「残高のみ」として並ぶので、要るものだけ口座を作ってください。
@@ -208,7 +297,16 @@ export function AccountMappingSettings({
                         onClick={() =>
                             run(
                                 "bulk",
-                                () => createAccountsForUnmappedAction("zaim", unmappedNames.map((a) => a.externalName)),
+                                async () => {
+                                    let result: LedgerActionResult = { success: true }
+                                    for (const provider of LEDGER_PROVIDERS) {
+                                        const names = unmappedNames.filter((a) => a.provider === provider).map((a) => a.externalName)
+                                        if (names.length === 0) continue
+                                        result = await createAccountsForUnmappedAction(provider, names)
+                                        if (!result.success) break
+                                    }
+                                    return result
+                                },
                                 "未対応の口座名から口座を作りました"
                             )
                         }
@@ -289,21 +387,22 @@ export function CategoryMappingSettings({
         <Card>
             <CardHeader>
                 <CardDescription className="flex items-center gap-1.5">
-                    Zaimのカテゴリを、家計簿のカテゴリへ対応付けます。
+                    Zaim・MEのカテゴリを、家計簿のカテゴリへ対応付けます。
                     <HelpTip>内訳ごとの対応が無ければ、同じカテゴリの「内訳を問わない」対応を使います。手で分類した品目は変えません。</HelpTip>
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col">
                 {mapping.categories.length === 0 && (
-                    <p className="py-2 text-sm text-muted-foreground">取り込んだ品目にZaimの分類名がまだありません。</p>
+                    <p className="py-2 text-sm text-muted-foreground">取り込んだ品目に取り込み元の分類名がまだありません。</p>
                 )}
                 {mapping.categories.map((row) => {
-                    const key = `c:${row.externalCategory}\u0000${row.externalGenre}`
+                    const key = `c:${row.provider}:${row.externalCategory}\u0000${row.externalGenre}`
                     const inherited = row.categoryId === null && row.resolvedCategoryId !== null
                     return (
                         <div key={key} className="flex flex-wrap items-center gap-2 border-b py-2 last:border-b-0 max-sm:[&>div:first-child]:basis-full">
                             <div className="flex min-w-0 flex-1 flex-col">
                                 <span className="truncate text-sm max-md:whitespace-normal">
+                                    <span className="mr-1.5 inline-flex align-middle"><ProviderBadge provider={row.provider} /></span>
                                     {sourceCategoryLabel(row.externalCategory, row.externalGenre || null)}
                                 </span>
                                 <span className="text-xs text-muted-foreground">
@@ -318,7 +417,7 @@ export function CategoryMappingSettings({
                                 value={row.categoryId != null ? String(row.categoryId) : UNSET}
                                 disabled={busy !== null}
                                 onValueChange={(v) =>
-                                    run(key, () => setCategoryMappingAction("zaim", row.externalCategory, row.externalGenre, v))
+                                    run(key, () => setCategoryMappingAction(row.provider, row.externalCategory, row.externalGenre, v))
                                 }
                             >
                                 <SelectTrigger size="sm" className="w-48 max-md:w-full max-md:data-[size=sm]:h-11" aria-label={`${row.externalCategory} の対応先`}>
@@ -334,7 +433,7 @@ export function CategoryMappingSettings({
                                     ))}
                                 </SelectContent>
                             </Select>
-                            {row.externalGenre !== "" && !mapping.categories.some((c) => c.externalCategory === row.externalCategory && c.externalGenre === "") && (
+                            {row.externalGenre !== "" && !mapping.categories.some((c) => c.provider === row.provider && c.externalCategory === row.externalCategory && c.externalGenre === "") && (
                                 <CategoryOnlyButton
                                     disabled={busy !== null || row.resolvedCategoryId === null}
                                     onClick={() =>
@@ -342,7 +441,7 @@ export function CategoryMappingSettings({
                                             `${key}:all`,
                                             () =>
                                                 setCategoryMappingAction(
-                                                    "zaim",
+                                                    row.provider,
                                                     row.externalCategory,
                                                     "",
                                                     String(row.resolvedCategoryId)

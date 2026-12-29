@@ -283,7 +283,7 @@ export function DataFetchContent({
                     <AccordionSection
                         id="zaim-mapping"
                         title="口座の対応"
-                        summary="Zaimの口座名の割り当て"
+                        summary="Zaim・MEの口座名の割り当て"
                         badge={
                             unmappedCount > 0 ? (
                                 <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
@@ -299,7 +299,7 @@ export function DataFetchContent({
                     <AccordionSection
                         id="zaim-category-mapping"
                         title="カテゴリの対応"
-                        summary="Zaimのカテゴリの割り当て"
+                        summary="Zaim・MEのカテゴリの割り当て"
                         badge={
                             unmappedCategoryCount > 0 ? (
                                 <span className="shrink-0 rounded-full bg-amber-100 px-2 text-[11px] font-normal text-amber-800 dark:bg-amber-950 dark:text-amber-300">
