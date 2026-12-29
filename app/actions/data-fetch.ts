@@ -28,7 +28,7 @@ import { getImportBatches, getLedgerPageData, getLedgerSyncStatus, getMappingOve
 import type { ImportBatchView } from "@/lib/ledger-sources/csv-service"
 import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service"
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
-import { MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER, markFollowingBalanceRows } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, dropCoveredBaseRows, MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER, markFollowingRows } from "@/lib/ledger-sources/mapping"
 import { earliestMfSwitchDate } from "@/lib/ledger-sources/routing"
 import { loadMfAccountNames, type MfAccountNames } from "@/lib/ledger-sources/import-source-service"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
@@ -215,7 +215,7 @@ async function loadMoneyForwardState(): Promise<Pick<MoneyForwardSourceView, "la
 }
 
 /** 口座名の対応に、MEの明細・残高に出てくる口座名と明細の件数を足す（#2130）。残高の内訳の行は「残高のみ」にする（#2140） */
-function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows }: MfAccountNames): MappingOverview {
+function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows, updatedAt }: MfAccountNames): MappingOverview {
     const rest = new Map(counts)
     const restBalances = new Map([...balanceRows].filter(([name]) => !counts.has(name)))
     const accounts = mapping.accounts.map((a) => {
@@ -259,7 +259,13 @@ function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows }: M
             balanceAmount,
         })
     }
-    return { ...mapping, accounts: markFollowingBalanceRows(accounts, balanceRows.keys()) }
+    const now = Date.now()
+    const withUpdatedAt = dropCoveredBaseRows(accounts).map((a) => {
+        const at = a.provider === MF_PROVIDER ? updatedAt.get(baseAccountName(a.externalName)) : undefined
+        const elapsed = at ? now - Date.parse(at) : NaN
+        return at && !Number.isNaN(elapsed) ? { ...a, sourceUpdatedAt: { at, days: Math.max(0, Math.floor(elapsed / 86_400_000)) } } : a
+    })
+    return { ...mapping, accounts: markFollowingRows(withUpdatedAt, balanceRows.keys()) }
 }
 
 /**

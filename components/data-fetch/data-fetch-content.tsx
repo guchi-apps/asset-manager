@@ -102,7 +102,10 @@ export function DataFetchContent({
     const moneyForwardRun = data.latestRuns.find((run) => run.job === "MF_VALUATION") ?? null
     const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT") ?? null
     const ledger = data.ledger
-    const unmappedCount = ledger ? ledger.mapping.accounts.filter((a) => a.target === null && !a.followsBase).length : 0
+    // 明細がまだ無いMEの連携先は、対応付けなくても取りこぼしにならないので数えない（#2155）
+    const unmappedCount = ledger
+        ? ledger.mapping.accounts.filter((a) => a.target === null && !a.followsBase && !(a.entryCount === 0 && a.sourceCount === 0)).length
+        : 0
     const unmappedCategoryCount = ledger ? ledger.mapping.categories.filter((c) => c.resolvedCategoryId === null).length : 0
     const freshnessLabel = data.source ? describeZaimFreshness(data.source.freshness) : null
 

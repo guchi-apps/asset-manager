@@ -1,11 +1,12 @@
 /** 口座ごとの取り込み元と切り替え日の保存、ME側の口座名の候補（Issue #2130） */
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
-import { isLedgerProvider, MF_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, isLedgerProvider, MF_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
 import { AIDE_MF_TRANSACTIONS_PATH } from "@/lib/ledger-sources/mf/fetch"
 import { accountNamesOf } from "@/lib/ledger-sources/routing"
 import { parseMfTransactions } from "@/lib/ledger-sources/mf/adapter"
 import { parseMfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
+import { matchMfOnlineAccounts } from "@/lib/ledger-sources/mf/online-accounts"
 import { MONEYFORWARD_SUMMARY_PATH } from "@/lib/moneyforward-aide"
 import { requestAideJson } from "@/lib/zaim-aide"
 
@@ -27,15 +28,18 @@ export interface MfAccountNames {
     counts: Map<string, number>
     /** 残高の内訳の行（`金融機関／名称`）と残高（#2140） */
     balanceRows: Map<string, number>
+    /** 連携先の名前と、MEが金融機関から最後に取得した時刻（#2155） */
+    updatedAt: Map<string, string | null>
 }
 
 /**
- * MEの明細と残高に出てくる口座名と、明細の件数。口座へ対応付けるまで取引を作らないため、候補はAIDEの応答から出す。
+ * MEの明細・残高・連携口座の一覧に出てくる口座名と、明細の件数。口座へ対応付けるまで取引を作らないため、候補はAIDEの応答から出す。
  * 片方が読めなくても、読めたぶんを返す
  */
 export async function loadMfAccountNames(): Promise<MfAccountNames> {
     const names = new Map<string, number>()
     const balanceRows = new Map<string, number>()
+    let updatedAt = new Map<string, string | null>()
     const [transactions, summary] = await Promise.allSettled([requestAideJson(AIDE_MF_TRANSACTIONS_PATH), requestAideJson(MONEYFORWARD_SUMMARY_PATH)])
     if (transactions.status === "fulfilled") {
         for (const record of parseMfTransactions(transactions.value).records) {
@@ -43,15 +47,24 @@ export async function loadMfAccountNames(): Promise<MfAccountNames> {
         }
     }
     if (summary.status === "fulfilled") {
-        const balances = (summary.value as { balances?: unknown } | null)?.balances
+        const { balances, onlineAccounts } = (summary.value ?? {}) as { balances?: unknown; onlineAccounts?: unknown }
         for (const row of Array.isArray(balances) ? balances : []) {
             const name = normalizeExternalName((row as { account?: unknown })?.account)
             if (name && !names.has(name)) names.set(name, 0)
         }
+        // 明細も残高も無い連携先も、取れていないことが分かるように出す（#2155）
+        const online = (Array.isArray(onlineAccounts) ? onlineAccounts : []).flatMap((row) => {
+            const { name: rawName, lastUpdatedAt } = (row ?? {}) as { name?: unknown; lastUpdatedAt?: unknown }
+            const name = normalizeExternalName(rawName)
+            return name ? [{ name, lastUpdatedAt: typeof lastUpdatedAt === "string" ? lastUpdatedAt : null }] : []
+        })
+        const matched = matchMfOnlineAccounts([...names.keys()].map(baseAccountName), online)
+        updatedAt = matched.updatedAt
+        for (const name of matched.missing) names.set(name, 0)
         const parsed = parseMfInstitutionBalances(summary.value)
         // 行が1つだけの金融機関も出す。明細の内訳と残高の名称が違うカードは、この行を対応付ける（#2146）
         for (const row of [...parsed.depositRows, ...parsed.liabilityRows]) balanceRows.set(row.name, row.amount)
     }
     if (transactions.status === "rejected" && summary.status === "rejected") throw transactions.reason
-    return { counts: names, balanceRows }
+    return { counts: names, balanceRows, updatedAt }
 }
