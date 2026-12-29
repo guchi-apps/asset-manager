@@ -61,13 +61,11 @@ export type ZaimSyncActionResult =
           updated: number
           /** 保存を見送った項目数（既存値・鮮度・±50%の異常値など） */
           skipped: number
-          /** どのカテゴリにも対応付かなかったZaim側の項目数 */
-          unmatched: number
+          /** どのカテゴリにも対応付かなかった項目数。MEはZaimで受け持つ口座も並ぶので null（#2129） */
+          unmatched: number | null
           /** AIDEが巡回した日（JSTの `YYYY-MM-DD`） */
           recordDayKey: string
           freshness: ZaimFreshness
-          /** 取り込めなかった取得元の理由（もう片方は取り込めた場合） */
-          errors: string[]
       }
     | { success: false; error: string }
 
@@ -116,7 +114,7 @@ function describeZaimError(error: unknown, sourceName = "Zaim"): string {
  * （`trigger` は `MANUAL`。最新カードは `SCHEDULED` しか拾わないので、手動ぶんが
  * 「今日の定期実行」として出てしまうことはない）。
  *
- * MEを取得元にした資産があれば続けてMEも取り込む（#2129）。片方が失敗しても、もう片方は続ける。
+ * 取り込むのは指定した取得元だけ。画面のボタンがZaimとMEで分かれているため。
  *
  * 定期実行との違いは次の2点で、いずれも**結果を見ている人がいる**ことによる。
  *
@@ -125,14 +123,15 @@ function describeZaimError(error: unknown, sourceName = "Zaim"): string {
  * - `requireFresh`: 付けない。巡回が古いことは画面の鮮度表示で分かるうえ、
  *   古い残高そのものは `detectStaleSource` が項目ごとに弾く
  */
-export async function runZaimSyncAction(): Promise<ZaimSyncActionResult> {
+export async function runZaimSyncAction(source: ValuationSourceKey): Promise<ZaimSyncActionResult> {
     const auth = await authorizeZaimUser()
     if ("error" in auth) return { success: false, error: auth.error }
+    if (source !== "ZAIM" && source !== "MONEYFORWARD") return { success: false, error: "取得元の指定が正しくありません" }
+    if (source === "MONEYFORWARD" && !(await hasMoneyForwardTargets(auth.userId))) {
+        return { success: false, error: "取得元をMEにした投資資産がありません" }
+    }
 
-    const zaim = await runSourceSync(auth.userId, "ZAIM")
-    const moneyForward = (await hasMoneyForwardTargets(auth.userId))
-        ? await runSourceSync(auth.userId, "MONEYFORWARD")
-        : null
+    const { result, error } = await runSourceSync(auth.userId, source)
 
     // 評価額が変わるため、この画面だけでなくダッシュボード・資産の一覧も作り直す。
     // 定期実行（`scripts/zaim-sync.ts`）は別プロセスでキャッシュを持たないが、
@@ -142,20 +141,15 @@ export async function runZaimSyncAction(): Promise<ZaimSyncActionResult> {
     revalidatePath("/assets")
     revalidateUserDashboard(auth.userId)
 
-    const results = moneyForward ? [zaim, moneyForward] : [zaim]
-    const succeeded = results.flatMap((r) => (r.result ? [r.result] : []))
-    const errors = results.flatMap((r) => (r.error ? [r.error] : []))
-    if (succeeded.length === 0) return { success: false, error: errors.join(" / ") }
+    if (!result) return { success: false, error }
 
     return {
         success: true,
-        updated: succeeded.reduce((sum, r) => sum + r.updated, 0),
-        skipped: succeeded.reduce((sum, r) => sum + r.skipped, 0),
-        // MEの未対応はZaimで受け持つ口座も並ぶので数えない（#2129）
-        unmatched: succeeded.reduce((sum, r) => sum + (r.source === "ZAIM" ? r.unmatched.length : 0), 0),
-        recordDayKey: succeeded[0].recordDayKey,
-        freshness: succeeded[0].freshness,
-        errors,
+        updated: result.updated,
+        skipped: result.skipped,
+        unmatched: source === "ZAIM" ? result.unmatched.length : null,
+        recordDayKey: result.recordDayKey,
+        freshness: result.freshness,
     }
 }
 

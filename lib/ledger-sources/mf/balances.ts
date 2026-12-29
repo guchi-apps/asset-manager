@@ -51,21 +51,49 @@ export function parseMfInstitutionBalances(payload: unknown): MfInstitutionBalan
 
 /**
  * 照合に使う残高を選ぶ。内訳の行を別の口座（または連携先とは別に）対応付けた金融機関は、合計を使わず
- * 行ごとの残高を使う（合計を1つの口座へ当てると過大になる。#2140）。それ以外は今までどおり合計だけ
+ * 行ごとの残高を使う（合計を1つの口座へ当てると過大になる。#2140）。それ以外は今までどおり合計だけ。
+ *
+ * - 行の対応は、その行がある側（預金か負債）だけを分ける。`otherRows`（もう一方の側の行）にしか無い名前では分けない
+ * - `rowOnlyAccountIds`（証券の口座）へ内訳を対応付けた金融機関は、連携先も同じ口座でも分ける
+ * - 分けた金融機関で同じ口座へ対応付けた行が複数あれば、1つに足し合わせる（#2146）
  */
 export function pickMfBalanceSources(
     totals: readonly ExternalBalanceSource[],
     rows: readonly ExternalBalanceSource[],
-    mappings: readonly { externalName: string; accountId: number | null }[]
+    mappings: readonly { externalName: string; accountId: number | null; retired?: boolean }[],
+    options: { otherRows?: readonly ExternalBalanceSource[]; rowOnlyAccountIds?: ReadonlySet<number> } = {}
 ): ExternalBalanceSource[] {
     const baseAccounts = new Map(mappings.filter((m) => !hasAccountDetail(MF_PROVIDER, m.externalName)).map((m) => [m.externalName.trim(), m.accountId]))
+    const rowNames = new Set(rows.map((r) => r.name))
+    const otherNames = new Set((options.otherRows ?? []).map((r) => r.name))
     const split = new Set(
         mappings
             .filter((m) => hasAccountDetail(MF_PROVIDER, m.externalName))
-            .filter((m) => baseAccounts.get(baseAccountName(m.externalName).trim()) !== m.accountId)
+            .filter((m) => rowNames.has(m.externalName.trim()) || !otherNames.has(m.externalName.trim()))
+            .filter(
+                (m) =>
+                    baseAccounts.get(baseAccountName(m.externalName).trim()) !== m.accountId ||
+                    (m.accountId !== null && options.rowOnlyAccountIds?.has(m.accountId))
+            )
             .map((m) => baseAccountName(m.externalName).trim())
     )
-    return [...totals.filter((t) => !split.has(t.name)), ...rows.filter((r) => split.has(baseAccountName(r.name)))]
+
+    const rowAccounts = new Map(mappings.filter((m) => !m.retired).map((m) => [m.externalName.trim(), m.accountId]))
+    const picked = new Map<string, ExternalBalanceSource>()
+    for (const row of rows) {
+        const base = baseAccountName(row.name)
+        if (!split.has(base)) continue
+        const accountId = rowAccounts.get(row.name) ?? null
+        const key = accountId === null ? JSON.stringify([row.name]) : JSON.stringify([base, accountId])
+        const current = picked.get(key)
+        picked.set(
+            key,
+            current
+                ? { name: current.name, amount: current.amount + row.amount, lastUpdatedAt: oldestTimestamp(current.lastUpdatedAt, row.lastUpdatedAt) }
+                : row
+        )
+    }
+    return [...totals.filter((t) => !split.has(t.name)), ...picked.values()]
 }
 
 export async function fetchMfInstitutionBalances(): Promise<MfInstitutionBalances> {

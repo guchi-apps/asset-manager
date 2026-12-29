@@ -13,7 +13,7 @@
   取り込み開始日以降の全期間を読むと、履歴が増えるほど重くなる
 - 取引の作成・更新は従来どおり1件ずつのトランザクション（#830 の二重登録の防波堤）。新しい明細・変わった明細は
   毎回数十件程度なので、ここは一括にしていない
-- 「今すぐ取り込む」と定期実行（`scripts/ledger-sync.ts`）は、家計簿の取り込みで読んだAIDEの応答
+- 「Zaimを取り込む」と定期実行（`scripts/ledger-sync.ts`）は、家計簿の取り込みで読んだAIDEの応答
   （`ZaimLedgerSyncResult.aidePayload`）をスマートレシート・Amazonの取り込みへ渡し、同じ一覧を2回取りに行かない
 
 **ループの中に `await prisma...` を足すときは、件数ぶん往復しないかを先に考える。**
@@ -35,7 +35,7 @@ AIDE#785 で `GET /api/money/transactions` が ETag/304・`?from=`・鮮度ヘ�
 asset-manager側の使い方は次のとおり。
 
 - **定期実行（`scripts/ledger-sync.ts`）だけが前回のETagを `If-None-Match` で送る。** 304なら家計簿の取り込みを見送る
-  （実行記録には「AIDEの巡回が前回の取り込みから変わっていない」と残す）。「今すぐ取り込む」は常に全件を取る
+  （実行記録には「AIDEの巡回が前回の取り込みから変わっていない」と残す）。「Zaimを取り込む」は常に全件を取る
 - **304でも `X-AIDE-Stale: true` なら本文を取り直して従来の判定へ戻す**（鮮度の判定を誤らせない）
 - **ETagを保存するのは、家計簿が `SUCCESS` で、スマートレシート・Amazonの取り込みも成功したときだけ**（`User.ledgerSourceEtag`）。
   `PARTIAL`・`SKIPPED`・`FAILED`、リンク側の失敗で保存すると、次回が304で見送られて再試行されない
@@ -56,7 +56,7 @@ asset-manager側の使い方は次のとおり。
 | ボタン | 中身 | 通信先 | かかる時間 |
 |---|---|---|---|
 | 再表示（旧「更新」） | `router.refresh()`。画面を読み直すだけ | なし（このアプリのDBだけ） | 一瞬 |
-| 巡回済みを取り込む（旧「最新を取得」） | `fetchLatestZaimAction` → `runLedgerSyncCore`（家計簿＋スマートレシート・Amazon）。「今すぐ取り込む」と同じ | AIDEのキャッシュ（`GET /api/money/transactions`。`AIDE_READ_SECRET`） | 数秒 |
+| 巡回済みを取り込む（旧「最新を取得」） | `fetchLatestZaimAction` → `runLedgerSyncCore`（家計簿＋スマートレシート・Amazon）。「Zaimを取り込む」と同じ | AIDEのキャッシュ（`GET /api/money/transactions`。`AIDE_READ_SECRET`） | 数秒 |
 | Zaimから取り直す | AIDEにZaimの明細一覧をその場で読み直させ（`POST /api/zaim/money-list/refresh`。aide#863）、成功したら「巡回済みを取り込む」と同じ取り込みを流す | AIDE → Zaim（`AIDE_ZAIM_WRITE_SECRET`）、そのあとAIDEのキャッシュ | 1〜3分 |
 
 - **「巡回済みを取り込む」はAIDEが巡回したキャッシュを読むだけで、Zaim本体からは取り直さない。** 巡回は1日2回（11:30・23:30）。巡回後にZaimへ入った明細は「Zaimから取り直す」で入る

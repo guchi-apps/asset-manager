@@ -32,6 +32,7 @@ import {
     keepMergedSide,
     pickAccountDetailNames,
     pickEntryUpdate,
+    pickRoundedIdRekeys,
     readEditedFields,
     pickLateArrivals,
     pickMergedIntoTransfer,
@@ -261,7 +262,7 @@ export async function releaseLedgerSyncLock(userId: string, lockedAt: Date): Pro
 
 /**
  * 取り込み元のスナップショットを家計簿へ反映する。記録（`DataFetchRun`）も残す。
- * **同じ利用者の取り込みは同時に1つだけ動かす**（手動の「今すぐ取り込む」と定期実行が重なると、
+ * **同じ利用者の取り込みは同時に1つだけ動かす**（手動の「Zaimを取り込む」「MEを取り込む」と定期実行が重なると、
  * どちらも「まだ無い明細」と判断して同じ明細から取引を2件作るため。#817）。重なった側は見送りとして記録する。
  */
 export async function syncSourceSnapshot(
@@ -289,6 +290,28 @@ export async function syncSourceSnapshot(
         await releaseLedgerSyncLock(userId, lockedAt).catch((error) =>
             console.error("[ledger-sync] 取り込み中の印を外せませんでした（15分後に無視されます）", error)
         )
+    }
+}
+
+/** 丸めて保存したidの記録を本来のidへ付け替え、記録済みの明細として扱う（#2146） */
+async function rekeyRoundedIds<T extends { id: number; externalId: string; date: string; amount: number }>(
+    userId: string,
+    records: readonly SourceRecordInput[],
+    existingById: Map<string, T>,
+    existingRows: T[]
+): Promise<void> {
+    const unknown = records.filter((r) => !existingById.has(r.externalId))
+    const rounded = [...new Set(unknown.flatMap((r) => (String(Number(r.externalId)) !== r.externalId ? [String(Number(r.externalId))] : [])))]
+    if (rounded.length === 0) return
+    const rows = (await prisma.ledgerSourceRecord.findMany({
+        where: { userId, provider: MF_PROVIDER, externalId: { in: rounded } },
+    })) as unknown as T[]
+    const seen = new Set(records.map((r) => r.externalId))
+    for (const { id, externalId } of pickRoundedIdRekeys(unknown, rows, seen)) {
+        await prisma.ledgerSourceRecord.update({ where: { id }, data: { externalId } })
+        const row = { ...(rows.find((r) => r.id === id) as T), externalId }
+        existingRows.push(row)
+        existingById.set(externalId, row)
     }
 }
 
@@ -352,6 +375,7 @@ export async function syncSourceSnapshotLocked(
         where: { userId, provider, externalId: { in: snapshot.records.map((r) => r.externalId) } },
     })
     const existingById = new Map(existingRows.map((row) => [row.externalId, row]))
+    if (provider === MF_PROVIDER) await rekeyRoundedIds(userId, snapshot.records, existingById, existingRows)
     // 口座の取り込み元がもう一方の新しい明細は扱わない（記録済みの明細は今までどおり。#2130）
     const accountIdOf = (name: string) => resolver.account(name).accountId
     const incomingRecords = snapshot.records.filter((r) => {

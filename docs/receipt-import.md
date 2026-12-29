@@ -54,7 +54,7 @@ Zaimの明細を読む操作は、**どれも定期実行しない**（押した
 
 | 操作 | 何を読むか |
 |---|---|
-| 家計簿の取り込みに続けて自動（#1005。`syncLinkedReceipts`。定期実行 1:02・7:02・13:02・19:02・23:02 と「今すぐ取り込む」） | スマートレシート・Amazonの直近60日（`importLinkedReceipts`）。**AIDEが1日5回巡回したWeb版の一覧だけ**から読み、読めなければ取り込みを中止する（#788） |
+| 家計簿の取り込みに続けて自動（#1005。`syncLinkedReceipts`。定期実行 1:02・7:02・13:02・19:02・23:02 と「Zaimを取り込む」） | スマートレシート・Amazonの直近60日（`importLinkedReceipts`）。**AIDEが1日5回巡回したWeb版の一覧だけ**から読み、読めなければ取り込みを中止する（#788） |
 
 **#788 で外したもの。** 「Zaimのマスタを更新」（`syncZaimMasters`）と、内訳タブの「Zaimから読み込む」
 （`refreshGenreSuggestions`）・口座間コピーは、Zaim公式APIで読み書きしていたため撤去した
@@ -1536,7 +1536,7 @@ Morrowの `/mail/[id]` が通す形（`/^[A-Za-z0-9_.~-]{1,320}$/`）に合わ�
   AIへ聞く入口（`judgeStorePairsWithAi`）は消した（`ai-usage` の `card-store-match` は過去の記録のために残す）
 - **スマートレシート・Amazonは家計簿の取り込みに続けて自動で取り込む**（#1005、`lib/linked-receipt-sync.ts`）。
   #886 で「詳細明細を探す」を消したあと `importLinkedReceipts` の呼び出し元が無くなり、11/4のスマートレシートが一覧に
-  出なかった。いまは `scripts/ledger-sync.ts`（定期実行）と `runLedgerSyncAction`（「今すぐ取り込む」）が、家計簿の
+  出なかった。いまは `scripts/ledger-sync.ts`（定期実行）と `runZaimLedgerSyncAction`（「Zaimを取り込む」）が、家計簿の
   取り込みが失敗でなければ続けて呼ぶ。取り込みが失敗しても家計簿の取り込みは成功のまま（定期実行はDiscordへ通知）
 - 取り込みのあと、**家計簿に未登録のスマートレシート・Amazonを、確認待ち（`REVIEW_REQUIRED`）も含めて口座未定の反映待ちで登録する**
   （#1479、`registerLinkedReceipts`。条件は `isBulkRegisterTarget`・`receiptRegisterBlocker`）。今回作った行に限らず、未登録のまま
@@ -1545,7 +1545,7 @@ Morrowの `/mail/[id]` が通す形（`/^[A-Za-z0-9_.~-]{1,320}$/`）に合わ�
   （`lib/ledger-zaim-review.ts`。自動登録した取引だけ `zaimReviewedAt` を空けて作るので未確認で並ぶ。`attached` で既存の
   カード明細に付いた場合は新しい行を作らず、その行に取り込み元を添える）。家計簿から外しても次の取り込みで登録し直すので、
   使わないものは「使わない」にする。内訳を取得できていない行（`detailMissing`）など登録できないものは未登録のまま残る
-- 登録した件数・照合待ちにしたカード明細の件数は、定期実行のログと「今すぐ取り込む」のメッセージに出る（`describeLinkedReceiptSync`）
+- 登録した件数・照合待ちにしたカード明細の件数は、定期実行のログと「Zaimを取り込む」のメッセージに出る（`describeLinkedReceiptSync`）
 
 ## 連携明細の商品別の内訳（Issue #663）
 

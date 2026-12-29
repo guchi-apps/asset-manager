@@ -1,6 +1,6 @@
 /**
  * AIDE からマネーフォワード MEの明細を読み、家計簿へ反映する（Issue #2130）。
- * 定期実行（`scripts/ledger-sync.ts`）と、画面の「今すぐ取り込む」の両方から、Zaimの取り込みのあとに呼ぶ。
+ * 定期実行（`scripts/ledger-sync.ts`）と、データ取得画面の「MEを取り込む」から呼ぶ。
  */
 import type { DataFetchTriggerKey } from "@/lib/data-fetch-view"
 import { earliestMfSwitchDate } from "@/lib/ledger-sources/routing"
