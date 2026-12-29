@@ -87,6 +87,38 @@ export function isSameAccountDetailChange(
     })
 }
 
+type SourceNames = Pick<EntryDraft, "sourceFromName" | "sourceToName">
+
+/** 内訳が届いただけのときに書き換える取り込み元の口座名。下書きと取引の両方に名前がある側だけ */
+export function pickAccountDetailNames(draft: SourceNames, entry: SourceNames): Partial<SourceNames> {
+    const data: Partial<SourceNames> = {}
+    if (draft.sourceFromName !== null && entry.sourceFromName !== null) data.sourceFromName = draft.sourceFromName
+    if (draft.sourceToName !== null && entry.sourceToName !== null) data.sourceToName = draft.sourceToName
+    return data
+}
+
+/**
+ * まとめて振替にした取引へ、片側だけの明細（支出・収入）の口座を反映するときは、反対側を書き換えない。
+ * 明細の種別そのものが変わったとき（`apply` に "kind" がある）は、そのまま反映する
+ */
+export function keepMergedSide(
+    data: Record<string, unknown>,
+    draftKind: EntryDraft["kind"],
+    entryKind: string,
+    apply: readonly EntryField[]
+): Record<string, unknown> {
+    if (entryKind !== "TRANSFER" || draftKind === "TRANSFER" || apply.includes("kind")) return data
+    const result = { ...data }
+    if (draftKind === "EXPENSE") {
+        delete result.toAccountId
+        delete result.sourceToName
+    } else {
+        delete result.fromAccountId
+        delete result.sourceFromName
+    }
+    return result
+}
+
 /** 変わった項目を、自動で反映するものと、手直しとぶつかるものに分ける */
 export function splitChanges(changed: readonly EntryField[], edited: readonly string[]) {
     const editedSet = new Set(edited)
