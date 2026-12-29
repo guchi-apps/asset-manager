@@ -26,7 +26,7 @@ import {
     type BalanceRow,
     type WithBalanceRecords,
 } from "@/lib/ledger-balance-record-service"
-import { adjustsByRecord, canRecordBalance, type LatestBalanceRecord, type ReconcileMode } from "@/lib/ledger-external-balance"
+import { adjustsByRecord, canRecordBalance, externalSourceLabel, type LatestBalanceRecord, type ReconcileMode } from "@/lib/ledger-external-balance"
 import {
     collectAccountHoldings,
     expandToLeaves,
@@ -1926,13 +1926,13 @@ export async function setAccountBalance(
  */
 export async function reconcileAccountBalances(
     userId: string,
-    targets: readonly { accountId: number; target: number; zaimName: string }[],
+    targets: readonly { accountId: number; target: number; zaimName: string; provider?: string }[],
     date: string,
     mode: ReconcileMode = "opening"
 ): Promise<{ adjusted: number[]; skipped: { accountId: number; reason: string }[] }> {
     const adjusted: number[] = []
     const skipped: { accountId: number; reason: string }[] = []
-    for (const { accountId, target, zaimName } of targets) {
+    for (const { accountId, target, zaimName, provider } of targets) {
         const done = await prisma.$transaction(async (tx) => {
             await lockAccountsForWrite(tx, userId, [accountId])
             const row = await tx.ledgerAccount.findFirst({ where: { id: accountId, userId } })
@@ -1965,7 +1965,7 @@ export async function reconcileAccountBalances(
                     amount: plan.amount,
                     fromAccountId: plan.direction === "decrease" ? accountId : null,
                     toAccountId: plan.direction === "increase" ? accountId : null,
-                    memo: `Zaimの残高（${zaimName}） ${target.toLocaleString("ja-JP")} 円に合わせて調整`,
+                    memo: `${externalSourceLabel(provider)}の残高（${zaimName}） ${target.toLocaleString("ja-JP")} 円に合わせて調整`,
                     origin: "BALANCE_EDIT",
                 },
             })

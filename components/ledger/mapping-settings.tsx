@@ -33,7 +33,7 @@ import type { AccountNameView, MappingOverview } from "@/lib/ledger-sources/mapp
 import { MergeAccountDialog } from "@/components/ledger/account-settings"
 import { buildAccountMappingLayout, type MappedAccount } from "@/lib/ledger-mapping-order"
 import { accountDotColor } from "@/lib/ledger-filters"
-import { LEDGER_PROVIDERS, MF_PROVIDER, providerLabel, sourceCategoryLabel } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, hasAccountDetail, LEDGER_PROVIDERS, MF_PROVIDER, providerLabel, sourceCategoryLabel } from "@/lib/ledger-sources/mapping"
 import { DateField } from "@/components/ui/date-field"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { formatYen } from "@/components/ledger/format"
@@ -176,13 +176,23 @@ export function AccountMappingSettings({
     const [mergeSource, setMergeSource] = React.useState<LedgerAccountView | null>(null)
     // 残高だけの口座名（#1132）は家計簿に要らない口座（積立の目的別口座など）も混ざるので、まとめて作る対象から外し、行ごとに作る
     // 取り込み前のMEの名前（#2130）は、ふつう既存の口座に当たるため、まとめて作る対象にしない（重複した口座を作らない）
-    const unmappedNames = mapping.accounts.filter((a) => a.target === null && !a.balanceOnly && !(a.sourceCount !== undefined && a.entryCount === 0))
+    // 対応の無いMEの内訳の行は連携先の対応に従う（#2140）。まとめて作る対象にもしない
+    const inheritedOf = (row: AccountNameView) =>
+        row.target === null && !row.balanceOnly && hasAccountDetail(row.provider, row.externalName)
+            ? mapping.accounts.find((a) => a.provider === row.provider && a.externalName === baseAccountName(row.externalName) && a.target !== null)
+            : undefined
+    const unmappedNames = mapping.accounts.filter(
+        (a) => a.target === null && !a.balanceOnly && !(a.sourceCount !== undefined && a.entryCount === 0) && !inheritedOf(a)
+    )
     const layout = React.useMemo(() => buildAccountMappingLayout(mapping.accounts, accounts), [mapping.accounts, accounts])
 
     const renderRow = (row: AccountNameView) => {
         const value = row.target === "INFO_SOURCE" ? INFO : row.accountId != null ? String(row.accountId) : UNSET
         const key = `a:${row.provider}:${row.externalName}`
         const retiredId = `retired-${row.provider}-${row.externalName}`
+        const inherited = inheritedOf(row)
+        const accountId = inherited?.accountId ?? row.accountId
+        const inheritedName = inherited?.target === "INFO_SOURCE" ? "情報源" : accounts.find((a) => a.id === inherited?.accountId)?.name
         return (
             <div key={key} className="flex flex-wrap items-center gap-2 border-t py-2 max-sm:[&>div:first-child]:basis-full">
                 <div className="flex min-w-0 flex-1 flex-col">
@@ -196,12 +206,13 @@ export function AccountMappingSettings({
                     <span className="text-xs text-muted-foreground">
                         {row.balanceOnly ? (
                             <>
-                                <span className="mr-3">取引なし</span>Zaimの残高 {formatYen(row.balanceAmount ?? 0)}
+                                <span className="mr-3">取引なし</span>
+                                {providerLabel(row.provider)}の残高 {formatYen(row.balanceAmount ?? 0)}
                             </>
                         ) : row.entryCount === 0 && row.sourceCount !== undefined ? (
                             <>
                                 <span className="mr-3">明細 {row.sourceCount}件</span>
-                                {row.accountId != null && accounts.find((a) => a.id === row.accountId)?.importProvider !== MF_PROVIDER &&
+                                {accountId != null && accounts.find((a) => a.id === accountId)?.importProvider !== MF_PROVIDER &&
                                     "取り込み元がZaimのため取り込みません"}
                             </>
                         ) : (
@@ -236,7 +247,7 @@ export function AccountMappingSettings({
                         <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                        <SelectItem value={UNSET}>未対応</SelectItem>
+                        <SelectItem value={UNSET}>{inherited ? `連携先に従う（${inheritedName ?? "未対応"}）` : "未対応"}</SelectItem>
                         <SelectItem value={INFO}>情報源（取引にしない）</SelectItem>
                         <SelectSeparator />
                         {layout.options.map((group) => (

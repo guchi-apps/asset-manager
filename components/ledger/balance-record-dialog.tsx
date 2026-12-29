@@ -25,7 +25,8 @@ import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
 import { mergeReadRows, type BalanceRecordInput, type BalanceRecordSource, type ReadBalances } from "@/lib/ledger-balance-record"
 import type { BalanceRecordPreview, BalanceRecordView } from "@/lib/ledger-balance-record-service"
-import { prefersBalanceRecord, type ExternalBalance } from "@/lib/ledger-external-balance"
+import { externalSourceLabel, externalSourceLabels, prefersBalanceRecord, type ExternalBalance } from "@/lib/ledger-external-balance"
+import { isMfAccountAt } from "@/lib/ledger-sources/routing"
 import type { EntryInput } from "@/lib/ledger-input"
 import type { LedgerAccountView } from "@/lib/ledger-service"
 import { findRepeatedRows, judgeStatementRows, MAX_STATEMENT_ENTRIES, mergeStatementRows, type CandidateRow } from "@/lib/ledger-statement-import"
@@ -166,10 +167,18 @@ export function BalanceRecordDialog({
     // Zaimの残高が出る可能性のある口座（明細が届く口座）を選んでいるか
     const pickedFeed = picked.some(({ group }) => group.accountId !== null && accountById.get(group.accountId)?.hasStatementFeed)
     const zaimPending = pickedFeed && zaimSource.loading
-    const needsHold = picked.some(({ group }) => {
+    const holdSources = picked.flatMap(({ group }) => {
         const ext = group.accountId === null ? undefined : zaim.get(group.accountId)
-        return ext !== undefined && ext.lastUpdatedAt === null
+        return ext !== undefined && ext.lastUpdatedAt === null ? [ext.provider] : []
     })
+    const needsHold = holdSources.length > 0
+    // 読み込み中・失敗の文言に出す取り込み元。残高を読む前でも分かるよう、口座の設定から決める（#2130）
+    const feedSources = externalSourceLabels(
+        picked.flatMap(({ group }) => {
+            const account = group.accountId === null ? undefined : accountById.get(group.accountId)
+            return account?.hasStatementFeed ? [isMfAccountAt(account, today) ? "mf" : null] : []
+        })
+    )
     const incompleteRecord = picked.some(({ group, row }) => group.accountId === null || row.date === "")
     const pickedRecords = picked.flatMap(({ group, row }): BalanceRecordInput[] => {
         if (group.accountId === null || row.date === "") return []
@@ -579,12 +588,12 @@ export function BalanceRecordDialog({
                             ))}
                         </ul>
                     )}
-                    {needsHold && <ZaimHoldField checked={holdZaim} onCheckedChange={setHoldZaim} />}
+                    {needsHold && <ZaimHoldField source={externalSourceLabels(holdSources)} checked={holdZaim} onCheckedChange={setHoldZaim} />}
                     <p role="status" className="text-xs text-muted-foreground empty:hidden">
                         {zaimPending
-                            ? "Zaimの残高を確認しています…"
+                            ? `${feedSources}の残高を確認しています…`
                             : pickedFeed && zaimSource.error
-                              ? "Zaimの残高を読めなかったため、「Zaimが更新されるまで使う」は変更できません"
+                              ? `${feedSources}の残高を読めなかったため、「${feedSources}が更新されるまで使う」は変更できません`
                               : null}
                     </p>
                     <p role="alert" className="text-sm text-destructive empty:hidden">
@@ -630,7 +639,7 @@ function Impact({ impact, zaim }: { impact: BalanceRecordPreview; zaim: External
                     {formatYen(before)} → <b className="font-semibold text-foreground">{formatYen(after)}</b>
                 </>
             )}
-            {zaimStays && <span className="block text-xs">口座タブにはZaimの残高を出します</span>}
+            {zaimStays && <span className="block text-xs">口座タブには{externalSourceLabel(zaim.provider)}の残高を出します</span>}
         </span>
     )
 }

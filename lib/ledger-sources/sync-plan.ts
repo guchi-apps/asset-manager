@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto"
 import type { SourceRecordInput } from "@/lib/ledger-sources/types"
 import type { ClassifiedBy, ClassifyInput, RuleSubject } from "@/lib/ledger-rules"
-import { looseAccountKey } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, looseAccountKey } from "@/lib/ledger-sources/mapping"
 
 export const ENTRY_FIELDS = ["kind", "date", "amount", "accounts", "place", "memo", "excludeFromTotals", "lines"] as const
 export type EntryField = (typeof ENTRY_FIELDS)[number]
@@ -69,6 +69,54 @@ export function changedFields(prev: SourceRecordInput, next: SourceRecordInput):
     // 金額が変われば品目も作り直す（合計を合わせるため）
     if (!sameLines(prev, next) || prev.amount !== next.amount) changed.push("lines")
     return changed
+}
+
+/**
+ * 口座名の違いがカード・口座の内訳の有無や表記だけで、対応先の口座も同じか（#2140。MEの明細に内訳が届き始めたとき）
+ */
+export function isSameAccountDetailChange(
+    prev: Pick<SourceRecordInput, "fromName" | "toName">,
+    next: Pick<SourceRecordInput, "fromName" | "toName">,
+    accountIdOf: (name: string) => number | null
+): boolean {
+    return (["fromName", "toName"] as const).every((side) => {
+        const a = prev[side]
+        const b = next[side]
+        if (a === b) return true
+        return a !== null && b !== null && baseAccountName(a) === baseAccountName(b) && accountIdOf(a) === accountIdOf(b)
+    })
+}
+
+type SourceNames = Pick<EntryDraft, "sourceFromName" | "sourceToName">
+
+/** 内訳が届いただけのときに書き換える取り込み元の口座名。下書きと取引の両方に名前がある側だけ */
+export function pickAccountDetailNames(draft: SourceNames, entry: SourceNames): Partial<SourceNames> {
+    const data: Partial<SourceNames> = {}
+    if (draft.sourceFromName !== null && entry.sourceFromName !== null) data.sourceFromName = draft.sourceFromName
+    if (draft.sourceToName !== null && entry.sourceToName !== null) data.sourceToName = draft.sourceToName
+    return data
+}
+
+/**
+ * まとめて振替にした取引へ、片側だけの明細（支出・収入）の口座を反映するときは、反対側を書き換えない。
+ * 明細の種別そのものが変わったとき（`apply` に "kind" がある）は、そのまま反映する
+ */
+export function keepMergedSide(
+    data: Record<string, unknown>,
+    draftKind: EntryDraft["kind"],
+    entryKind: string,
+    apply: readonly EntryField[]
+): Record<string, unknown> {
+    if (entryKind !== "TRANSFER" || draftKind === "TRANSFER" || apply.includes("kind")) return data
+    const result = { ...data }
+    if (draftKind === "EXPENSE") {
+        delete result.toAccountId
+        delete result.sourceToName
+    } else {
+        delete result.fromAccountId
+        delete result.sourceFromName
+    }
+    return result
 }
 
 /** 変わった項目を、自動で反映するものと、手直しとぶつかるものに分ける */

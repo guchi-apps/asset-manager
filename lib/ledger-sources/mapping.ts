@@ -34,6 +34,30 @@ export function laterDate(a: string | null, b: string | null): string | null {
     return a >= b ? a : b
 }
 
+/** 連携先の名前と、その中のカード・口座の内訳の区切り（#2140。MEだけ） */
+export const ACCOUNT_DETAIL_SEPARATOR = "／"
+
+/** 内訳があれば `連携先／内訳` の口座名にする */
+export function composeAccountName(name: string, detail: string | null): string {
+    return detail ? `${name}${ACCOUNT_DETAIL_SEPARATOR}${detail}`.slice(0, 191) : name
+}
+
+/** `連携先／内訳` の連携先。内訳が無ければそのまま */
+export function baseAccountName(name: string): string {
+    const at = name.indexOf(ACCOUNT_DETAIL_SEPARATOR)
+    return at > 0 ? name.slice(0, at) : name
+}
+
+/** 内訳を持つMEの口座名か。Zaimの口座名は区切りと同じ字を含んでも分けない */
+export function hasAccountDetail(provider: string, name: string): boolean {
+    return provider === MF_PROVIDER && baseAccountName(name) !== name
+}
+
+/** 口座名の対応を引く。内訳の名前に対応が無ければ、連携先の名前の対応に従う（#2140） */
+export function findAccountMapping<T>(provider: string, name: string, byName: ReadonlyMap<string, T>): T | undefined {
+    return byName.get(name) ?? (hasAccountDetail(provider, name) ? byName.get(baseAccountName(name)) : undefined)
+}
+
 export type AccountMappingTarget = "ACCOUNT" | "INFO_SOURCE"
 
 /** Zaimは空欄を「-」で表す。空・「-」は名前が無いものとして null にする */

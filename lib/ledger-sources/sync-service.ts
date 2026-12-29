@@ -27,7 +27,10 @@ import {
     coveredDateRange,
     hashSourceRecord,
     isInfoSourceRecord,
+    isSameAccountDetailChange,
     isTransferInRecord,
+    keepMergedSide,
+    pickAccountDetailNames,
     pickEntryUpdate,
     readEditedFields,
     pickLateArrivals,
@@ -375,14 +378,17 @@ export async function syncSourceSnapshotLocked(
     const [aliveRows, editedRows, receiptRows] = await Promise.all([
         findManyInChunks(linkedEntryIds, (ids) => prisma.ledgerEntry.findMany({ where: { id: { in: ids }, userId }, select: { id: true } })),
         findManyInChunks(changedEntryIds, (ids) =>
-            prisma.ledgerEntry.findMany({ where: { id: { in: ids }, userId }, select: { id: true, editedFields: true } })
+            prisma.ledgerEntry.findMany({
+                where: { id: { in: ids }, userId },
+                select: { id: true, editedFields: true, kind: true, sourceFromName: true, sourceToName: true },
+            })
         ),
         findManyInChunks(changedEntryIds, (ids) =>
             prisma.receiptImport.findMany({ where: { userId, ledgerEntryId: { in: ids } }, select: { ledgerEntryId: true } })
         ),
     ])
     const aliveEntryIds = new Set(aliveRows.map((row) => row.id))
-    const editedFieldsById = new Map(editedRows.map((row) => [row.id, row.editedFields]))
+    const editedById = new Map(editedRows.map((row) => [row.id, row]))
     const entryIdsWithReceipt = new Set(receiptRows.map((row) => row.ledgerEntryId))
     // 前回と同じ内容で届いた記録は、更新先ごとに id を集めて最後にまとめて書く
     const touchIds: Record<UnchangedTouch, number[]> = { seen: [], toActive: [], toChanged: [] }
@@ -499,17 +505,25 @@ export async function syncSourceSnapshotLocked(
 
         const prev = existing.payload as unknown as SourceRecordInput
         const changed = changedFields(prev, next)
-        const split = splitChanges(changed, readEditedFields(editedFieldsById.get(entryId)))
-        const { apply } = split
-        let { conflicts } = split
+        const current = editedById.get(entryId)
+        let { apply, conflicts } = splitChanges(changed, readEditedFields(current?.editedFields))
         // 品目をレシートで置き換えた取引は、Zaim側の代表の品目名・分類が変わっても確認に出さない（レシートが品目の正。#814）。
         // 金額が変わったときは品目の合計と合わなくなるので、確認に出す
         if (conflicts.length === 1 && conflicts[0] === "lines" && !changed.includes("amount")) {
             if (entryIdsWithReceipt.has(entryId)) conflicts = []
         }
         const draft = buildEntryDraft(next, resolver)
+        // 内訳が付いただけで口座が同じなら、口座は書き換えず確認にも出さない。名前だけを更新する
+        // （後で対応を変えたときに付け替えられるように。#2140）
+        if (provider === MF_PROVIDER && changed.includes("accounts") && isSameAccountDetailChange(prev, next, accountIdOf)) {
+            apply = apply.filter((field) => field !== "accounts")
+            conflicts = conflicts.filter((field) => field !== "accounts")
+            if (current) {
+                await prisma.ledgerEntry.update({ where: { id: entryId }, data: pickAccountDetailNames(draft, current) })
+            }
+        }
         if (apply.length > 0) {
-            const data = pickEntryUpdate(draft, apply)
+            const data = keepMergedSide(pickEntryUpdate(draft, apply), draft.kind, current?.kind ?? draft.kind, apply)
             if (apply.includes("lines")) {
                 await prisma.$transaction([
                     prisma.ledgerLine.deleteMany({ where: { entryId } }),

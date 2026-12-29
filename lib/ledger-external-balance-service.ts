@@ -6,8 +6,8 @@
  */
 import { prisma } from "@/lib/prisma"
 import { describeZaimAideError, fetchZaimSnapshotFromAide, ZaimAideError, type ZaimPoint } from "@/lib/zaim-aide"
-import { MF_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
-import { fetchMfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
+import { hasAccountDetail, MF_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { fetchMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-sources/mf/balances"
 import { isMfAccountAt } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { matchExternalBalances, type ExternalBalance } from "@/lib/ledger-external-balance"
@@ -84,14 +84,17 @@ export async function loadExternalBalances(userId: string, options: { includePoi
 
 /**
  * MEへ切り替えた口座の残高。カード・負債の口座は負債、ほかは預金の合計を当てる。証券の口座は
- * 預金だけでは中身と合わないので照合しない。MEが読めなくても、Zaimの残高は出す
+ * 預金だけでは中身と合わないので照合しない（内訳の行を対応付けた口座は、その行の残高を当てる。#2140）。
+ * MEが読めなくても、Zaimの残高は出す
  */
 async function loadMfBalances(
     accounts: readonly { id: number; name: string; hasStatementFeed: boolean; kind: string; purpose: string | null }[],
     mappings: readonly { externalName: string; accountId: number | null; retired: boolean }[]
 ): Promise<Map<number, ExternalBalance>> {
     const result = new Map<number, ExternalBalance>()
-    const targets = accounts.filter((a) => a.hasStatementFeed && a.kind !== "SECURITIES")
+    const targets = accounts.filter(
+        (a) => a.hasStatementFeed && (a.kind !== "SECURITIES" || mappings.some((m) => m.accountId === a.id && hasAccountDetail(MF_PROVIDER, m.externalName)))
+    )
     if (targets.length === 0) return result
     let balances
     try {
@@ -102,8 +105,8 @@ async function loadMfBalances(
     }
     const isDebt = (a: { kind: string; purpose: string | null }) => a.kind === "CARD" || a.purpose === "CREDIT_CARD" || a.purpose === "DEBT"
     for (const [list, source] of [
-        [targets.filter((a) => !isDebt(a)), balances.deposits],
-        [targets.filter(isDebt), balances.liabilities],
+        [targets.filter((a) => !isDebt(a)), pickMfBalanceSources(balances.deposits, balances.depositRows, mappings)],
+        [targets.filter(isDebt), pickMfBalanceSources(balances.liabilities, balances.liabilityRows, mappings)],
     ] as const) {
         for (const [id, balance] of matchExternalBalances(list, mappings, source)) result.set(id, { ...balance, provider: MF_PROVIDER })
     }
