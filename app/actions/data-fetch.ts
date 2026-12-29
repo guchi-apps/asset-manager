@@ -28,7 +28,7 @@ import { getImportBatches, getLedgerPageData, getLedgerSyncStatus, getMappingOve
 import type { ImportBatchView } from "@/lib/ledger-sources/csv-service"
 import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service"
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
-import { MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER, markFollowingBalanceRows } from "@/lib/ledger-sources/mapping"
 import { earliestMfSwitchDate } from "@/lib/ledger-sources/routing"
 import { loadMfAccountNames, type MfAccountNames } from "@/lib/ledger-sources/import-source-service"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
@@ -259,7 +259,7 @@ function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows }: M
             balanceAmount,
         })
     }
-    return { ...mapping, accounts }
+    return { ...mapping, accounts: markFollowingBalanceRows(accounts, balanceRows.keys()) }
 }
 
 /**

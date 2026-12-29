@@ -12,6 +12,8 @@ export interface OrderableMappingRow {
     accountId: number | null
     retired: boolean
     lastEntryDate: string | null
+    /** 連携先の対応に従う行は、その対応先の下に置く（#2153） */
+    followsBase?: { target: "ACCOUNT" | "INFO_SOURCE"; accountId: number | null }
 }
 
 export interface MappedAccount<A, R> {
@@ -44,9 +46,10 @@ export function buildAccountMappingLayout<A extends OrderableAccount, R extends 
     const unmapped: R[] = []
     const infoSources: R[] = []
     for (const row of rows) {
-        if (row.target === "INFO_SOURCE") infoSources.push(row)
-        else if (row.accountId === null || !ids.has(row.accountId)) unmapped.push(row)
-        else byAccount.set(row.accountId, [...(byAccount.get(row.accountId) ?? []), row])
+        const { target, accountId } = row.followsBase ?? row
+        if (target === "INFO_SOURCE") infoSources.push(row)
+        else if (accountId === null || !ids.has(accountId)) unmapped.push(row)
+        else byAccount.set(accountId, [...(byAccount.get(accountId) ?? []), row])
     }
     const mapped = (list: readonly A[]): MappedAccount<A, R>[] =>
         list.flatMap((account) => {

@@ -6,6 +6,7 @@ import {
     guessAccount,
     isZaimHiddenName,
     laterDate,
+    markFollowingBalanceRows,
     isCardAccountClass,
     normalizeExternalName,
     pickBalanceOnlyAccountNames,
@@ -160,5 +161,35 @@ describe("pickBalanceOnlyAccountNames", () => {
             ]
         )
         assert.deepEqual(picked, [{ name: "確定拠出年金", amount: 5 }])
+    })
+})
+
+describe("markFollowingBalanceRows", () => {
+    const row = (externalName: string, accountId: number | null = null, balanceOnly = false) => ({
+        provider: "mf",
+        externalName,
+        target: accountId === null ? null : ("ACCOUNT" as const),
+        accountId,
+        balanceOnly,
+    })
+    const followed = (rows: ReturnType<typeof row>[], names: string[]) =>
+        markFollowingBalanceRows(rows, names).map((r) => r.followsBase?.accountId ?? null)
+
+    it("内訳が1行だけで連携先が対応済みなら、連携先に従う", () => {
+        assert.deepEqual(followed([row("架空銀行", 1), row("架空銀行／普通", null, true)], ["架空銀行／普通"]), [null, 1])
+    })
+
+    it("連携先が未対応なら従わない", () => {
+        assert.deepEqual(followed([row("架空銀行"), row("架空銀行／普通", null, true)], ["架空銀行／普通"]), [null, null])
+    })
+
+    it("内訳が2行以上ある金融機関は従わない", () => {
+        const names = ["架空カード／A", "架空カード／B"]
+        assert.deepEqual(followed([row("架空カード", 1), row(names[0], null, true), row(names[1], null, true)], names), [null, null, null])
+    })
+
+    it("別の内訳の名前に対応がある金融機関は従わない", () => {
+        const rows = [row("架空カード", 1), row("架空カード／明細の名前", 2), row("架空カード／残高の名前", null, true)]
+        assert.deepEqual(followed(rows, ["架空カード／残高の名前"]), [null, null, null])
     })
 })
