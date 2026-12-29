@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { decideCrossSource, mergedTransfer, relateAcrossSources, type CrossSourceFacet } from "@/lib/ledger-sources/cross-source"
-import { acceptsRecord, earliestMfSwitchDate, type AccountImportSetting } from "@/lib/ledger-sources/routing"
+import { acceptsRecord, earliestMfSwitchDate, usesCrossSource, type AccountImportSetting } from "@/lib/ledger-sources/routing"
 
 const facet = (over: Partial<CrossSourceFacet>): CrossSourceFacet => ({
     kind: "EXPENSE",
@@ -69,6 +69,16 @@ test("片側だけがMEの振替は両方から受け、対応の無いME口座�
     assert.equal(acceptsRecord("mf", move("mf", "unknown"), accountIdOf, accounts), false)
     assert.equal(acceptsRecord("zaim", move("mf", "unknown"), accountIdOf, accounts), true)
     assert.equal(acceptsRecord("mf", expense("unknown"), accountIdOf, accounts), false)
+})
+
+test("MEの口座をすべてZaimへ戻しても、MEの記録があれば重複を突き合わせる", () => {
+    const reverted = [accounts.get(2)!]
+    assert.equal(usesCrossSource(accounts.values(), false), true)
+    assert.equal(usesCrossSource(reverted, true), true)
+    assert.equal(usesCrossSource(reverted, false), false)
+    // 戻した後に届くMEの期間のZaim明細は取り込み対象で、MEで作った取引とまとまる
+    assert.equal(acceptsRecord("zaim", expense("mf"), accountIdOf, new Map()), true)
+    assert.equal(decideCrossSource(facet({ fromAccountId: 1 }), [facet({ fromAccountId: 1 })]).action, "merge")
 })
 
 test("最も早い切り替え日。MEの口座が無ければ null", () => {
