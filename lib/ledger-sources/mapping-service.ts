@@ -7,7 +7,10 @@ import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
 import { lockAccountForDelete, lockAccountsForWrite } from "@/lib/ledger-account-lock"
 import { writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import {
+    baseAccountName,
     buildExternalAccountClassifier,
+    findAccountMapping,
+    hasAccountDetail,
     guessAccount,
     isZaimHiddenName,
     laterDate,
@@ -34,6 +37,7 @@ import {
     type RuleSubject,
     type RuleTarget,
 } from "@/lib/ledger-rules"
+import { readEditedFields } from "@/lib/ledger-sources/sync-plan"
 
 export interface AccountNameView {
     provider: string
@@ -215,9 +219,65 @@ export async function setAccountMapping(
                 },
             })
         }
+        if (hasAccountDetail(provider, externalName)) {
+            // 内訳の行は、行が無いあいだ連携先の対応に従っている（#2140）
+            const base = await tx.ledgerSourceAccountMapping.findUnique({
+                where: { userId_provider_externalName: { userId, provider, externalName: baseAccountName(externalName) } },
+                select: { accountId: true },
+            })
+            const inherited = base?.accountId ?? null
+            const before = previous ? previousId : inherited
+            const after = target === null ? inherited : target === "ACCOUNT" ? accountId : null
+            if (before !== null && after !== null && before !== after) {
+                await moveDetailEntries(tx, userId, provider, externalName, before, after)
+            }
+        }
         await markZaimUnlinked(tx, userId, provider, previousId)
     })
     await invalidateLedgerSourceEtag(userId)
+}
+
+/**
+ * 内訳の行の対応先が変わったら、前の対応先へ入れた取り込み済みの取引を付け替える（#2140）。
+ * 口座を手直しした取引は変えない
+ */
+async function moveDetailEntries(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    provider: string,
+    externalName: string,
+    before: number,
+    after: number
+): Promise<void> {
+    await lockAccountsForWrite(tx, userId, [before, after])
+    for (const [nameField, accountField] of [
+        ["sourceFromName", "fromAccountId"],
+        ["sourceToName", "toAccountId"],
+    ] as const) {
+        const entries = await tx.ledgerEntry.findMany({
+            where: { userId, sourceProvider: provider, [nameField]: externalName, [accountField]: before },
+            select: { id: true, editedFields: true },
+        })
+        const ids = entries.filter((e) => !readEditedFields(e.editedFields).includes("accounts")).map((e) => e.id)
+        if (ids.length > 0) await tx.ledgerEntry.updateMany({ where: { id: { in: ids }, userId }, data: { [accountField]: after } })
+    }
+}
+
+/** 対応の行が無い内訳の名前を、連携先の対応を写した行として足す（一括適用で同じ扱いにする。#2140） */
+async function withInheritedMappings<T extends { externalName: string }>(userId: string, provider: string, mappings: T[]): Promise<T[]> {
+    if (provider !== MF_PROVIDER) return mappings
+    const [from, to] = await Promise.all([
+        prisma.ledgerEntry.groupBy({ by: ["sourceFromName"], where: { userId, sourceProvider: provider, sourceFromName: { not: null } } }),
+        prisma.ledgerEntry.groupBy({ by: ["sourceToName"], where: { userId, sourceProvider: provider, sourceToName: { not: null } } }),
+    ])
+    const byName = new Map(mappings.map((m) => [m.externalName, m]))
+    const inherited: T[] = []
+    for (const name of new Set([...from.map((r) => r.sourceFromName), ...to.map((r) => r.sourceToName)])) {
+        if (!name || byName.has(name)) continue
+        const base = findAccountMapping(provider, name, byName)
+        if (base) inherited.push({ ...base, externalName: name })
+    }
+    return [...mappings, ...inherited]
 }
 
 /** 対応付けた口座名を「旧口座」にする・戻す（#2104）。残高の照合にだけ効き、取り込みは変わらない */
@@ -307,15 +367,17 @@ export interface ApplyResult {
  *   未分類と、対応表で決まった品目（`SOURCE`）だけを付け直す。継続取り込みの取引は Zaim の分類を使わない（#834）
  */
 export async function applySourceMappings(userId: string, provider: string): Promise<ApplyResult> {
-    const [accountMappings, categoryMappings] = await Promise.all([
-        prisma.ledgerSourceAccountMapping.findMany({ where: { userId, provider, target: "ACCOUNT", accountId: { not: null } } }),
+    const [allMappings, categoryMappings] = await Promise.all([
+        prisma.ledgerSourceAccountMapping.findMany({ where: { userId, provider } }),
         prisma.ledgerSourceCategoryMapping.findMany({ where: { userId, provider } }),
     ])
+    const effective = await withInheritedMappings(userId, provider, allMappings)
+    const accountMappings = effective.filter((m) => m.target === "ACCOUNT" && m.accountId !== null)
 
     // 情報源にした口座名の取引を片付ける。継続取得で作った取引（手直しなし）は消して、取り込み元の明細を
     // 「取引なし」に戻す（情報源をやめれば次の取り込みで作り直される）。手直しした取引は消さずに集計から外す。
     // CSVから移した過去の取引は Zaim の「集計の設定」を正とするので触らない
-    const infoMappings = await prisma.ledgerSourceAccountMapping.findMany({ where: { userId, provider, target: "INFO_SOURCE" } })
+    const infoMappings = effective.filter((m) => m.target === "INFO_SOURCE")
     for (const mapping of infoMappings) {
         const entries = await prisma.ledgerEntry.findMany({
             where: { userId, sourceProvider: provider, sourceFromName: mapping.externalName, kind: { in: ["EXPENSE", "TRANSFER"] } },
@@ -467,7 +529,7 @@ export async function loadMappingResolver(userId: string, provider: string, mode
     return {
         account(name: string | null): { accountId: number | null; infoSource: boolean } {
             if (!name) return { accountId: null, infoSource: false }
-            const mapping = accountByName.get(name)
+            const mapping = findAccountMapping(provider, name, accountByName)
             // 対応がまだ無い名前でも、スマートレシート・Amazonのような連携サービスは取引にしない
             // （作ってしまうとカード明細と二重に数える。対応表を決めるまでの安全側の既定）
             if (!mapping) return { accountId: null, infoSource: guessAccount(name).target === "INFO_SOURCE" }

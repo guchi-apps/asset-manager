@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { parseMfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
+import { findAccountMapping } from "@/lib/ledger-sources/mapping"
+import { parseMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-sources/mf/balances"
+import { isSameAccountDetailChange } from "@/lib/ledger-sources/sync-plan"
 import { parseMfTransactions } from "@/lib/ledger-sources/mf/adapter"
 
 const entry = (over: Record<string, unknown>) => ({
@@ -68,4 +70,45 @@ test("残高は金融機関ごとに預金と負債を分けて合算し、銘�
     })
     assert.deepEqual(result.deposits, [{ name: "サンプル銀行", amount: 1500, lastUpdatedAt: "2027-01-05T08:00:00+09:00" }])
     assert.deepEqual(result.liabilities.map((l) => l.amount), [-300])
+})
+
+test("内訳があれば口座名を「連携先／内訳」にする。振替は両側", () => {
+    const [expense, income, transfer] = parseMfTransactions({
+        entries: [
+            entry({ id: 1, account: "架空カード", accountDetail: "本人 架空ゴールド" }),
+            entry({ id: 2, mode: "income", account: "", toAccount: "架空銀行", accountDetail: "架空の目的別" }),
+            entry({ id: 3, mode: "transfer", account: "架空銀行", toAccount: "架空銀行", accountDetail: "代表", toAccountDetail: "旅行" }),
+        ],
+    }).records
+    assert.equal(expense.fromName, "架空カード／本人 架空ゴールド")
+    assert.equal(income.toName, "架空銀行／架空の目的別")
+    assert.deepEqual([transfer.fromName, transfer.toName], ["架空銀行／代表", "架空銀行／旅行"])
+})
+
+test("内訳の行に対応が無ければ連携先の対応に従う。Zaimの名前は分けない", () => {
+    const byName = new Map([["架空カード", 1], ["架空カード／本人 A", 2]])
+    assert.equal(findAccountMapping("mf", "架空カード／本人 A", byName), 2)
+    assert.equal(findAccountMapping("mf", "架空カード／家族 B", byName), 1)
+    assert.equal(findAccountMapping("zaim", "架空カード／家族 B", byName), undefined)
+})
+
+test("口座名の違いが内訳だけで対応先が同じなら、同じ口座とみなす", () => {
+    const accountIdOf = (name: string) => (name === "架空カード／本人 A" ? 2 : 1)
+    const prev = { fromName: "架空カード", toName: null }
+    assert.equal(isSameAccountDetailChange(prev, { fromName: "架空カード／家族 B", toName: null }, accountIdOf), true)
+    assert.equal(isSameAccountDetailChange(prev, { fromName: "架空カード／本人 A", toName: null }, accountIdOf), false)
+    assert.equal(isSameAccountDetailChange(prev, { fromName: "別のカード", toName: null }, accountIdOf), false)
+})
+
+test("内訳の行を別の口座へ対応付けた金融機関は、合計でなく行ごとの残高を使う", () => {
+    const { deposits, depositRows } = parseMfInstitutionBalances({
+        balances: [
+            { name: "代表", account: "架空銀行", amount: 1000, kind: "deposit" },
+            { name: "旅行", account: "架空銀行", amount: 500, kind: "deposit" },
+        ],
+    })
+    const names = (mappings: { externalName: string; accountId: number }[]) => pickMfBalanceSources(deposits, depositRows, mappings).map((s) => s.name)
+    assert.deepEqual(names([{ externalName: "架空銀行", accountId: 1 }]), ["架空銀行"])
+    assert.deepEqual(names([{ externalName: "架空銀行", accountId: 1 }, { externalName: "架空銀行／明細の内訳", accountId: 1 }]), ["架空銀行"])
+    assert.deepEqual(names([{ externalName: "架空銀行", accountId: 1 }, { externalName: "架空銀行／旅行", accountId: 2 }]), ["架空銀行／代表", "架空銀行／旅行"])
 })
