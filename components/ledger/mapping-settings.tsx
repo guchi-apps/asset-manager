@@ -1,6 +1,16 @@
 "use client"
 
 import * as React from "react"
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { ChevronDown, GitMerge, Loader2, Wand2 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -72,6 +82,7 @@ function ImportSourceControl({ account, busy, run }: { account: LedgerAccountVie
     const saved = account.importProvider === MF_PROVIDER
     const [mf, setMf] = React.useState(saved)
     const [date, setDate] = React.useState(account.importSwitchDate ?? getCalendarDayKey(new Date()))
+    const [confirmZaim, setConfirmZaim] = React.useState(false)
     const key = `source:${account.id}`
     const dirty = mf && (!saved || date !== account.importSwitchDate)
     const dateId = `switch-date-${account.id}`
@@ -89,8 +100,9 @@ function ImportSourceControl({ account, busy, run }: { account: LedgerAccountVie
                     value={mf ? MF_PROVIDER : "zaim"}
                     disabled={busy !== null}
                     onValueChange={(v) => {
-                        setMf(v === MF_PROVIDER)
-                        if (v !== MF_PROVIDER && saved) run(key, () => setAccountImportSourceAction(account.id, "zaim", null), "取り込み元をZaimにしました")
+                        // 保存済みのMEから戻すときは、確認してから保存する
+                        if (v !== MF_PROVIDER && saved) setConfirmZaim(true)
+                        else setMf(v === MF_PROVIDER)
                     }}
                 >
                     <SelectTrigger size="sm" className="w-52 max-md:data-[size=sm]:h-11" aria-label={`${account.name} の取り込み元`}>
@@ -124,6 +136,25 @@ function ImportSourceControl({ account, busy, run }: { account: LedgerAccountVie
                     {date.replaceAll("-", "/")} 以降はMEから取り込みます。それより前の明細はそのまま残ります。
                 </p>
             )}
+            <AlertDialog open={confirmZaim} onOpenChange={setConfirmZaim}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>取り込み元をZaimに戻しますか</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            MEで取り込んだ取引は残ります。同じ期間のZaimの明細は突き合わせますが、日付がずれるものは確認待ちになり、大きくずれるものや金額が違うものは二重になることがあります。
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>やめる</AlertDialogCancel>
+                        <AlertDialogAction
+                            className="bg-primary text-primary-foreground hover:bg-primary/90"
+                            onClick={() => run(key, () => setAccountImportSourceAction(account.id, "zaim", null), "取り込み元をZaimにしました")}
+                        >
+                            Zaimに戻す
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     )
 }
