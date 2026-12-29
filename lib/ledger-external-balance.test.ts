@@ -1,6 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { isExternalBalanceStale, matchExternalBalances, parseReconcileMode, planExternalReconciliation } from "./ledger-external-balance"
+import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, matchExternalBalances, parseReconcileMode, planExternalReconciliation } from "./ledger-external-balance"
 
 const card = { id: 1, name: "三井住友カード", hasStatementFeed: true }
 const bank = { id: 2, name: "住信SBIネット銀行", hasStatementFeed: true }
@@ -73,6 +73,19 @@ describe("matchExternalBalances", () => {
         )
         assert.equal(result.has(2), false)
         assert.equal(result.get(1)?.amount, -10)
+    })
+})
+
+describe("externalSourceLabel", () => {
+    it("MEへ切り替えた口座の残高だけMEと呼ぶ", () => {
+        assert.equal(externalSourceLabel("mf"), "ME")
+        assert.equal(externalSourceLabel(undefined), "Zaim")
+    })
+
+    it("複数の口座は取り込み元を重ねずに並べる", () => {
+        assert.equal(externalSourceLabels(["mf", undefined, "mf"]), "Zaim・ME")
+        assert.equal(externalSourceLabels(["mf"]), "ME")
+        assert.equal(externalSourceLabels([]), "Zaim")
     })
 })
 

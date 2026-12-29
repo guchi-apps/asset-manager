@@ -720,8 +720,8 @@ export async function reconcileExternalBalancesAction(
         const { balances } = await loadExternalBalances(user.id)
         const targets = balances
             .filter((b) => wanted.has(b.accountId))
-            .map((b) => ({ accountId: b.accountId, target: b.amount, zaimName: b.zaimName }))
-        if (targets.length === 0) return { success: false, error: "Zaimの残高が見つかる口座がありません" }
+            .map((b) => ({ accountId: b.accountId, target: b.amount, zaimName: b.zaimName, provider: b.provider }))
+        if (targets.length === 0) return { success: false, error: "残高が見つかる口座がありません" }
         const result = await reconcileAccountBalances(user.id, targets, getCalendarDayKey(new Date()), parseReconcileMode(mode))
         revalidatePath(LEDGER_PATH, "layout")
         return { success: true, adjusted: result.adjusted.length, skipped: result.skipped.length }
