@@ -113,7 +113,7 @@ export function SyncSettings({
                         >
                             保存
                         </Button>
-                        {/* 使うのは運用を始めるときだけ。以後は画面上部の「今すぐ取り込む」が明細も取り込む（#2102） */}
+                        {/* 使うのは運用を始めるときだけ。以後は画面上部の「Zaimを取り込む」「MEを取り込む」が明細も取り込む（#2102） */}
                         {!sync.lastRun && (
                             <Button disabled={busy !== null || !sync.startDate} onClick={runNow}>
                                 {busy === "sync" ? <Loader2 className="animate-spin" /> : <RefreshCw />}

@@ -3,7 +3,7 @@
  *
  * 取り込み（`importLinkedReceipts`）の入口は画面の「詳細明細を探す」だけで、#886 でそれを消したあと
  * 呼び出し元が無くなり、スマートレシートがレシート一覧に出なくなっていた。いまは家計簿の取り込み
- * （定期実行 `scripts/ledger-sync.ts` と画面の「今すぐ取り込む」）が成功したあとに、ここを呼ぶ。
+ * （定期実行 `scripts/ledger-sync.ts` と画面の「Zaimを取り込む」）が成功したあとに、ここを呼ぶ。
  *
  * 取り込んだあと、家計簿に未登録のものを確認待ちも含めて口座未定の反映待ちで登録する（`registerLinkedReceipts`。#1479）。
  * 内訳の確認は「Zaimの確認」で行う。
@@ -27,7 +27,7 @@ export async function syncLinkedReceipts(
     return { imported, registered }
 }
 
-/** 取り込みの結果を1行の文にする（定期実行のログと「今すぐ取り込む」のメッセージに使う）。件数が0のものは書かない。 */
+/** 取り込みの結果を1行の文にする（定期実行のログと「Zaimを取り込む」のメッセージに使う）。件数が0のものは書かない。 */
 export function describeLinkedReceiptSync(result: LinkedReceiptSyncResult): string {
     const { imported, registered } = result
     const parts: string[] = []
