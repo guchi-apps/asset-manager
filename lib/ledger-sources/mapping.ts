@@ -67,23 +67,41 @@ export interface FollowedMapping {
 }
 
 /**
- * 残高の内訳の行（`金融機関／名称`）のうち、連携先の対応に従うものに `followsBase` を付ける（#2153）。
- * 内訳の行が1つだけの金融機関は行の残高が合計と同じなので、連携先を対応付けていれば「未対応」にしない。
- * 内訳の名前に対応がある金融機関は、行ごとの残高を使いうるので付けない
+ * 対応の無いMEの内訳の行のうち、連携先の対応に従うものに `followsBase` を付ける。付いた行は「未対応」にしない。
+ * - 明細の内訳（`連携先／内訳`）: 連携先が対応済みなら従う（取り込みの `findAccountMapping` と同じ。#2155）
+ * - 残高の内訳（`金融機関／名称`）: 内訳の行が1つだけなら行の残高が合計と同じなので従う（#2153）。
+ *   内訳の名前に対応がある金融機関は、行ごとの残高を使いうるので付けない
  */
-export function markFollowingBalanceRows<
+export function markFollowingRows<
     T extends { provider: string; externalName: string; target: AccountMappingTarget | null; accountId: number | null; balanceOnly: boolean },
 >(rows: readonly T[], balanceRowNames: Iterable<string>): (T & { followsBase?: FollowedMapping })[] {
     const rowCounts = new Map<string, number>()
     for (const name of balanceRowNames) rowCounts.set(baseAccountName(name), (rowCounts.get(baseAccountName(name)) ?? 0) + 1)
     const mapped = rows.filter((r) => r.provider === MF_PROVIDER && r.target !== null)
-    return rows.map((row) => {
-        if (!row.balanceOnly || row.target !== null || !hasAccountDetail(row.provider, row.externalName)) return row
-        const base = baseAccountName(row.externalName)
-        if (rowCounts.get(base) !== 1 || mapped.some((m) => m.externalName !== base && baseAccountName(m.externalName) === base)) return row
+    const follow = (row: T, base: string) => {
         const followed = mapped.find((m) => m.externalName === base)
         return followed?.target ? { ...row, followsBase: { target: followed.target, accountId: followed.accountId } } : row
+    }
+    return rows.map((row) => {
+        if (row.target !== null || !hasAccountDetail(row.provider, row.externalName)) return row
+        const base = baseAccountName(row.externalName)
+        if (!row.balanceOnly) return follow(row, base)
+        if (rowCounts.get(base) !== 1 || mapped.some((m) => m.externalName !== base && baseAccountName(m.externalName) === base)) return row
+        return follow(row, base)
     })
+}
+
+/**
+ * 明細も残高の合計も使わない、連携先だけの行を除く（#2155）。内訳ごとに対応付けた連携先は、連携先の名前に対応が
+ * 無くても取り込めているので、「明細 0件」の未対応として重ねて出さない
+ */
+export function dropCoveredBaseRows<
+    T extends { provider: string; externalName: string; target: AccountMappingTarget | null; entryCount: number; sourceCount?: number },
+>(rows: readonly T[]): T[] {
+    const covered = new Set(
+        rows.filter((r) => r.target !== null && hasAccountDetail(r.provider, r.externalName)).map((r) => baseAccountName(r.externalName))
+    )
+    return rows.filter((r) => r.provider !== MF_PROVIDER || r.target !== null || r.entryCount > 0 || (r.sourceCount ?? 0) > 0 || !covered.has(r.externalName))
 }
 
 /** Zaimは空欄を「-」で表す。空・「-」は名前が無いものとして null にする */

@@ -14,6 +14,7 @@ import {
     guessAccount,
     isZaimHiddenName,
     laterDate,
+    markFollowingRows,
     resolveCategoryMapping,
     ZAIM_PROVIDER,
     LEDGER_PROVIDERS,
@@ -60,10 +61,12 @@ export interface AccountNameView {
     balanceOnly: boolean
     /** `balanceOnly` の行の、Zaimの残高（円）。それ以外は null */
     balanceAmount: number | null
-    /** 対応の行が無く、連携先の対応に従う残高の内訳の行（#2153。`markFollowingBalanceRows`）。未対応に数えない */
+    /** 対応の行が無く、連携先の対応に従う内訳の行（#2153・#2155。`markFollowingRows`）。未対応に数えない */
     followsBase?: FollowedMapping
     /** MEの行で、AIDEが持っている明細の件数（#2130）。取り込み前の名前にも付く */
     sourceCount?: number
+    /** MEの行で、MEが連携先から最後に取得した時刻と経過日数（#2155）。連携口座の一覧に無い・時刻が無ければ付かない */
+    sourceUpdatedAt?: { at: string; days: number }
 }
 
 export interface CategoryNameView {
@@ -184,7 +187,7 @@ export async function loadMappingOverview(userId: string): Promise<MappingOvervi
     }
 
     const sortedAccounts = [...accounts.values()].sort((a, b) => b.entryCount - a.entryCount || a.externalName.localeCompare(b.externalName, "ja"))
-    return { accounts: sortedAccounts, categories }
+    return { accounts: markFollowingRows(sortedAccounts, []), categories }
 }
 
 export async function setAccountMapping(
