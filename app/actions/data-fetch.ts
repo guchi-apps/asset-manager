@@ -29,6 +29,7 @@ import type { ImportBatchView } from "@/lib/ledger-sources/csv-service"
 import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service"
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
 import { MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { earliestMfSwitchDate } from "@/lib/ledger-sources/routing"
 import { loadMfAccountNames, type MfAccountNames } from "@/lib/ledger-sources/import-source-service"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
 
@@ -64,6 +65,17 @@ export interface DataFetchLedgerData {
     periodStart: string
 }
 
+export interface MoneyForwardSourceView {
+    label: string
+    /** 値が古い・まだ取れていないとき */
+    warn: boolean
+    warning: string | null
+    /** 取得元をMEにした投資資産があるか */
+    usedByAssets: boolean
+    /** 取り込み元をMEにした家計簿の口座があるか */
+    usedByLedger: boolean
+}
+
 export interface DataFetchPageData {
     /** 家計簿のZaim連携。家計簿のデータが読めなかった場合は null */
     ledger: DataFetchLedgerData | null
@@ -75,8 +87,8 @@ export interface DataFetchPageData {
     /** 取得元（AIDE）の最新の中身。取れなかった場合は null と `sourceError` */
     source: ZaimSourceView | null
     sourceError: string | null
-    /** MEを取得元にした資産がある場合の、取得元の状態（#2129）。無ければ null */
-    moneyForward: { label: string; warning: string | null } | null
+    /** MEの取得元の状態と、MEを使っている範囲（#2129・#2130）。Zaim連携を許可されていなければ null */
+    moneyForward: MoneyForwardSourceView | null
     /** 積立の自動登録の設定（#343）。1件も無ければ画面は案内だけを出す */
     recurringDeposits: RecurringDepositRuleView[]
     /** 今月の積立の状況（#696）。月の切り替えは画面からアクションで読む */
@@ -169,24 +181,31 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
         }
     }
 
-    const moneyForward =
-        canUseZaim && (await hasMoneyForwardTargets(user.id)) ? await loadMoneyForwardState() : null
+    // まだMEを使っていなくても、設定への案内を出すために状態を読む
+    let moneyForward: MoneyForwardSourceView | null = null
+    if (canUseZaim) {
+        const [state, usedByAssets] = await Promise.all([loadMoneyForwardState(), hasMoneyForwardTargets(user.id)])
+        moneyForward = { ...state, usedByAssets, usedByLedger: earliestMfSwitchDate(ledger?.accounts ?? []) !== null }
+    }
 
     return { moneyForward, ledger, latestRuns, history, canUseZaim, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
 }
 
 /** MEの取得元の状態を一行にする。読めなくても画面は開けるようにする */
-async function loadMoneyForwardState(): Promise<NonNullable<DataFetchPageData["moneyForward"]>> {
+async function loadMoneyForwardState(): Promise<Pick<MoneyForwardSourceView, "label" | "warn" | "warning">> {
     try {
         const snapshot = await fetchMoneyForwardSnapshotFromAide()
+        const { label, warn } = describeZaimFreshness(snapshot, "ME")
         return {
-            label: describeZaimFreshness(snapshot, "ME").label.replace(/^ME取得:/, "MEの最新の値:"),
+            label: label.replace(/^ME取得:/, "MEの最新の値:"),
+            warn,
             warning: describeMoneyForwardHealth(snapshot),
         }
     } catch (error) {
         console.error("取得元（AIDE・ME）の読み出しに失敗しました", error)
         return {
             label: "MEの最新の値: 取得できません",
+            warn: true,
             warning:
                 error instanceof ZaimAideError
                     ? `取得元から受け取れません: ${error.message}`

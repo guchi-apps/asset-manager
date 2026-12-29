@@ -262,7 +262,7 @@ export async function releaseLedgerSyncLock(userId: string, lockedAt: Date): Pro
 
 /**
  * 取り込み元のスナップショットを家計簿へ反映する。記録（`DataFetchRun`）も残す。
- * **同じ利用者の取り込みは同時に1つだけ動かす**（手動の「今すぐ取り込む」と定期実行が重なると、
+ * **同じ利用者の取り込みは同時に1つだけ動かす**（手動の「Zaimを取り込む」「MEを取り込む」と定期実行が重なると、
  * どちらも「まだ無い明細」と判断して同じ明細から取引を2件作るため。#817）。重なった側は見送りとして記録する。
  */
 export async function syncSourceSnapshot(

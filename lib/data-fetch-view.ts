@@ -304,7 +304,7 @@ export function describeDataFetchReason(
         case "sourceMissing":
             return {
                 badge: `${sourceName}に見当たらない`,
-                advice: `${detail ? `${sourceName}での名称「${detail}」が${sourceName}にありません。` : `${sourceName}での名称が${sourceName}にありません。`}全額売却・${sourceName}で削除した場合は、売却を資産詳細で記録してから「0円で記録して自動取得から外す」を押してください。名称が変わった・違うだけなら対応付け設定で直してください。${sourceName === "ME" ? "カードやローンの残高はMEでは読めないため、取得元はZaimのままにしてください。" : ""}`,
+                advice: `${detail ? `${sourceName}での名称「${detail}」が${sourceName}にありません。` : `${sourceName}での名称が${sourceName}にありません。`}全額売却・${sourceName}で削除した場合は、売却を資産詳細で記録してから「0円で記録して自動取得から外す」を押してください。名称が変わった・違うだけなら対応付け設定で直してください。${sourceName === "ME" ? "カードやローンの残高は、MEの有料会員のときだけ読めます。" : ""}`,
                 tone: "warn",
             }
         case "needsReview":

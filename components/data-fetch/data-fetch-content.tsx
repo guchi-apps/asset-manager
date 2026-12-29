@@ -10,7 +10,7 @@ import { SyncSettings } from "@/components/ledger/sync-settings"
 import { CsvImport } from "@/components/ledger/csv-import"
 import { AccountMappingSettings, CategoryMappingSettings } from "@/components/ledger/mapping-settings"
 import type { DataFetchPageData } from "@/app/actions/data-fetch"
-import { runLedgerSyncAction } from "@/app/actions/ledger"
+import { runMfLedgerSyncAction, runZaimLedgerSyncAction } from "@/app/actions/ledger"
 import { runZaimSyncAction } from "@/app/actions/zaim"
 import type { DataFetchRunDetail } from "@/lib/data-fetch-log"
 import { describeDataFetchStatus, formatDataFetchTimestamp } from "@/lib/data-fetch-view"
@@ -25,6 +25,13 @@ import { ZaimOperationsGuide } from "./zaim-operations-guide"
 
 /** アコーディオンの中に入れる既存のカードは、外枠を二重にしない */
 const FLAT_CARD = "[&_[data-slot=card]]:border-0 [&_[data-slot=card]]:shadow-none [&_[data-slot=card]]:bg-transparent"
+
+/** ボタンから寄せるセクション。固定ヘッダーに見出しが隠れないようにする */
+const SCROLL_TARGET = "scroll-mt-20"
+
+type SourceKey = "ZAIM" | "MONEYFORWARD"
+
+const SOURCE_NAMES: Record<SourceKey, string> = { ZAIM: "Zaim", MONEYFORWARD: "ME" }
 
 /** 見出し行に出す、直近の実行の1行要約 */
 function runSummary(run: DataFetchRunDetail): React.ReactNode {
@@ -59,7 +66,8 @@ export function DataFetchContent({
 }) {
     const router = useRouter()
     const [isRefreshing, startTransition] = React.useTransition()
-    const [isSyncing, setIsSyncing] = React.useState(false)
+    // 取り込み中の取得元。家計簿の取り込みは同時に1つしか動かせないため、片方の実行中はもう片方も押せなくする
+    const [syncing, setSyncing] = React.useState<SourceKey | null>(null)
     const [isSettingsOpen, setIsSettingsOpen] = React.useState(false)
     const [isRecurringOpen, setIsRecurringOpen] = React.useState(false)
     // カードの内訳から「見送った項目を見る」で開くため、Zaimの明細の開閉とタブは外で持つ（#1227）
@@ -69,13 +77,25 @@ export function DataFetchContent({
         if (openSection === "zaim-run") setIsZaimRunOpen(true)
     }, [openSection])
 
+    // MEの欄の案内から開くため、「口座の対応」の開閉も外で持つ
+    const [isMappingOpen, setIsMappingOpen] = React.useState(openSection === "zaim-mapping")
+    React.useEffect(() => {
+        if (openSection === "zaim-mapping") setIsMappingOpen(true)
+    }, [openSection])
+
+    // 開いた中身が描画されてから寄せる
+    const scrollToSection = (id: string) =>
+        requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }))
+
     const showSkippedItems = () => {
         setZaimRunTab("skipped")
         setIsZaimRunOpen(true)
-        // 開いた中身が描画されてから寄せる
-        requestAnimationFrame(() =>
-            document.getElementById("zaim-run")?.scrollIntoView({ behavior: "smooth", block: "start" })
-        )
+        scrollToSection("zaim-run")
+    }
+
+    const showAccountMapping = () => {
+        setIsMappingOpen(true)
+        scrollToSection("zaim-mapping")
     }
 
     const zaimRun = data.latestRuns.find((run) => run.job === "ZAIM_VALUATION") ?? null
@@ -86,52 +106,69 @@ export function DataFetchContent({
     const unmappedCategoryCount = ledger ? ledger.mapping.categories.filter((c) => c.resolvedCategoryId === null).length : 0
     const freshnessLabel = data.source ? describeZaimFreshness(data.source.freshness) : null
 
-    // 夜間の定期実行が落ちた日に、その場で取り込み直すための口（#340）。
-    // 評価額を保存するため、結果は件数まで出して何が起きたかを分かるようにする。
-    // 評価額と家計簿の明細は別の処理なので、片方が失敗してももう片方は取り込み、結果を分けて出す（#2102）。
-    const handleSync = async () => {
-        setIsSyncing(true)
-        try {
-            try {
-                const result = await runZaimSyncAction()
-                if (result.success) {
-                    // 結果のカードは定期実行（SCHEDULED）だけを拾うため、押しても変わらない。
-                    // 「失敗した」と読めてしまうので、件数と結果の在り処をここで必ず伝える。
-                    toast.success(`投資資産の評価額を取り込みました（${result.recordDayKey}ぶん）`, {
-                        description: `反映 ${result.updated}件、見送り ${result.skipped}件、未対応 ${result.unmatched}件。内訳は「実行履歴」にあります。`,
-                    })
-                    // 片方の取得元だけ失敗した場合
-                    for (const error of result.errors) toast.error(error)
-                } else {
-                    toast.error("投資資産の評価額を取り込めませんでした", { description: result.error })
-                }
-            } catch (error) {
-                console.error("Zaim valuation sync failed:", error)
-                toast.error("投資資産の評価額を取り込めませんでした")
-            }
+    const moneyForward = data.moneyForward
+    const usesMoneyForward = moneyForward !== null && (moneyForward.usedByAssets || moneyForward.usedByLedger)
 
-            // 取り込み開始日を決めるまで、家計簿の明細は取り込めない
-            if (ledger?.sync.startDate) {
-                try {
-                    const result = await runLedgerSyncAction()
-                    if (result.success) {
-                        toast.success("家計簿の明細を取り込みました", { description: result.message })
-                    } else {
-                        toast.error("家計簿の明細を取り込めませんでした", { description: result.error })
-                    }
-                } catch (error) {
-                    console.error("Ledger sync failed:", error)
-                    toast.error("家計簿の明細を取り込めませんでした")
-                }
+    const syncValuations = async (source: SourceKey) => {
+        const name = SOURCE_NAMES[source]
+        const failed = `${name}から投資資産の評価額を取り込めませんでした`
+        try {
+            const result = await runZaimSyncAction(source)
+            if (!result.success) {
+                toast.error(failed, { description: result.error })
+                return
+            }
+            // 結果のカードは定期実行（SCHEDULED）だけを拾うため、押しても変わらない。
+            // 「失敗した」と読めてしまうので、件数と結果の在り処をここで必ず伝える。
+            const counts = [
+                `反映 ${result.updated}件`,
+                `見送り ${result.skipped}件`,
+                ...(result.unmatched === null ? [] : [`未対応 ${result.unmatched}件`]),
+            ].join("、")
+            toast.success(`${name}から投資資産の評価額を取り込みました（${result.recordDayKey}ぶん）`, {
+                description: `${counts}。内訳は「実行履歴」にあります。`,
+            })
+        } catch (error) {
+            console.error(`${name} valuation sync failed:`, error)
+            toast.error(failed)
+        }
+    }
+
+    const syncLedger = async (source: SourceKey) => {
+        const name = SOURCE_NAMES[source]
+        const failed = `${name}から家計簿の明細を取り込めませんでした`
+        try {
+            const result = await (source === "ZAIM" ? runZaimLedgerSyncAction() : runMfLedgerSyncAction())
+            if (!result.success) toast.error(failed, { description: result.error })
+            else if (result.skipped) toast.warning(`${name}の家計簿の明細は取り込みを見送りました`, { description: result.message })
+            else toast.success(`${name}から家計簿の明細を取り込みました`, { description: result.message })
+        } catch (error) {
+            console.error(`${name} ledger sync failed:`, error)
+            toast.error(failed)
+        }
+    }
+
+    // 夜間の定期実行が落ちた日に、その場で取り込み直すための口（#340）。押した取得元だけを取り込む。
+    // 評価額と家計簿の明細は別の処理なので、片方が失敗してももう片方は取り込み、結果を分けて出す（#2102）。
+    const handleSync = async (source: SourceKey) => {
+        setSyncing(source)
+        try {
+            if (source === "ZAIM") {
+                await syncValuations(source)
+                // 取り込み開始日を決めるまで、Zaimの明細は取り込めない
+                if (ledger?.sync.startDate) await syncLedger(source)
+            } else {
+                if (moneyForward?.usedByAssets) await syncValuations(source)
+                if (moneyForward?.usedByLedger) await syncLedger(source)
             }
             router.refresh()
         } finally {
-            setIsSyncing(false)
+            setSyncing(null)
         }
     }
 
     // 画面名はヘッダーの `PageTitle` が出すため、ここでは繰り返さない。
-    // 何のための操作かで「Zaimの取得（共通）」「投資資産」「家計簿」「積立」「記録」に分け、ボタンや設定はその見出しの下に置く。
+    // 取得は取得元ごと（「Zaim」「マネーフォワード ME」）、設定は用途ごと（「投資資産」「家計簿」「積立」「記録」）に分け、ボタンや設定はその見出しの下に置く。
     return (
         <div className="flex flex-col gap-6 px-1 py-2 md:px-2 md:py-4">
             <div className="-mb-4 flex justify-end">
@@ -160,45 +197,35 @@ export function DataFetchContent({
             />
 
             {(data.canUseZaim || zaimRun) && (
-                <Group title="Zaimの取得" description="投資資産の評価額と家計簿の明細を、毎日自動で取り込みます">
-                    {data.canUseZaim && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                            {/* 巡回はAIDEが日次で行うため、押した瞬間の値ではない。いつの値かを常に出す。 */}
-                            {freshnessLabel && (
-                                <span
-                                    className={
-                                        freshnessLabel.warn
-                                            ? "text-xs text-amber-600 dark:text-amber-500"
-                                            : "text-xs text-muted-foreground"
-                                    }
-                                >
-                                    {freshnessLabel.label.replace(/^Zaim取得:/, "Zaimの最新の値:")}
-                                </span>
-                            )}
-                            <Button size="sm" className="ml-auto" disabled={isSyncing} onClick={handleSync}>
-                                {isSyncing ? (
-                                    <Loader2 className="size-4 animate-spin" />
-                                ) : (
-                                    <DownloadCloud className="size-4" />
-                                )}
-                                {isSyncing ? "取り込み中..." : "今すぐ取り込む"}
-                            </Button>
-                        </div>
+                <Group
+                    title="Zaim"
+                    description="投資資産の評価額と家計簿の明細を、毎日自動で取り込みます"
+                    action={
+                        data.canUseZaim && (
+                            <SyncButton source="ZAIM" syncing={syncing} onClick={() => handleSync("ZAIM")} />
+                        )
+                    }
+                >
+                    {/* 巡回はAIDEが日次で行うため、押した瞬間の値ではない。いつの値かを常に出す。 */}
+                    {freshnessLabel && (
+                        <SourceStatus
+                            label={freshnessLabel.label.replace(/^Zaim取得:/, "Zaimの最新の値:")}
+                            warn={freshnessLabel.warn}
+                        />
                     )}
+                    {data.sourceError && <SourceStatus label={data.sourceError} warn />}
+                    <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
                     <AccordionSection
                         id="zaim-run"
                         title="最新のZaim自動取得の明細"
                         summary={zaimRun ? runSummary(zaimRun) : "まだ実行されていません"}
                         open={isZaimRunOpen}
                         onOpenChange={setIsZaimRunOpen}
+                        className={SCROLL_TARGET}
                     >
-                        {/* ここが拾うのは毎晩の定期実行だけ。「今すぐ取り込む」を押しても
+                        {/* ここが拾うのは定期実行だけ。「Zaimを取り込む」を押しても
                             この欄は変わらないため、失敗したと読まれないよう明記する。 */}
-                        {data.canUseZaim && (
-                            <p className="mb-2 text-xs text-muted-foreground">
-                                毎晩の定期実行の結果です。手動の取り込みは「実行履歴」にあります
-                            </p>
-                        )}
+                        {data.canUseZaim && <ScheduledOnlyNote />}
                         <ZaimRunDetail
                             run={zaimRun}
                             tab={zaimRunTab}
@@ -222,44 +249,75 @@ export function DataFetchContent({
                 </Group>
             )}
 
-            {(data.canUseZaim || zaimRun) && (
-                <Group title="投資資産" description="取得元の金額を毎晩、投資資産の評価額に記録します">
-                    <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
-                    {data.canUseZaim && (
-                        <SettingRow
-                            icon={Settings}
-                            title="対応付け設定"
-                            summary="取得元（Zaim・ME）と名前"
-                            onClick={() => setIsSettingsOpen(true)}
-                        />
+            {(moneyForward || moneyForwardRun) && (
+                <Group
+                    title="マネーフォワード ME"
+                    description="取得元をMEにした投資資産と口座だけを、毎日自動で取り込みます"
+                    action={
+                        moneyForward && (
+                            <SyncButton
+                                source="MONEYFORWARD"
+                                syncing={syncing}
+                                disabled={!usesMoneyForward}
+                                onClick={() => handleSync("MONEYFORWARD")}
+                            />
+                        )
+                    }
+                >
+                    {moneyForward && <SourceStatus label={moneyForward.label} warn={moneyForward.warn} />}
+                    {moneyForward?.warning && <SourceStatus label={moneyForward.warning} warn />}
+                    {moneyForward && !usesMoneyForward && (
+                        <div className="flex flex-col gap-2.5 rounded-xl border border-dashed px-3.5 py-3">
+                            <p className="text-sm">
+                                まだMEから取り込む資産・口座がありません。取得元をMEに変えると、ここから取り込めます。
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                                <Button variant="outline" size="sm" onClick={() => setIsSettingsOpen(true)}>
+                                    投資資産の取得元を選ぶ
+                                </Button>
+                                {ledger && (
+                                    <Button variant="outline" size="sm" onClick={showAccountMapping}>
+                                        家計簿の口座の取り込み元を選ぶ
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                    {(moneyForward?.usedByAssets || moneyForwardRun) && (
+                        <>
+                            <RunSummaryCard job="MF_VALUATION" run={moneyForwardRun} />
+                            <AccordionSection
+                                id="mf-run"
+                                title="最新のME自動取得の明細"
+                                summary={moneyForwardRun ? runSummary(moneyForwardRun) : "まだ実行されていません"}
+                                defaultOpen={openSection === "mf-run"}
+                            >
+                                {moneyForward && <ScheduledOnlyNote />}
+                                <ZaimRunDetail
+                                    run={moneyForwardRun}
+                                    sourceName="ME"
+                                    source={null}
+                                    sourceError={null}
+                                />
+                            </AccordionSection>
+                        </>
                     )}
                 </Group>
             )}
 
-            {(data.moneyForward || moneyForwardRun) && (
-                <Group title="マネーフォワード MEの取得" description="取得元をMEにした投資資産の評価額を取り込みます">
-                    {data.moneyForward && (
-                        <div className="space-y-1 px-0.5 text-xs">
-                            <p className="text-muted-foreground">{data.moneyForward.label}</p>
-                            {data.moneyForward.warning && (
-                                <p className="text-amber-600 dark:text-amber-500">{data.moneyForward.warning}</p>
-                            )}
-                        </div>
-                    )}
-                    <RunSummaryCard job="MF_VALUATION" run={moneyForwardRun} />
-                    <AccordionSection id="mf-run" title="最新のME自動取得の明細" defaultOpen={openSection === "mf-run"}>
-                        <ZaimRunDetail
-                            run={moneyForwardRun}
-                            sourceName="ME"
-                            source={null}
-                            sourceError={null}
-                        />
-                    </AccordionSection>
+            {data.canUseZaim && (
+                <Group title="投資資産" description="資産ごとに、評価額をZaimとMEのどちらから取るかを決めます">
+                    <SettingRow
+                        icon={Settings}
+                        title="対応付け設定"
+                        summary="取得元（Zaim・ME）と名前"
+                        onClick={() => setIsSettingsOpen(true)}
+                    />
                 </Group>
             )}
 
             {ledger && (
-                <Group title="家計簿の明細" description="Zaimの入出金を家計簿へ取り込みます">
+                <Group title="家計簿の明細" description="ZaimとMEの入出金を、家計簿のどの口座・カテゴリに入れるかを決めます">
                     <AccordionSection
                         id="zaim-sync"
                         title="明細の取り込み"
@@ -291,8 +349,9 @@ export function DataFetchContent({
                                 </span>
                             ) : null
                         }
-                        defaultOpen={openSection === "zaim-mapping"}
-                        className={FLAT_CARD}
+                        open={isMappingOpen}
+                        onOpenChange={setIsMappingOpen}
+                        className={`${FLAT_CARD} ${SCROLL_TARGET}`}
                     >
                         <AccountMappingSettings mapping={ledger.mapping} accounts={ledger.accounts} onChanged={() => router.refresh()} />
                     </AccordionSection>
@@ -366,15 +425,64 @@ export function DataFetchContent({
 }
 
 /** 用途ごとのまとまり。見出しと説明の下に、その用途の操作と設定を並べる */
-function Group({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
+function Group({
+    title,
+    description,
+    action,
+    children,
+}: {
+    title: string
+    description: string
+    /** 見出しの右に置く操作 */
+    action?: React.ReactNode
+    children: React.ReactNode
+}) {
     return (
         <section className="flex flex-col gap-2">
-            <div className="px-0.5">
-                <h2 className="text-base font-semibold">{title}</h2>
-                <p className="text-xs text-muted-foreground">{description}</p>
+            <div className="flex items-start justify-between gap-3 px-0.5">
+                <div className="min-w-0">
+                    <h2 className="text-base font-semibold">{title}</h2>
+                    <p className="text-xs text-muted-foreground">{description}</p>
+                </div>
+                {action}
             </div>
             {children}
         </section>
+    )
+}
+
+/** 取得元1つぶんの取り込みボタン。もう片方の実行中も押せない */
+function SyncButton({
+    source,
+    syncing,
+    disabled = false,
+    onClick,
+}: {
+    source: SourceKey
+    syncing: SourceKey | null
+    disabled?: boolean
+    onClick: () => void
+}) {
+    const isSyncing = syncing === source
+    return (
+        <Button size="sm" className="shrink-0" disabled={disabled || syncing !== null} onClick={onClick}>
+            {isSyncing ? <Loader2 className="size-4 animate-spin" /> : <DownloadCloud className="size-4" />}
+            {isSyncing ? "取り込み中..." : `${SOURCE_NAMES[source]}を取り込む`}
+        </Button>
+    )
+}
+
+function SourceStatus({ label, warn }: { label: string; warn: boolean }) {
+    return (
+        <p className={`px-0.5 text-xs ${warn ? "text-amber-600 dark:text-amber-500" : "text-muted-foreground"}`}>{label}</p>
+    )
+}
+
+function ScheduledOnlyNote() {
+    return (
+        <p className="mb-2 text-xs text-muted-foreground">
+            自動取得の結果です。手動の取り込みは「実行履歴」にあります
+        </p>
     )
 }
 

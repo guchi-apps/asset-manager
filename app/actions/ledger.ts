@@ -1157,8 +1157,8 @@ type LedgerSyncCoreResult =
     | { success: true; message: string; status: string; added: number; updated: number; fetchedAt: string | null }
     | { success: false; error: string }
 
-/** 「今すぐ取り込む」と「最新を取得」の共通の実体。Zaimの明細を読むので、Zaim連携を許可した利用者だけが使える（`lib/zaim-access.ts`） */
-async function runLedgerSyncCore(): Promise<LedgerSyncCoreResult> {
+/** 「最初の取り込みをする」と「最新を取得」の共通の実体（Zaim → MEの順に両方を取り込む）。Zaimの明細を読むので、Zaim連携を許可した利用者だけが使える（`lib/zaim-access.ts`） */
+async function runLedgerSyncCore(options: { includeMf: boolean } = { includeMf: true }): Promise<LedgerSyncCoreResult> {
     try {
         const user = await getCurrentUser()
         if (!user) return { success: false, error: "ログインが必要です" }
@@ -1171,7 +1171,7 @@ async function runLedgerSyncCore(): Promise<LedgerSyncCoreResult> {
         let mf: Awaited<ReturnType<typeof syncMfLedger>> = null
         let mfError: string | null = null
         try {
-            mf = await syncMfLedger(user.id, { trigger: "MANUAL" })
+            if (options.includeMf) mf = await syncMfLedger(user.id, { trigger: "MANUAL" })
         } catch (error) {
             console.error("[ledger:runLedgerSync] MEの取り込みに失敗しました", error)
             mfError = error instanceof Error ? error.message : "理由不明"
@@ -1201,10 +1201,39 @@ async function runLedgerSyncCore(): Promise<LedgerSyncCoreResult> {
     }
 }
 
-/** 画面の「今すぐ取り込む」 */
-export async function runLedgerSyncAction(): Promise<{ success: true; message: string } | { success: false; error: string }> {
+export type LedgerSourceSyncResult =
+    /** `skipped` は、取り込み元の明細が古いなどで何も取り込まなかったとき */
+    { success: true; message: string; skipped: boolean } | { success: false; error: string }
+
+/** 「明細の取り込み」の「最初の取り込みをする」。Zaim・MEの両方を取り込む */
+export async function runLedgerSyncAction(): Promise<LedgerSourceSyncResult> {
     const result = await runLedgerSyncCore()
-    return result.success ? { success: true, message: result.message } : result
+    return result.success ? { success: true, message: result.message, skipped: result.status === "SKIPPED" } : result
+}
+
+/** データ取得画面の「Zaimを取り込む」の家計簿ぶん。MEは取り込まない */
+export async function runZaimLedgerSyncAction(): Promise<LedgerSourceSyncResult> {
+    const result = await runLedgerSyncCore({ includeMf: false })
+    return result.success ? { success: true, message: result.message, skipped: result.status === "SKIPPED" } : result
+}
+
+/** データ取得画面の「MEを取り込む」の家計簿ぶん。Zaimとスマートレシート・Amazonは取り込まない */
+export async function runMfLedgerSyncAction(): Promise<LedgerSourceSyncResult> {
+    try {
+        const user = await getCurrentUser()
+        if (!user) return { success: false, error: "ログインが必要です" }
+        if (!isZaimAllowedEmail(user.email)) return { success: false, error: "MEからの取り込みは管理者のアカウントでのみ利用できます" }
+        const result = await syncMfLedger(user.id, { trigger: "MANUAL" })
+        if (!result) return { success: false, error: "MEを取り込み元にした口座がありません" }
+        revalidatePath(LEDGER_PATH)
+        revalidatePath(DATA_FETCH_PATH)
+        revalidatePath(ZAIM_REVIEW_PATH)
+        if (result.status === "FAILED") return { success: false, error: result.message }
+        return { success: true, message: result.message, skipped: result.status === "SKIPPED" }
+    } catch (error) {
+        console.error("[ledger:runMfLedgerSync]", error)
+        return { success: false, error: error instanceof Error ? error.message : "取り込みに失敗しました" }
+    }
 }
 
 /** Zaim新着の確認画面の「最新を取得」（#1468）。件数・AIDEの巡回時刻も返す */

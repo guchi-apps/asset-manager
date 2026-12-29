@@ -1,6 +1,6 @@
 /**
  * AIDE から Zaim の明細を読み、家計簿へ反映する（Issue #817）。
- * 定期実行（`scripts/ledger-sync.ts`）と、画面の「今すぐ取り込む」の両方から呼ぶ。
+ * 定期実行（`scripts/ledger-sync.ts`）と、画面の「Zaimを取り込む」の両方から呼ぶ。
  */
 import { describeZaimAideError, requestAideConditional, ZaimAideError } from "@/lib/zaim-aide"
 import { AIDE_MONEY_TRANSACTIONS_PATH, type AideMoneyPayload } from "@/lib/zaim-aide-money"
@@ -30,7 +30,7 @@ export async function syncZaimLedger(
     let payload: unknown
     let etag: string | null = null
     try {
-        // 前回のETagを送るのは定期実行だけ。「今すぐ取り込む」は人が結果を見たいので常に全件を取る
+        // 前回のETagを送るのは定期実行だけ。「Zaimを取り込む」は人が結果を見たいので常に全件を取る
         const ifNoneMatch = options.useEtag ? await loadUsableLedgerEtag(userId, now) : null
         let response = await requestAideConditional(AIDE_MONEY_TRANSACTIONS_PATH, ifNoneMatch)
         if (response.notModified && response.stale) {
