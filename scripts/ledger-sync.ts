@@ -3,6 +3,7 @@ import { findZaimSyncUser } from "../lib/zaim-sync"
 import { isZaimAideConfigured } from "../lib/zaim-aide"
 import { postDiscordAlert } from "../lib/discord-alert"
 import { syncZaimLedger } from "../lib/ledger-sources/zaim/fetch"
+import { syncMfLedger } from "../lib/ledger-sources/mf/fetch"
 import { saveLedgerEtag } from "../lib/ledger-sources/etag"
 import { classifyUnclassifiedWithAi } from "../lib/ledger-ai-classify-service"
 import { describeLinkedReceiptSync, syncLinkedReceipts } from "../lib/linked-receipt-sync"
@@ -42,6 +43,19 @@ async function main() {
     // 前回成功したときのETagを送り、AIDEの巡回が変わっていなければ家計簿の取り込みは見送る（#1098）
     const result = await syncZaimLedger(user.id, { useEtag: true })
     console.log(`[${result.status}] ${result.message}`)
+    // MEの明細はZaimのあとに取り込む（同じ振替はZaim側を残すため。#2130）。どちらかの失敗でもう一方は止めない
+    try {
+        const mf = await syncMfLedger(user.id)
+        if (mf) console.log(`[ME ${mf.status}] ${mf.message}`)
+        if (mf?.status === "FAILED") {
+            await postDiscordAlert("⚠️ 家計簿の明細（マネーフォワード ME）の取り込みに失敗しました", [mf.message])
+            process.exitCode = 1
+        }
+    } catch (error) {
+        console.error("MEの明細の取り込みに失敗しました", error)
+        await postDiscordAlert("⚠️ 家計簿の明細（マネーフォワード ME）の取り込みで予期しないエラーが起きました", [])
+        process.exitCode = 1
+    }
     if (result.status === "FAILED") {
         await postDiscordAlert("⚠️ 家計簿の明細の取り込みに失敗しました", [result.message])
         process.exitCode = 1

@@ -20,6 +20,7 @@ import { getCalendarDayKey } from "@/lib/valuation-day"
 import { toDayKey } from "@/lib/subscription-billing"
 import { jstTimeOf } from "@/lib/date-field"
 import { loadMappingResolver, type MappingResolver } from "@/lib/ledger-sources/mapping-service"
+import { repointDuplicates } from "@/lib/ledger-sources/duplicate-service"
 import { buildLineDrafts, readEditedFields } from "@/lib/ledger-sources/sync-plan"
 import type { SourceRecordInput } from "@/lib/ledger-sources/types"
 import {
@@ -1397,6 +1398,7 @@ export async function resolveMatchPending(userId: string, entryId: number, choic
             },
         })
         await tx.ledgerSourceRecord.updateMany({ where: { userId, entryId: statement.id }, data: { entryId: pending.id } })
+        await repointDuplicates(tx, userId, statement.id, pending.id)
         // 付いているレシート・メールは確定した取引へまとめ、口座をカード明細の口座に揃える
         await tx.receiptImport.updateMany({
             where: { userId, ledgerEntryId: { in: [statement.id, pending.id] } },
@@ -1469,6 +1471,7 @@ async function mergeStatementIntoManual(
         if (count !== 1) throw new Error("選んだ取引が別の操作で変わりました。画面を開き直してください")
         if (mode === "same") {
             await tx.ledgerSourceRecord.updateMany({ where: { userId, entryId: statement.id }, data: { entryId: manual.id } })
+            await repointDuplicates(tx, userId, statement.id, manual.id)
             await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: statement.id }, data: { ledgerEntryId: manual.id } })
             await tx.ledgerAdvance.updateMany({ where: { userId, entryId: statement.id }, data: { entryId: manual.id } })
             await movePointEarnings(tx, userId, statement.id, manual.id)
@@ -2359,6 +2362,7 @@ export async function attachToStatement(userId: string, entryId: number, ref: St
         // 反映待ちに付いていたレシート・メール・取り込みの記録・立て替え（#880）は、残るカード明細へ移す
         await tx.receiptImport.updateMany({ where: { userId, ledgerEntryId: pending.id }, data: { ledgerEntryId: entryId, ledgerAccountId: current.fromAccountId } })
         await tx.ledgerSourceRecord.updateMany({ where: { userId, entryId: pending.id }, data: { entryId } })
+        await repointDuplicates(tx, userId, pending.id, entryId)
         await tx.ledgerAdvance.updateMany({ where: { userId, entryId: pending.id }, data: { entryId } })
         // 反映待ちで入れたポイント還元（#1583）も、残るカード明細へ移す
         await movePointEarnings(tx, userId, pending.id, entryId)

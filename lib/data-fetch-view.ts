@@ -14,7 +14,7 @@ import { getCalendarDayKey, JST_TIMEZONE } from "./valuation-day"
  * `INDEX_VALUE`（指数の取得）は廃止したが（#1770）、過去の記録が残るためPrisma側の値は消していない。
  * 読み出し側（`lib/data-fetch-log.ts`）で除く。
  */
-export type DataFetchJobKey = "ZAIM_VALUATION" | "MF_VALUATION" | "RECURRING_DEPOSIT" | "LEDGER_TRANSACTIONS"
+export type DataFetchJobKey = "ZAIM_VALUATION" | "MF_VALUATION" | "RECURRING_DEPOSIT" | "LEDGER_TRANSACTIONS" | "MF_LEDGER_TRANSACTIONS"
 
 /** 評価額を取得するジョブ（取得元ごとに1本。#2129） */
 export function isValuationJob(job: string): boolean {
@@ -90,6 +90,8 @@ export function describeDataFetchJob(job: DataFetchJobKey): string {
             return "積立の自動登録"
         case "LEDGER_TRANSACTIONS":
             return "家計簿の明細の取り込み"
+        case "MF_LEDGER_TRANSACTIONS":
+            return "家計簿の明細の取り込み（ME）"
     }
 }
 
@@ -102,6 +104,7 @@ export function describeDataFetchSchedule(job: DataFetchJobKey): string {
         case "RECURRING_DEPOSIT":
             return "毎日 23:10"
         case "LEDGER_TRANSACTIONS":
+        case "MF_LEDGER_TRANSACTIONS":
             return "毎日 1:02・7:02・13:02・19:02・23:02"
     }
 }
@@ -116,6 +119,8 @@ export const DATA_FETCH_SCHEDULE_MINUTES: Record<DataFetchJobKey, readonly numbe
     RECURRING_DEPOSIT: [23 * 60 + 10],
     // AIDEの明細の巡回（0:30・6:30・12:30・18:30・22:30）が終わってから読む（#817）。
     LEDGER_TRANSACTIONS: [1 * 60 + 2, 7 * 60 + 2, 13 * 60 + 2, 19 * 60 + 2, 23 * 60 + 2],
+    // Zaimの取り込みと同じプロセスで続けて取り込む（`scripts/ledger-sync.ts`。#2130）
+    MF_LEDGER_TRANSACTIONS: [1 * 60 + 2, 7 * 60 + 2, 13 * 60 + 2, 19 * 60 + 2, 23 * 60 + 2],
 }
 
 /**

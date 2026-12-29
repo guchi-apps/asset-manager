@@ -70,6 +70,7 @@ import { planAccountMerge, planEntryMerge, type MergePlan } from "@/lib/ledger-a
 import { remapSplitRestoreAccount } from "@/lib/receipt-split-restore"
 import { mergeSubscriptionPaymentMethods } from "@/lib/subscription-payment-method-merge"
 import { acquireLedgerSyncLock, releaseLedgerSyncLock } from "@/lib/ledger-sources/sync-service"
+import { releaseDuplicates, repointDuplicates } from "@/lib/ledger-sources/duplicate-service"
 import {
     validateCategoryMerge,
     validateCategoryParent,
@@ -93,6 +94,9 @@ export interface LedgerAccountView {
     kind: LedgerAccountKindValue
     purpose: AccountPurpose | null
     hasStatementFeed: boolean
+    /** 明細の取り込み元（"mf"。null は Zaim）と切り替え日（#2130） */
+    importProvider: string | null
+    importSwitchDate: string | null
     /** 口座タブのグループ名（#1035）。null は未分類 */
     groupName: string | null
     openingBalance: number
@@ -422,6 +426,8 @@ function toAccountView(
         kind: a.kind,
         purpose: a.purpose,
         hasStatementFeed: a.hasStatementFeed,
+        importProvider: a.importProvider,
+        importSwitchDate: a.importSwitchDate,
         groupName: a.groupName,
         openingBalance: a.openingBalance,
         openingDate: a.openingDate,
@@ -1413,6 +1419,7 @@ export async function mergeEntriesToTransfer(userId: string, entryId: number, pa
             counterparty: null,
             payments: [],
         })
+        await repointDuplicates(tx, userId, plan.removeId, plan.keepId)
         await deleteEntryInTx(tx, userId, plan.removeId)
         // 振替は支出でなくなるので、カード特典の上書き（#1532）は持ち越さない
         await tx.ledgerEntry.updateMany({ where: { id: plan.keepId, userId }, data: { rewardOverride: null, rewardOverrideNote: null } })
@@ -1439,6 +1446,8 @@ export async function deleteEntryInTx(tx: Prisma.TransactionClient, userId: stri
     // この取引を返金元にしていた返金の紐づけを外す（#1259）
     await clearRefundLinks(tx, userId, [entryId])
     await tx.ledgerEntry.delete({ where: { id: entryId } })
+    // もう一方の取り込み元で確認待ちの明細は取り込み直す。まとめ済みの明細は作り直さない（#2130）
+    await releaseDuplicates(tx, userId, entryId, { pendingOnly: true })
     await tx.ledgerSourceRecord.updateMany({
         where: { userId, entryId },
         data: { entryId: null, ignoredAt: new Date(), state: "DISMISSED", pendingFields: Prisma.DbNull },

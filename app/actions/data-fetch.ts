@@ -28,7 +28,8 @@ import { getImportBatches, getLedgerPageData, getLedgerSyncStatus, getMappingOve
 import type { ImportBatchView } from "@/lib/ledger-sources/csv-service"
 import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service"
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
-import { pickBalanceOnlyAccountNames, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { loadMfAccountNames } from "@/lib/ledger-sources/import-source-service"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
 
 /**
@@ -131,6 +132,15 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
     let source: ZaimSourceView | null = null
     let sourceError: string | null = null
 
+    // MEの口座名は口座へ対応付けるまで取引にならないため、候補はAIDEの応答から足す（#2130）。読めなければ出さない
+    if (canUseZaim && ledger) {
+        try {
+            ledger.mapping = withMfAccountNames(ledger.mapping, await loadMfAccountNames())
+        } catch (error) {
+            console.error("MEの口座名の読み出しに失敗しました", error)
+        }
+    }
+
     // 取得元の中身はAIDEのログイン状態に紐づくため、Zaim操作を許可したユーザーにだけ見せる。
     if (canUseZaim) {
         try {
@@ -183,6 +193,33 @@ async function loadMoneyForwardState(): Promise<NonNullable<DataFetchPageData["m
                     : "取得元から受け取れませんでした",
         }
     }
+}
+
+/** 口座名の対応に、MEの明細・残高に出てくる口座名と明細の件数を足す（#2130） */
+function withMfAccountNames(mapping: MappingOverview, names: ReadonlyMap<string, number>): MappingOverview {
+    const rest = new Map(names)
+    const accounts = mapping.accounts.map((a) => {
+        if (a.provider !== MF_PROVIDER || !rest.has(a.externalName)) return a
+        const sourceCount = rest.get(a.externalName)
+        rest.delete(a.externalName)
+        return { ...a, sourceCount }
+    })
+    for (const [externalName, sourceCount] of rest) {
+        accounts.push({
+            provider: MF_PROVIDER,
+            externalName,
+            sourceCount,
+            entryCount: 0,
+            target: null,
+            accountId: null,
+            retired: false,
+            zaimHidden: false,
+            lastEntryDate: null,
+            balanceOnly: false,
+            balanceAmount: null,
+        })
+    }
+    return { ...mapping, accounts }
 }
 
 /**

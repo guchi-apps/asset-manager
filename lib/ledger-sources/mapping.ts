@@ -7,6 +7,20 @@
 import type { LedgerAccountKindValue } from "@/lib/ledger-input"
 
 export const ZAIM_PROVIDER = "zaim"
+/** マネーフォワード ME（Issue #2130） */
+export const MF_PROVIDER = "mf"
+/** 明細を取り込む取り込み元。画面はこの順に並べる */
+export const LEDGER_PROVIDERS = [ZAIM_PROVIDER, MF_PROVIDER] as const
+export type LedgerProvider = (typeof LEDGER_PROVIDERS)[number]
+
+export function isLedgerProvider(value: unknown): value is LedgerProvider {
+    return typeof value === "string" && (LEDGER_PROVIDERS as readonly string[]).includes(value)
+}
+
+/** 画面に出す取り込み元の名前 */
+export function providerLabel(provider: string | null | undefined): string {
+    return provider === MF_PROVIDER ? "ME" : "Zaim"
+}
 
 /** 「Zaimで非表示」の口座名か。取り込み元がZaimのときだけ、無効にした口座名の集合と照らす（#927） */
 export function isZaimHiddenName(provider: string, name: string, hiddenNames: ReadonlySet<string>): boolean {
