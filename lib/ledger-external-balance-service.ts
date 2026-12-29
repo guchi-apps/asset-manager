@@ -104,9 +104,12 @@ async function loadMfBalances(
         return result
     }
     const isDebt = (a: { kind: string; purpose: string | null }) => a.kind === "CARD" || a.purpose === "CREDIT_CARD" || a.purpose === "DEBT"
+    const rowOnlyAccountIds = new Set(targets.filter((a) => a.kind === "SECURITIES").map((a) => a.id))
+    const deposits = pickMfBalanceSources(balances.deposits, balances.depositRows, mappings, { otherRows: balances.liabilityRows, rowOnlyAccountIds })
+    const liabilities = pickMfBalanceSources(balances.liabilities, balances.liabilityRows, mappings, { otherRows: balances.depositRows, rowOnlyAccountIds })
     for (const [list, source] of [
-        [targets.filter((a) => !isDebt(a)), pickMfBalanceSources(balances.deposits, balances.depositRows, mappings)],
-        [targets.filter(isDebt), pickMfBalanceSources(balances.liabilities, balances.liabilityRows, mappings)],
+        [targets.filter((a) => !isDebt(a)), deposits],
+        [targets.filter(isDebt), liabilities],
     ] as const) {
         for (const [id, balance] of matchExternalBalances(list, mappings, source)) result.set(id, { ...balance, provider: MF_PROVIDER })
     }

@@ -128,6 +128,28 @@ export function splitChanges(changed: readonly EntryField[], edited: readonly st
     }
 }
 
+/**
+ * 19桁の明細idを数値で丸めて保存した記録（v9.38.0のME。#2146）を、文字列で届いた本来のidへ付け替える組を選ぶ。
+ * 丸めた値と同じidの記録があり、日付と金額が同じときだけ。その値自体が今回の応答にあれば、本物のidなので触らない。
+ * `records` は記録が見つからなかった明細だけを渡す
+ */
+export function pickRoundedIdRekeys(
+    records: readonly Pick<SourceRecordInput, "externalId" | "date" | "amount">[],
+    rows: readonly { id: number; externalId: string; date: string; amount: number }[],
+    seen: ReadonlySet<string>
+): { id: number; externalId: string }[] {
+    const rowById = new Map(rows.filter((row) => !seen.has(row.externalId)).map((row) => [row.externalId, row]))
+    const result: { id: number; externalId: string }[] = []
+    for (const record of records) {
+        const rounded = String(Number(record.externalId))
+        const row = rowById.get(rounded)
+        if (rounded === record.externalId || !row || row.date !== record.date || row.amount !== record.amount) continue
+        rowById.delete(rounded)
+        result.push({ id: row.id, externalId: record.externalId })
+    }
+    return result
+}
+
 /** 全日を読めた暦月に入っている日付か */
 export function isCoveredDate(date: string, coveredMonths: readonly string[]): boolean {
     return coveredMonths.includes(date.slice(0, 4) + date.slice(5, 7))

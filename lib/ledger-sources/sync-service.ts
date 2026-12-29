@@ -32,6 +32,7 @@ import {
     keepMergedSide,
     pickAccountDetailNames,
     pickEntryUpdate,
+    pickRoundedIdRekeys,
     readEditedFields,
     pickLateArrivals,
     pickMergedIntoTransfer,
@@ -292,6 +293,28 @@ export async function syncSourceSnapshot(
     }
 }
 
+/** 丸めて保存したidの記録を本来のidへ付け替え、記録済みの明細として扱う（#2146） */
+async function rekeyRoundedIds<T extends { id: number; externalId: string; date: string; amount: number }>(
+    userId: string,
+    records: readonly SourceRecordInput[],
+    existingById: Map<string, T>,
+    existingRows: T[]
+): Promise<void> {
+    const unknown = records.filter((r) => !existingById.has(r.externalId))
+    const rounded = [...new Set(unknown.flatMap((r) => (String(Number(r.externalId)) !== r.externalId ? [String(Number(r.externalId))] : [])))]
+    if (rounded.length === 0) return
+    const rows = (await prisma.ledgerSourceRecord.findMany({
+        where: { userId, provider: MF_PROVIDER, externalId: { in: rounded } },
+    })) as unknown as T[]
+    const seen = new Set(records.map((r) => r.externalId))
+    for (const { id, externalId } of pickRoundedIdRekeys(unknown, rows, seen)) {
+        await prisma.ledgerSourceRecord.update({ where: { id }, data: { externalId } })
+        const row = { ...(rows.find((r) => r.id === id) as T), externalId }
+        existingRows.push(row)
+        existingById.set(externalId, row)
+    }
+}
+
 /** 取り込み中の印を取らずに反映する本体。印の外から呼ぶのは検証用だけ（同時実行時の一意制約の防波堤を確かめるため） */
 export async function syncSourceSnapshotLocked(
     userId: string,
@@ -352,6 +375,7 @@ export async function syncSourceSnapshotLocked(
         where: { userId, provider, externalId: { in: snapshot.records.map((r) => r.externalId) } },
     })
     const existingById = new Map(existingRows.map((row) => [row.externalId, row]))
+    if (provider === MF_PROVIDER) await rekeyRoundedIds(userId, snapshot.records, existingById, existingRows)
     // 口座の取り込み元がもう一方の新しい明細は扱わない（記録済みの明細は今までどおり。#2130）
     const accountIdOf = (name: string) => resolver.account(name).accountId
     const incomingRecords = snapshot.records.filter((r) => {
