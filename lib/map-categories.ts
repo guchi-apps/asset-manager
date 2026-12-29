@@ -13,6 +13,8 @@ export interface CategoryWithRelations {
     valuationOrder: number | null
     isValuationTarget: boolean | null
     valuationAlias: string | null
+    valuationSource: "ZAIM" | "MONEYFORWARD"
+    moneyForwardAlias: string | null
     hidden: boolean
     parentId: number | null
     isCash: boolean | null
@@ -204,6 +206,8 @@ export function mapCategoriesFromRows(allCategories: CategoryWithRelations[]) {
         valuationOrder: cat.valuationOrder ?? 0,
         isValuationTarget: cat.isValuationTarget ?? true,
         valuationAlias: cat.valuationAlias ?? null,
+        valuationSource: cat.valuationSource ?? "ZAIM",
+        moneyForwardAlias: cat.moneyForwardAlias ?? null,
         parentId: cat.parentId,
         currentValue: cat.currentValue,
         costBasis: cat.costBasis,

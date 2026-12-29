@@ -13,6 +13,10 @@ import { prisma } from "@/lib/prisma"
 import { recordDataFetchRun, type DataFetchItemInput } from "@/lib/data-fetch-log"
 import type { DataFetchTriggerKey } from "@/lib/data-fetch-view"
 import { loadMappingResolver } from "@/lib/ledger-sources/mapping-service"
+import { decideCrossSource } from "@/lib/ledger-sources/cross-source"
+import { loadCrossSourceCandidates, mergeStatementIntoEntry, releaseDuplicates, type IncomingStatement } from "@/lib/ledger-sources/duplicate-service"
+import { MF_PROVIDER, providerLabel } from "@/lib/ledger-sources/mapping"
+import { acceptsRecord, earliestMfSwitchDate, usesCrossSource, type AccountImportSetting } from "@/lib/ledger-sources/routing"
 import { decideStatement, findStatementMatches } from "@/lib/ledger-receipt-service"
 import type { SourceRecordInput, SourceSnapshot } from "@/lib/ledger-sources/types"
 import {
@@ -53,6 +57,12 @@ export interface LedgerSyncCounts {
     mergedIntoTransfer: number
     /** 反映待ちの取引（レシート・メール）と同じ支払いかもしれず、人の確認を待つ「照合待ち」にした件数（#818・#859） */
     held: number
+    /** 口座の取り込み元がもう一方のため取り込まなかった件数（#2130） */
+    otherSource: number
+    /** もう一方の取り込み元と同じとみなして1件にまとめた件数（#2130） */
+    duplicates: number
+    /** もう一方の取り込み元と同じかもしれず、人の確認を待つ件数（#2130） */
+    duplicateHeld: number
 }
 
 export interface LedgerSyncResult extends LedgerSyncCounts {
@@ -73,6 +83,9 @@ export const emptyCounts = (): LedgerSyncCounts => ({
     noId: 0,
     held: 0,
     mergedIntoTransfer: 0,
+    otherSource: 0,
+    duplicates: 0,
+    duplicateHeld: 0,
 })
 
 function lineCreates(lines: LineDraft[]) {
@@ -87,6 +100,9 @@ function summarize(counts: LedgerSyncCounts): string {
     if (counts.restored > 0) parts.push(`再び見つかった ${counts.restored}件`)
     if (counts.lateArrival > 0) parts.push(`うち取り込み開始日より前に遅れて届いた明細 ${counts.lateArrival}件`)
     if (counts.held > 0) parts.push(`紐付け待ち ${counts.held}件`)
+    if (counts.duplicates > 0) parts.push(`ZaimとMEで同じものをまとめた ${counts.duplicates}件`)
+    if (counts.duplicateHeld > 0) parts.push(`ZaimとMEで同じか確認待ち ${counts.duplicateHeld}件`)
+    if (counts.otherSource > 0) parts.push(`取り込み元が別の口座 ${counts.otherSource}件`)
     if (counts.infoSource > 0) parts.push(`取引にしない（情報源・振替の受け側） ${counts.infoSource}件`)
     if (counts.noId > 0) parts.push(`idが無く取り込めない ${counts.noId}件`)
     return parts.join("・")
@@ -140,7 +156,7 @@ async function createEntryFromRecord(
  * 手入力した収入・支出・振替（#2077）と同じかもしれなければ、候補が1件でも「照合待ち」で作り、人が確かめるまで集計に入れない。
  * 確かめるのは「Zaimの確認」の紐付け候補（`/ledger/zaim-review`。`resolveMatchPending`。#1480）。
  */
-async function placeNewStatement(
+export async function placeNewStatement(
     db: Db,
     userId: string,
     provider: string,
@@ -164,6 +180,58 @@ async function placeNewStatement(
  * 取り込み元のスナップショットを家計簿へ反映する。記録（`DataFetchRun`）も残す。
  * `startDate` より前の明細は CSV から移行する前提なので取り込まない。
  */
+type PlacedStatement = { entryId: number | null; outcome: "created" | "merged" | "held" }
+
+/** 明細の取り込みの実行記録のジョブ。MEは「直近の実行」などがZaimと混ざらないよう分ける */
+function jobOf(provider: string) {
+    return provider === MF_PROVIDER ? ("MF_LEDGER_TRANSACTIONS" as const) : ("LEDGER_TRANSACTIONS" as const)
+}
+
+/**
+ * 新しい明細の行き先を決める。もう一方の取り込み元に同じ支払い・振替があればまとめ、決め手が無ければ
+ * 取引を作らず確認待ちにする（#2130）。それ以外は `placeNewStatement`。`crossSource` はMEを使う口座かMEの記録があるときだけ真。
+ */
+async function placeStatement(
+    db: Db,
+    userId: string,
+    provider: string,
+    record: SourceRecordInput,
+    resolver: Awaited<ReturnType<typeof loadMappingResolver>>,
+    counts: LedgerSyncCounts,
+    recordId: number,
+    options: { crossSource: boolean; now: Date }
+): Promise<PlacedStatement> {
+    if (options.crossSource) {
+        const draft = buildEntryDraft(record, resolver)
+        const incoming: IncomingStatement = {
+            provider,
+            kind: draft.kind,
+            date: draft.date,
+            amount: draft.amount,
+            fromAccountId: draft.fromAccountId,
+            toAccountId: draft.toAccountId,
+            sourceFromName: draft.sourceFromName,
+            sourceToName: draft.sourceToName,
+        }
+        const decision = decideCrossSource(incoming, await loadCrossSourceCandidates(db, userId, incoming))
+        if (decision.action !== "create") {
+            if (decision.action === "merge") {
+                const merged = await mergeStatementIntoEntry(db, userId, recordId, incoming, decision.target, options.now)
+                if (merged !== "blocked") {
+                    counts.duplicates += 1
+                    return { entryId: merged === "claimed" ? decision.target.id : null, outcome: "merged" }
+                }
+            }
+            await db.ledgerSourceRecord.update({ where: { id: recordId }, data: { duplicateOfEntryId: decision.target.id } })
+            counts.duplicateHeld += 1
+            return { entryId: null, outcome: "held" }
+        }
+    }
+    const entryId = await placeNewStatement(db, userId, provider, record, resolver, counts)
+    await db.ledgerSourceRecord.update({ where: { id: recordId }, data: { entryId } })
+    return { entryId, outcome: "created" }
+}
+
 /** これより古い取り込み中の印は、止まったまま残ったものとして無視する */
 const SYNC_LOCK_STALE_MS = 15 * 60 * 1000
 
@@ -203,7 +271,7 @@ export async function syncSourceSnapshot(
         const message = "別の取り込みが実行中のため見送りました。終わってからもう一度実行してください"
         await recordDataFetchRun({
             userId,
-            job: "LEDGER_TRANSACTIONS",
+            job: jobOf(snapshot.provider),
             startedAt: options.now ?? new Date(),
             message,
             nothingSaved: true,
@@ -239,9 +307,9 @@ export async function syncSourceSnapshotLocked(
         )
         await recordDataFetchRun({
             userId,
-            job: "LEDGER_TRANSACTIONS",
+            job: jobOf(snapshot.provider),
             startedAt: now,
-            sourceLabel: snapshot.fetchedAt ? `AIDEの巡回 ${snapshot.fetchedAt}` : null,
+            sourceLabel: snapshot.fetchedAt ? `${snapshot.provider === MF_PROVIDER ? "MEの巡回" : "AIDEの巡回"} ${snapshot.fetchedAt}` : null,
             message: result.message,
             nothingSaved: result.status === "SKIPPED",
             trigger: options.trigger,
@@ -250,10 +318,20 @@ export async function syncSourceSnapshotLocked(
         return result
     }
 
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { ledgerSourceStartDate: true } })
-    const startDate = user?.ledgerSourceStartDate ?? null
+    const provider = snapshot.provider
+    const [user, accountRows, mfRecord] = await Promise.all([
+        prisma.user.findUnique({ where: { id: userId }, select: { ledgerSourceStartDate: true } }),
+        prisma.ledgerAccount.findMany({ where: { userId }, select: { id: true, importProvider: true, importSwitchDate: true } }),
+        prisma.ledgerSourceRecord.findFirst({ where: { userId, provider: MF_PROVIDER }, select: { id: true } }),
+    ])
+    const accounts = new Map<number, AccountImportSetting>(accountRows.map((a) => [a.id, a]))
+    const mfSince = earliestMfSwitchDate(accountRows)
+    const crossSource = usesCrossSource(accountRows, mfRecord !== null)
+    // MEは口座の切り替え日が取り込み開始日になる
+    const startDate = provider === MF_PROVIDER ? mfSince : (user?.ledgerSourceStartDate ?? null)
     if (!startDate) {
-        return record({ ...counts, status: "SKIPPED", message: "取り込み開始日が未設定のため、取り込みませんでした" })
+        const message = provider === MF_PROVIDER ? "MEを取り込み元にした口座が無いため、取り込みませんでした" : "取り込み開始日が未設定のため、取り込みませんでした"
+        return record({ ...counts, status: "SKIPPED", message })
     }
     if (snapshot.empty) {
         return record({ ...counts, status: "SKIPPED", message: "取り込み元がまだ一度も明細を取得していません" })
@@ -262,21 +340,27 @@ export async function syncSourceSnapshotLocked(
         return record({
             ...counts,
             status: "SKIPPED",
-            message: "取り込み元の明細が古いため（Zaimの読み取りが止まっている可能性）、取り込みと「見当たらない」の判定を見送りました",
+            message: `取り込み元の明細が古いため（${providerLabel(provider)}の読み取りが止まっている可能性）、取り込みと「見当たらない」の判定を見送りました`,
         })
     }
 
-    const provider = snapshot.provider
     const resolver = await loadMappingResolver(userId, provider)
     const existingRows = await prisma.ledgerSourceRecord.findMany({
         where: { userId, provider, externalId: { in: snapshot.records.map((r) => r.externalId) } },
     })
     const existingById = new Map(existingRows.map((row) => [row.externalId, row]))
+    // 口座の取り込み元がもう一方の新しい明細は扱わない（記録済みの明細は今までどおり。#2130）
+    const accountIdOf = (name: string) => resolver.account(name).accountId
+    const incomingRecords = snapshot.records.filter((r) => {
+        if (existingById.has(r.externalId) || !crossSource || acceptsRecord(provider, r, accountIdOf, accounts)) return true
+        counts.otherSource += 1
+        return false
+    })
     // 開始日より前の明細は、CSVの移行後に届いたもの（#1347）と、それを前に取り込んで記録を持つものだけを扱う
-    const preStartNew = snapshot.records.filter((r) => r.date < startDate && !existingById.has(r.externalId))
+    const preStartNew = incomingRecords.filter((r) => r.date < startDate && !existingById.has(r.externalId))
     const lateArrivals = await findLateArrivals(userId, provider, preStartNew, startDate, resolver)
     const lateIds = new Set(lateArrivals.map((r) => r.externalId))
-    const targets = snapshot.records.filter((r) => {
+    const targets = incomingRecords.filter((r) => {
         if (r.date >= startDate || existingById.has(r.externalId) || lateIds.has(r.externalId)) return true
         counts.beforeStart += 1
         return false
@@ -284,7 +368,7 @@ export async function syncSourceSnapshotLocked(
     const hashById = new Map(targets.map((r) => [r.externalId, hashSourceRecord(r)]))
 
     // 明細1件ごとに問い合わせると件数に比例して遅くなるため、ループで使う読み込みは先にまとめて引く（#1090）
-    const linkedEntryIds = [...new Set(existingRows.flatMap((row) => (row.entryId != null ? [row.entryId] : [])))]
+    const linkedEntryIds = [...new Set(existingRows.flatMap((row) => [row.entryId, row.duplicateOfEntryId].filter((id): id is number => id != null)))]
     const changedEntryIds = existingRows.flatMap((row) =>
         row.entryId != null && !row.ignoredAt && row.payloadHash !== hashById.get(row.externalId) ? [row.entryId] : []
     )
@@ -330,9 +414,9 @@ export async function syncSourceSnapshotLocked(
                             data: { userId, provider, externalId: next.externalId, ...base, entryId: null, firstSeenAt: now },
                             select: { id: true },
                         })
-                        const placed = infoSource ? null : await placeNewStatement(tx, userId, provider, next, resolver, counts)
-                        if (placed != null) await tx.ledgerSourceRecord.update({ where: { id: claimed.id }, data: { entryId: placed } })
-                        return placed
+                        if (infoSource) return null
+                        const placed = await placeStatement(tx, userId, provider, next, resolver, counts, claimed.id, { crossSource, now })
+                        return placed.outcome === "created" ? placed.entryId : null
                     },
                     { timeout: 30_000 }
                 )
@@ -369,6 +453,16 @@ export async function syncSourceSnapshotLocked(
             continue
         }
 
+        // もう一方の取り込み元と同じかもしれず確認待ちの明細は、中身だけ更新する。相手の取引が消えていたら取り込み直す
+        if (existing.duplicateOfEntryId != null && existing.entryId == null) {
+            if (aliveEntryIds.has(existing.duplicateOfEntryId)) {
+                counts.unchanged += 1
+                await prisma.ledgerSourceRecord.update({ where: { id: existing.id }, data: { ...base, missingSince: null } })
+                continue
+            }
+            await prisma.ledgerSourceRecord.update({ where: { id: existing.id }, data: { duplicateOfEntryId: null } })
+        }
+
         const wasGone = existing.state === "MISSING" || existing.state === "DISMISSED"
         let entryId = existing.entryId
         // 見当たらないと確認して取引を消したあとに戻ってきた明細は、取引を作り直す
@@ -377,9 +471,14 @@ export async function syncSourceSnapshotLocked(
 
         if (entryId == null) {
             // 取引の作成と記録への関連付けは同じトランザクションにする（途中で止まっても二重に作らない。#830）
+            let outcome = "created" as PlacedStatement["outcome"]
             await prisma.$transaction(
                 async (tx) => {
-                    if (!infoSource) entryId = await placeNewStatement(tx, userId, provider, next, resolver, counts)
+                    if (!infoSource) {
+                        const placed = await placeStatement(tx, userId, provider, next, resolver, counts, existing.id, { crossSource, now })
+                        entryId = placed.entryId
+                        outcome = placed.outcome
+                    }
                     await tx.ledgerSourceRecord.update({
                         where: { id: existing.id },
                         data: { ...base, entryId, state: "ACTIVE", pendingFields: Prisma.DbNull, missingSince: null },
@@ -387,8 +486,8 @@ export async function syncSourceSnapshotLocked(
                 },
                 { timeout: 30_000 }
             )
-            if (!infoSource) counts.added += 1
-            else counts.infoSource += 1
+            if (infoSource) counts.infoSource += 1
+            else if (outcome === "created") counts.added += 1
             continue
         }
 
@@ -426,7 +525,7 @@ export async function syncSourceSnapshotLocked(
                 amount: next.amount,
                 previousValue: prev.amount,
                 recordDay: next.date,
-                detail: `Zaim側の変更を反映: ${apply.join(", ")}`,
+                detail: `${providerLabel(provider)}側の変更を反映: ${apply.join(", ")}`,
             })
         }
         const pending = [...new Set([...readEditedFields(existing.pendingFields), ...conflicts])] as EntryField[]
@@ -503,11 +602,11 @@ export async function syncSourceSnapshotLocked(
         items.push({ outcome: "FAILED", label: `idが読めない明細 ${counts.noId}件`, reason: "ledgerNoId" })
     }
 
-    const attention = counts.conflicts + counts.missing + counts.noId + counts.held
+    const attention = counts.conflicts + counts.missing + counts.noId + counts.held + counts.duplicateHeld
     return record({ ...counts, status: attention > 0 ? "PARTIAL" : "SUCCESS", message: summarize(counts) })
 }
 
-const MERGED_INTO_TRANSFER_DETAIL = "Zaimで振替にまとめられたため、二重に数えないよう取引を削除しました"
+const mergedIntoTransferDetail = (provider: string) => `${providerLabel(provider)}で振替にまとめられたため、二重に数えないよう取引を削除しました`
 
 /**
  * 見当たらなくなった収入・支出のうち、取り込み元で振替へ統合されたもの（ICOCAのチャージなど。#1379）の取引を消し、
@@ -563,6 +662,8 @@ async function dismissMergedIntoTransfer(
                 if (readEditedFields(entry?.editedFields).length > 0 || receipt || advance || payment || pointEarning) return false
                 await tx.ledgerLine.deleteMany({ where: { entryId } })
                 await tx.ledgerEntry.delete({ where: { id: entryId } })
+                // 同じものとしてまとめていた、もう一方の取り込み元の明細は取り込み直す（#2130）
+                await releaseDuplicates(tx, userId, entryId)
             }
             // 消えていた取引（家計簿で消した）は消すものが無いので、記録だけ片付ける
             await tx.ledgerSourceRecord.update({
@@ -584,7 +685,7 @@ async function dismissMergedIntoTransfer(
             label: payload?.place ?? payload?.name ?? "（名前なし）",
             amount: missing.amount,
             recordDay: missing.date,
-            detail: MERGED_INTO_TRANSFER_DETAIL,
+            detail: mergedIntoTransferDetail(provider),
         })
     }
     return merged
@@ -622,11 +723,11 @@ async function findLateArrivals(
 export async function recordLedgerSyncFailure(
     userId: string,
     message: string,
-    options: { now?: Date; trigger?: DataFetchTriggerKey } = {}
+    options: { now?: Date; trigger?: DataFetchTriggerKey; provider?: string } = {}
 ): Promise<LedgerSyncResult> {
     await recordDataFetchRun({
         userId,
-        job: "LEDGER_TRANSACTIONS",
+        job: jobOf(options.provider ?? "zaim"),
         startedAt: options.now ?? new Date(),
         message,
         trigger: options.trigger,

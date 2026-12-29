@@ -643,6 +643,8 @@ export async function updateValuationSettingsAction(settings: {
     valuationOrder: number
     isValuationTarget: boolean
     valuationAlias?: string | null
+    valuationSource?: "ZAIM" | "MONEYFORWARD"
+    moneyForwardAlias?: string | null
 }[]) {
     try {
         const userId = await getCurrentUserId()
@@ -660,6 +662,10 @@ export async function updateValuationSettingsAction(settings: {
                         valuationOrder: s.valuationOrder,
                         isValuationTarget: s.isValuationTarget,
                         valuationAlias: s.valuationAlias?.trim() || null,
+                        // 省略したときは変えない
+                        valuationSource: s.valuationSource,
+                        moneyForwardAlias:
+                            s.moneyForwardAlias === undefined ? undefined : s.moneyForwardAlias?.trim() || null,
                     }
                 })
             )

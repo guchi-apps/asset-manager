@@ -126,6 +126,10 @@ model Category {
   isValuationTarget Boolean       @default(true)
   valuationOrder    Int           @default(0)
   valuationAlias    String?
+  /// 評価額の取得元。資産ごとに1つだけ持つ（両方の値が入ると二重計上になる。Issue #2129）
+  valuationSource   ValuationSource @default(ZAIM)
+  /// マネーフォワード MEでの名称。`valuationAlias`（Zaim）とは別に持ち、取得元を戻せるようにする
+  moneyForwardAlias String?
   hidden            Boolean       @default(false)
   /// 中身として結び付けた家計簿の口座（`LedgerAccount.id`。Issue #970）。1つの口座に複数のカテゴリがぶら下がる
   /// （証券口座と銘柄）。親カテゴリを結び付けると子もその口座の中身になる（子に別の結び付けがあれば子が優先）。
@@ -792,6 +796,11 @@ model DataFetchRun {
   @@index([userId, job, startedAt])
 }
 
+enum ValuationSource {
+  ZAIM
+  MONEYFORWARD
+}
+
 enum DataFetchJob {
   /// 評価額のZaim自動取得（`scripts/zaim-sync.ts`）
   ZAIM_VALUATION
@@ -801,6 +810,10 @@ enum DataFetchJob {
   RECURRING_DEPOSIT
   /// 家計簿の明細の取り込み（`scripts/ledger-sync.ts`。Issue #817）
   LEDGER_TRANSACTIONS
+  /// 評価額のマネーフォワード MEからの自動取得（`scripts/zaim-sync.ts`。Issue #2129）
+  MF_VALUATION
+  /// 家計簿の明細のマネーフォワード MEからの取り込み（`scripts/ledger-sync.ts`。Issue #2130）
+  MF_LEDGER_TRANSACTIONS
 }
 
 /// 実行のきっかけ。PM2の `cron_restart` は登録時にもプロセスを1度起動するため、
@@ -1421,6 +1434,10 @@ model LedgerAccount {
   pointZaimUnlinkedAt DateTime?
   /// ETCマイレージの使用分・残高を出す口座か（ETC利用照会の口座。種類が「その他」の口座だけが true にできる）
   mileageEnabled   Boolean           @default(false)
+  /// 明細の取り込み元（"mf" = マネーフォワード ME。null は Zaim。Issue #2130）。口座ごとに1つ
+  importProvider   String?           @db.VarChar(32)
+  /// 取り込み元を切り替える日（JSTの `YYYY-MM-DD`）。この日以降の明細を `importProvider` から取り込む
+  importSwitchDate String?           @db.VarChar(10)
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1947,6 +1964,9 @@ model LedgerSourceRecord {
   entryId        Int?
   /// 利用者が家計簿で取引を削除した時刻。付いている明細は、取り込み元に残っていても取引を作り直さない
   ignoredAt      DateTime?
+  /// 別の取り込み元の取引と同じ支払いかもしれない明細の、相手の取引（`LedgerEntry.id`。Issue #2130）。
+  /// `ignoredAt` があれば「同じ」と確定してまとめた明細、無く `entryId` も無ければ人の確認待ち。どちらもこの明細からは取引を作らない
+  duplicateOfEntryId Int?
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1955,6 +1975,7 @@ model LedgerSourceRecord {
   @@index([userId, state])
   @@index([userId, date])
   @@index([entryId])
+  @@index([duplicateOfEntryId])
 }
 
 /// CSVからの取り込み1回ぶん（Issue #820）。取り消すと、この取り込みで作った取引だけを消す。

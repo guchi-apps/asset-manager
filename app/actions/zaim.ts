@@ -6,11 +6,14 @@ import { prisma } from "@/lib/prisma"
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { fetchZaimSnapshotFromAide, ZaimAideError } from "@/lib/zaim-aide"
+import { describeMoneyForwardHealth, fetchMoneyForwardSnapshotFromAide } from "@/lib/moneyforward-aide"
 import {
     buildZaimAliasTargets,
+    resolveEntriesForSource,
     resolveZaimEntries,
     splitAliases,
     toMatchKey,
+    type ValuationSourceKey,
     type ZaimResolvedEntry,
 } from "@/lib/zaim-match"
 import {
@@ -20,7 +23,7 @@ import {
 } from "@/lib/zaim-freshness"
 import { getCalendarDayKey, parseValuationDateInput } from "@/lib/valuation-day"
 import { planAssetSnapshotWrite } from "@/lib/valuation-change"
-import { syncZaimValuations } from "@/lib/zaim-sync"
+import { hasMoneyForwardTargets, syncZaimValuations } from "@/lib/zaim-sync"
 import {
     buildZaimHoldingCandidates,
     findAccountTotalCategories,
@@ -28,18 +31,26 @@ import {
 } from "@/lib/zaim-holding-candidates"
 import { buildZaimFetchItems } from "@/lib/zaim-sync-report"
 import { recordDataFetchRun } from "@/lib/data-fetch-log"
+import { valuationSourceName, type DataFetchJobKey } from "@/lib/data-fetch-view"
 import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 
-export type ZaimFetchResult =
+/** 取得元1つぶんのテスト読み込みの結果 */
+export type ValuationTestResult =
     | {
           success: true
           /** 対応付けできた項目。評価額入力欄へ反映する。 */
           entries: ZaimResolvedEntry[]
-          /** どのZaim表示名にも対応付かなかった項目 */
+          /** どの名称にも対応付かなかった項目 */
           unmatched: string[]
           /** いつ巡回した結果か。AIDEは日次のため、押した瞬間の値ではない。 */
           freshness: ZaimFreshness
+          /** MEの取得が止まっている・古いときの一文 */
+          warning: string | null
       }
+    | { success: false; error: string }
+
+export type ZaimFetchResult =
+    | { success: true; zaim: ValuationTestResult; moneyForward: ValuationTestResult }
     | { success: false; error: string }
 
 /** 手動取り込みの結果。画面はこの件数をそのままトーストへ出す。 */
@@ -55,6 +66,8 @@ export type ZaimSyncActionResult =
           /** AIDEが巡回した日（JSTの `YYYY-MM-DD`） */
           recordDayKey: string
           freshness: ZaimFreshness
+          /** 取り込めなかった取得元の理由（もう片方は取り込めた場合） */
+          errors: string[]
       }
     | { success: false; error: string }
 
@@ -63,6 +76,8 @@ export interface ZaimTestSetting {
     id: number
     valuationAlias: string | null
     isValuationTarget: boolean
+    valuationSource: ValuationSourceKey
+    moneyForwardAlias: string | null
 }
 
 const NOT_ALLOWED_ERROR =
@@ -86,16 +101,11 @@ export async function canUseZaimAction(): Promise<boolean> {
 }
 
 /** AIDE側の状態（未設定・鍵違い・接続不可）は原因が分かれば直せるため、そのまま画面へ出す。 */
-function describeZaimError(error: unknown): string {
+function describeZaimError(error: unknown, sourceName = "Zaim"): string {
     if (error instanceof ZaimAideError) {
-        return `Zaimの取得元から受け取れません: ${error.message}`
+        return `${sourceName}の取得元から受け取れません: ${error.message}`
     }
-    return "Zaimからの取得に失敗しました"
-}
-
-function toErrorResult(error: unknown): ZaimFetchResult {
-    console.error("Zaim fetch failed:", error)
-    return { success: false, error: describeZaimError(error) }
+    return `${sourceName}からの取得に失敗しました`
 }
 
 /**
@@ -105,6 +115,8 @@ function toErrorResult(error: unknown): ZaimFetchResult {
  * 結果は定期実行と同じ形で `DataFetchRun` へ残すため、画面の実行履歴から追える
  * （`trigger` は `MANUAL`。最新カードは `SCHEDULED` しか拾わないので、手動ぶんが
  * 「今日の定期実行」として出てしまうことはない）。
+ *
+ * MEを取得元にした資産があれば続けてMEも取り込む（#2129）。片方が失敗しても、もう片方は続ける。
  *
  * 定期実行との違いは次の2点で、いずれも**結果を見ている人がいる**ことによる。
  *
@@ -117,52 +129,76 @@ export async function runZaimSyncAction(): Promise<ZaimSyncActionResult> {
     const auth = await authorizeZaimUser()
     if ("error" in auth) return { success: false, error: auth.error }
 
+    const zaim = await runSourceSync(auth.userId, "ZAIM")
+    const moneyForward = (await hasMoneyForwardTargets(auth.userId))
+        ? await runSourceSync(auth.userId, "MONEYFORWARD")
+        : null
+
+    // 評価額が変わるため、この画面だけでなくダッシュボード・資産の一覧も作り直す。
+    // 定期実行（`scripts/zaim-sync.ts`）は別プロセスでキャッシュを持たないが、
+    // ここはNext.jsのサーバー上なので、タグ付きのダッシュボードキャッシュも捨てる。
+    revalidatePath("/data-fetch")
+    revalidatePath("/")
+    revalidatePath("/assets")
+    revalidateUserDashboard(auth.userId)
+
+    const results = moneyForward ? [zaim, moneyForward] : [zaim]
+    const succeeded = results.flatMap((r) => (r.result ? [r.result] : []))
+    const errors = results.flatMap((r) => (r.error ? [r.error] : []))
+    if (succeeded.length === 0) return { success: false, error: errors.join(" / ") }
+
+    return {
+        success: true,
+        updated: succeeded.reduce((sum, r) => sum + r.updated, 0),
+        skipped: succeeded.reduce((sum, r) => sum + r.skipped, 0),
+        // MEの未対応はZaimで受け持つ口座も並ぶので数えない（#2129）
+        unmatched: succeeded.reduce((sum, r) => sum + (r.source === "ZAIM" ? r.unmatched.length : 0), 0),
+        recordDayKey: succeeded[0].recordDayKey,
+        freshness: succeeded[0].freshness,
+        errors,
+    }
+}
+
+/** 取得元1つぶんを取り込んで記録する。例外は投げず、失敗は記録して返す */
+async function runSourceSync(userId: string, source: ValuationSourceKey) {
+    const job: DataFetchJobKey = source === "MONEYFORWARD" ? "MF_VALUATION" : "ZAIM_VALUATION"
+    const name = valuationSourceName(job)
     const startedAt = new Date()
     try {
-        const result = await syncZaimValuations(auth.userId, {
+        const result = await syncZaimValuations(userId, {
+            source,
             overwriteExisting: true,
             detectLargeDiff: true,
             detectStaleSource: true,
         })
 
         await recordDataFetchRun({
-            userId: auth.userId,
-            job: "ZAIM_VALUATION",
+            userId,
+            job,
             startedAt,
             trigger: "MANUAL",
             targetDay: result.recordDayKey,
-            sourceLabel: describeZaimFreshness(result.freshness).label,
+            sourceLabel: describeZaimFreshness(result.freshness, name).label,
+            message:
+                source === "MONEYFORWARD"
+                    ? describeMoneyForwardHealth({ ...result.freshness, stopped: result.stopped })
+                    : null,
             items: buildZaimFetchItems(result),
         })
 
-        // 評価額が変わるため、この画面だけでなくダッシュボード・資産の一覧も作り直す。
-        // 定期実行（`scripts/zaim-sync.ts`）は別プロセスでキャッシュを持たないが、
-        // ここはNext.jsのサーバー上なので、タグ付きのダッシュボードキャッシュも捨てる。
-        revalidatePath("/data-fetch")
-        revalidatePath("/")
-        revalidatePath("/assets")
-        revalidateUserDashboard(auth.userId)
-
-        return {
-            success: true,
-            updated: result.updated,
-            skipped: result.skipped,
-            unmatched: result.unmatched.length,
-            recordDayKey: result.recordDayKey,
-            freshness: result.freshness,
-        }
+        return { result, error: null }
     } catch (error) {
-        console.error("Zaim manual sync failed:", error)
+        console.error(`${name} manual sync failed:`, error)
         await recordDataFetchRun({
-            userId: auth.userId,
-            job: "ZAIM_VALUATION",
+            userId,
+            job,
             startedAt,
             trigger: "MANUAL",
-            message: "手動のZaim取り込みに失敗しました",
+            message: `手動の${name}取り込みに失敗しました`,
             items: [
                 {
                     outcome: "FAILED",
-                    label: "Zaim取り込み（手動）",
+                    label: `${name}取り込み（手動）`,
                     reason: "fetchFailed",
                     detail:
                         error instanceof Error
@@ -171,13 +207,13 @@ export async function runZaimSyncAction(): Promise<ZaimSyncActionResult> {
                 },
             ],
         })
-        return { success: false, error: describeZaimError(error) }
+        return { result: null, error: describeZaimError(error, name) }
     }
 }
 
 /**
- * 表示設定のテスト読み込み。保存していない編集中のZaim表示名で対応付けを試し、
- * どの項目がどのカテゴリへいくら反映されるかを返す。DBへは一切書き込まない。
+ * 表示設定のテスト読み込み。保存していない編集中の名称で対応付けを試し、
+ * どの項目がどのカテゴリへいくら反映されるかを取得元ごとに返す。DBへは一切書き込まない。
  */
 export async function testZaimFetchAction(
     settings: ZaimTestSetting[]
@@ -185,21 +221,34 @@ export async function testZaimFetchAction(
     const auth = await authorizeZaimUser()
     if ("error" in auth) return { success: false, error: auth.error }
 
-    try {
-        // 名称は必ずDBから取り、クライアントからは対象IDとZaim表示名だけを受け取る。
-        const categories = await prisma.category.findMany({
-            where: { userId: auth.userId },
-            select: { id: true, name: true, valuationAlias: true },
-        })
-        // 並び順は `settings` のまま保つ（同名行の割り当て順を画面の並びで決めるため）。
-        const targets = buildZaimAliasTargets(settings, categories)
+    // 名称は必ずDBから取り、クライアントからは対象IDと編集中の名称・取得元だけを受け取る。
+    const categories = await prisma.category.findMany({
+        where: { userId: auth.userId },
+        select: { id: true, name: true, valuationAlias: true },
+    })
+    // 並び順は `settings` のまま保つ（同名行の割り当て順を画面の並びで決めるため）。
+    const targets = buildZaimAliasTargets(settings, categories)
 
-        const { snapshot, ...freshness } = await fetchZaimSnapshotFromAide()
-        const { entries, unmatched } = resolveZaimEntries(targets, snapshot)
-        return { success: true, entries, unmatched, freshness }
-    } catch (error) {
-        return toErrorResult(error)
+    const test = async (source: ValuationSourceKey): Promise<ValuationTestResult> => {
+        const name = source === "MONEYFORWARD" ? "ME" : "Zaim"
+        try {
+            const fetched =
+                source === "MONEYFORWARD"
+                    ? await fetchMoneyForwardSnapshotFromAide()
+                    : { ...(await fetchZaimSnapshotFromAide()), stopped: null }
+            const { snapshot, stopped, ...freshness } = fetched
+            const { entries, unmatched } = resolveEntriesForSource(targets, snapshot, source)
+            const warning =
+                source === "MONEYFORWARD" ? describeMoneyForwardHealth({ ...freshness, stopped }) : null
+            return { success: true, entries, unmatched, freshness, warning }
+        } catch (error) {
+            console.error(`${name} test fetch failed:`, error)
+            return { success: false, error: describeZaimError(error, name) }
+        }
     }
+
+    const [zaim, moneyForward] = await Promise.all([test("ZAIM"), test("MONEYFORWARD")])
+    return { success: true, zaim, moneyForward }
 }
 
 /**
@@ -235,8 +284,25 @@ export interface ZaimUnregisteredBalance {
 }
 
 export type ZaimUnregisteredResult =
-    | { success: true; balances: ZaimUnregisteredBalance[]; freshness: ZaimFreshness }
+    | {
+          success: true
+          balances: ZaimUnregisteredBalance[]
+          freshness: ZaimFreshness
+          unlinkedMoneyForward: string[]
+      }
     | { success: false; error: string }
+
+/**
+ * 取得元がMEで、Zaimでの名称が無い資産。同じ口座がZaimの「未登録」に出て、登録すると二重計上になるため、
+ * 一括登録の画面で知らせる（#2129）
+ */
+async function listUnlinkedMoneyForwardAssets(userId: string): Promise<string[]> {
+    const categories = await prisma.category.findMany({
+        where: { userId, isValuationTarget: true, valuationSource: "MONEYFORWARD", valuationAlias: null },
+        select: { name: true },
+    })
+    return categories.map((category) => category.name)
+}
 
 /** 一括登録の1件。名称はZaim側の表記をそのまま使うため、クライアントからは受け取らない値がない。 */
 export interface ZaimRegisterDraft {
@@ -287,7 +353,7 @@ export async function getUnregisteredZaimBalancesAction(): Promise<ZaimUnregiste
                 lastUpdatedAt: balance.lastUpdatedAt,
             }))
 
-        return { success: true, balances, freshness }
+        return { success: true, balances, freshness, unlinkedMoneyForward: await listUnlinkedMoneyForwardAssets(auth.userId) }
     } catch (error) {
         console.error("Zaim unregistered balances fetch failed:", error)
         return { success: false, error: describeZaimError(error) }
@@ -387,7 +453,12 @@ export async function registerZaimBalancesAction(
 }
 
 export type ZaimHoldingCandidatesResult =
-    | { success: true; candidates: ZaimHoldingCandidate[]; freshness: ZaimFreshness }
+    | {
+          success: true
+          candidates: ZaimHoldingCandidate[]
+          freshness: ZaimFreshness
+          unlinkedMoneyForward: string[]
+      }
     | { success: false; error: string }
 
 /** 保有銘柄の一括登録の1件。中身はサーバー側で取り直すので、表記（`valuationAlias`）だけを受け取る。 */
@@ -439,7 +510,7 @@ export async function getUnregisteredZaimHoldingsAction(): Promise<ZaimHoldingCa
         const { candidates, aideSnapshot } = await loadZaimHoldingCandidates(auth.userId)
         const { snapshot, ...freshness } = aideSnapshot
         void snapshot
-        return { success: true, candidates, freshness }
+        return { success: true, candidates, freshness, unlinkedMoneyForward: await listUnlinkedMoneyForwardAssets(auth.userId) }
     } catch (error) {
         console.error("Zaim unregistered holdings fetch failed:", error)
         return { success: false, error: describeZaimError(error) }

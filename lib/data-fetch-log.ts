@@ -14,6 +14,7 @@ import {
     applySettledSkips,
     isAlreadyRecordedItem,
     isHandledSkippedItem,
+    isValuationJob,
     resolveDataFetchStatus,
     resolveDataFetchTrigger,
     type DataFetchJobKey,
@@ -22,7 +23,7 @@ import {
     type DataFetchTriggerKey,
 } from "@/lib/data-fetch-view"
 import { excludeLedgerManagedUnmatched, type LedgerAccountNameRef } from "@/lib/data-fetch-unmatched"
-import { ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { LEDGER_PROVIDERS } from "@/lib/ledger-sources/mapping"
 
 /**
  * 記録を残す期間。毎晩2本×明細数ぶん増えるため、際限なく貯めない。
@@ -88,6 +89,8 @@ function countItems(items: DataFetchItemInput[]) {
  */
 export async function recordDataFetchRun(input: RecordDataFetchRunInput): Promise<void> {
     const counts = countItems(input.items)
+    // MEにはZaimで受け持つ口座もすべて並ぶので、未対応は一覧に残すだけで件数・状態に数えない（#2129）
+    if (input.job === "MF_VALUATION") counts.unmatched = 0
     const status: DataFetchStatusKey = resolveDataFetchStatus(counts, {
         nothingSaved: input.nothingSaved,
     })
@@ -259,7 +262,16 @@ function toRunDetail(run: RunRow & { items: Parameters<typeof toItemView>[0][] }
  * 画面はそのとき `trigger` のバッジで理由を出す。
  */
 export async function getLatestDataFetchRuns(userId: string): Promise<DataFetchRunDetail[]> {
-    const jobs: DataFetchJobKey[] = ["ZAIM_VALUATION", "RECURRING_DEPOSIT"]
+    // MEを使う資産が無くなったら、残っている過去の実行は出さない（ホームの警告も消す）
+    const usesMoneyForward =
+        (await prisma.category.count({
+            where: { userId, isValuationTarget: true, valuationSource: "MONEYFORWARD" },
+        })) > 0
+    const jobs: DataFetchJobKey[] = [
+        "ZAIM_VALUATION",
+        ...(usesMoneyForward ? (["MF_VALUATION"] as const) : []),
+        "RECURRING_DEPOSIT",
+    ]
 
     const runs = await Promise.all(
         jobs.map(async (job) => {
@@ -301,7 +313,7 @@ export async function loadLedgerAccountNames(userId: string): Promise<LedgerAcco
             orderBy: [{ order: "asc" }, { id: "asc" }],
         }),
         prisma.ledgerSourceAccountMapping.findMany({
-            where: { userId, provider: ZAIM_PROVIDER, target: "ACCOUNT", accountId: { not: null } },
+            where: { userId, provider: { in: [...LEDGER_PROVIDERS] }, target: "ACCOUNT", accountId: { not: null } },
             select: { externalName: true, accountId: true },
         }),
     ])
@@ -350,10 +362,11 @@ export async function getDataFetchRunHistory(
         orderBy: { startedAt: "desc" },
         take: limit,
     })
-    const zaimViews = runs.map(toRunView).filter((run) => run.job === "ZAIM_VALUATION")
+    const valuationViews = runs.map(toRunView).filter((run) => isValuationJob(run.job))
+    const zaimViews = valuationViews.filter((run) => run.job === "ZAIM_VALUATION")
 
     // 見送りのうち同じ値で記録済み・片付け済みのものを数え直す（#1227・#1767）。履歴は明細を持たないので、候補の明細だけ引く
-    const skippedIds = zaimViews.filter((run) => run.skipped > 0).map((run) => run.id)
+    const skippedIds = valuationViews.filter((run) => run.skipped > 0).map((run) => run.id)
     const settledItems =
         skippedIds.length === 0
             ? []
@@ -411,7 +424,7 @@ export async function getDataFetchRunDetail(
 /**
  * 評価額を最後に取得できた時刻（ホームの「取得 ○時間前」。#1283）。
  *
- * 取得ジョブ（`ZAIM_VALUATION`）の実行のうち、**1件以上を実際に反映した**ものだけを数える。
+ * 評価額の取得ジョブ（`ZAIM_VALUATION`・`MF_VALUATION`）の実行のうち、**1件以上を実際に反映した**ものだけを数える。
  * `PARTIAL` は「見送りだけ・対応付かなかっただけ」の実行も含み、評価額が1件も更新されていないのに
  * 「たった今」と出てしまうため。記録が無ければ null。
  */
@@ -419,7 +432,7 @@ export async function getLatestValuationFetchedAt(userId: string): Promise<Date 
     const run = await prisma.dataFetchRun.findFirst({
         where: {
             userId,
-            job: "ZAIM_VALUATION",
+            job: { in: ["ZAIM_VALUATION", "MF_VALUATION"] },
             status: { in: ["SUCCESS", "PARTIAL"] },
             reflected: { gt: 0 },
         },

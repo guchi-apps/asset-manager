@@ -400,6 +400,7 @@ export function ZaimReview({
                                             {e.linkedSources.map((s) => (
                                                 <span key={s} className="rounded bg-muted px-1 text-muted-foreground">{s}</span>
                                             ))}
+                                            {e.fromMf && <span className="rounded border border-orange-600 px-1 text-orange-700 dark:border-orange-300 dark:text-orange-300">ME</span>}
                                             {e.pending && <span className="rounded bg-sky-500/15 px-1 text-sky-700 dark:text-sky-300">反映待ち</span>}
                                         </span>
                                         {e.memo && <span className="truncate text-xs text-foreground/80">メモ：{e.memo}</span>}

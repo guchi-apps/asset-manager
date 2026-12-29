@@ -14,7 +14,17 @@ import { getCalendarDayKey, JST_TIMEZONE } from "./valuation-day"
  * `INDEX_VALUE`（指数の取得）は廃止したが（#1770）、過去の記録が残るためPrisma側の値は消していない。
  * 読み出し側（`lib/data-fetch-log.ts`）で除く。
  */
-export type DataFetchJobKey = "ZAIM_VALUATION" | "RECURRING_DEPOSIT" | "LEDGER_TRANSACTIONS"
+export type DataFetchJobKey = "ZAIM_VALUATION" | "MF_VALUATION" | "RECURRING_DEPOSIT" | "LEDGER_TRANSACTIONS" | "MF_LEDGER_TRANSACTIONS"
+
+/** 評価額を取得するジョブ（取得元ごとに1本。#2129） */
+export function isValuationJob(job: string): boolean {
+    return job === "ZAIM_VALUATION" || job === "MF_VALUATION"
+}
+
+/** 明細の文言で使う取得元の呼び名 */
+export function valuationSourceName(job: DataFetchJobKey): "Zaim" | "ME" {
+    return job === "MF_VALUATION" ? "ME" : "Zaim"
+}
 
 /** 実行1回の結果。Prismaの `DataFetchStatus` と同じ値を使う。 */
 export type DataFetchStatusKey = "SUCCESS" | "PARTIAL" | "FAILED" | "SKIPPED"
@@ -74,10 +84,14 @@ export function describeDataFetchJob(job: DataFetchJobKey): string {
     switch (job) {
         case "ZAIM_VALUATION":
             return "Zaim評価額の自動取得"
+        case "MF_VALUATION":
+            return "マネーフォワード ME評価額の自動取得"
         case "RECURRING_DEPOSIT":
             return "積立の自動登録"
         case "LEDGER_TRANSACTIONS":
             return "家計簿の明細の取り込み"
+        case "MF_LEDGER_TRANSACTIONS":
+            return "家計簿の明細の取り込み（ME）"
     }
 }
 
@@ -85,10 +99,12 @@ export function describeDataFetchJob(job: DataFetchJobKey): string {
 export function describeDataFetchSchedule(job: DataFetchJobKey): string {
     switch (job) {
         case "ZAIM_VALUATION":
+        case "MF_VALUATION":
             return "毎日 1:00・7:00・13:00・19:00・23:00"
         case "RECURRING_DEPOSIT":
             return "毎日 23:10"
         case "LEDGER_TRANSACTIONS":
+        case "MF_LEDGER_TRANSACTIONS":
             return "毎日 1:02・7:02・13:02・19:02・23:02"
     }
 }
@@ -96,11 +112,15 @@ export function describeDataFetchSchedule(job: DataFetchJobKey): string {
 /** そのジョブのcronがJSTの何分に発火するか（`ecosystem.config.js` と対にする）。1日に複数回動くジョブは全部並べる。 */
 export const DATA_FETCH_SCHEDULE_MINUTES: Record<DataFetchJobKey, readonly number[]> = {
     ZAIM_VALUATION: [1 * 60, 7 * 60, 13 * 60, 19 * 60, 23 * 60],
+    // Zaimと同じプロセスで続けて取り込む（`scripts/zaim-sync.ts`）
+    MF_VALUATION: [1 * 60, 7 * 60, 13 * 60, 19 * 60, 23 * 60],
     // その日最後のZaim自動取得（23:00）がその日の評価額を保存し終えてから判定する。
     // 日付が変わる1:10では「今日」が翌日になり判定が成立しないため、日付内の最後に置く。
     RECURRING_DEPOSIT: [23 * 60 + 10],
     // AIDEの明細の巡回（0:30・6:30・12:30・18:30・22:30）が終わってから読む（#817）。
     LEDGER_TRANSACTIONS: [1 * 60 + 2, 7 * 60 + 2, 13 * 60 + 2, 19 * 60 + 2, 23 * 60 + 2],
+    // Zaimの取り込みと同じプロセスで続けて取り込む（`scripts/ledger-sync.ts`。#2130）
+    MF_LEDGER_TRANSACTIONS: [1 * 60 + 2, 7 * 60 + 2, 13 * 60 + 2, 19 * 60 + 2, 23 * 60 + 2],
 }
 
 /**
@@ -252,7 +272,8 @@ export function describeDataFetchOutcome(outcome: DataFetchOutcomeKey): {
  */
 export function describeDataFetchReason(
     reason: string | null,
-    detail?: string | null
+    detail?: string | null,
+    sourceName: "Zaim" | "ME" = "Zaim"
 ): { badge: string; advice: string; tone: DataFetchTone } {
     switch (reason) {
         case "alreadyRecorded":
@@ -282,22 +303,22 @@ export function describeDataFetchReason(
             }
         case "sourceMissing":
             return {
-                badge: "Zaimに見当たらない",
-                advice: `${detail ? `Zaim表示名「${detail}」がZaimにありません。` : "Zaim表示名がZaimにありません。"}全額売却・Zaimで削除した場合は、売却を資産詳細で記録してから「0円で記録して自動取得から外す」を押してください。名称が変わっただけならZaim対応付け設定で直してください。`,
+                badge: `${sourceName}に見当たらない`,
+                advice: `${detail ? `${sourceName}での名称「${detail}」が${sourceName}にありません。` : `${sourceName}での名称が${sourceName}にありません。`}全額売却・${sourceName}で削除した場合は、売却を資産詳細で記録してから「0円で記録して自動取得から外す」を押してください。名称が変わった・違うだけなら対応付け設定で直してください。${sourceName === "ME" ? "カードやローンの残高はMEでは読めないため、取得元はZaimのままにしてください。" : ""}`,
                 tone: "warn",
             }
         case "needsReview":
             return {
                 badge: "対応付けの確認が必要",
-                advice: `${detail ? `${detail}。` : ""}同じ銘柄を分けて指定したアセットよりZaimの行が少なく、どれを売ったか判別できないため、まとめて保存を見送りました。Zaim対応付け設定で、残っている方だけに表示名を付け直してください。`,
+                advice: `${detail ? `${detail}。` : ""}同じ銘柄を分けて指定したアセットより${sourceName}の行が少なく、どれを売ったか判別できないため、まとめて保存を見送りました。対応付け設定で、残っている方だけに表示名を付け直してください。`,
                 tone: "bad",
             }
         case "staleSource":
             return {
-                badge: "Zaim側が古い",
+                badge: `${sourceName}側が古い`,
                 advice: detail
-                    ? `Zaimの最終更新が${detail}。連携口座の更新が通っているか確認してください。`
-                    : "Zaim側の最終更新が記録日より前のため保存を見送りました。連携口座の更新が通っているか確認してください。",
+                    ? `${sourceName}の最終更新が${detail}。連携口座の更新が通っているか確認してください。`
+                    : `${sourceName}側の最終更新が記録日より前のため保存を見送りました。連携口座の更新が通っているか確認してください。`,
                 tone: "warn",
             }
         case "writeFailed":
@@ -309,8 +330,20 @@ export function describeDataFetchReason(
         case "unmatched":
             return {
                 badge: "対応付けなし",
-                advice: "データ取得状況の「Zaim対応付け設定」でZaim表示名を登録すると反映されます。",
+                advice: `データ取得状況の「対応付け設定」で${sourceName}での名称を登録すると反映されます。`,
                 tone: "info",
+            }
+        case "aliasMissing":
+            return {
+                badge: "名称が未入力",
+                advice: `取得元が${sourceName}ですが、${sourceName}での名称が未入力のため評価額は前のままです。対応付け設定で入力してください。`,
+                tone: "warn",
+            }
+        case "breakdownUsed":
+            return {
+                badge: "内訳を使用中",
+                advice: "指定した金融機関の内訳を別の資産が使っているため、合計は反映していません（二重計上の防止）。対応付け設定で、合計か内訳のどちらかに揃えてください。",
+                tone: "warn",
             }
         case "fetchFailed":
             return {
@@ -459,7 +492,7 @@ export function applySettledSkips<R extends RunCountsForStatus>(
     settled: { alreadyRecorded: number; resolved: number }
 ): R & { alreadyRecorded: number; resolved: number } {
     const { alreadyRecorded, resolved } = settled
-    if (run.job !== "ZAIM_VALUATION" || alreadyRecorded + resolved === 0) {
+    if (!isValuationJob(run.job) || alreadyRecorded + resolved === 0) {
         return { ...run, alreadyRecorded: 0, resolved: 0 }
     }
     const skipped = Math.max(0, run.skipped - alreadyRecorded - resolved)

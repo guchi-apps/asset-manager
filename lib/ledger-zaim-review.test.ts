@@ -8,7 +8,7 @@ describe("zaimReviewWhere", () => {
         assert.deepEqual(zaimReviewWhere("u1", [], true), {
             userId: "u1",
             zaimReviewedAt: null,
-            OR: [{ origin: "SOURCE", sourceProvider: "zaim", status: "CONFIRMED" }],
+            OR: [{ origin: "SOURCE", sourceProvider: { in: ["zaim", "mf"] }, status: "CONFIRMED" }],
         })
     })
 
@@ -17,7 +17,7 @@ describe("zaimReviewWhere", () => {
             userId: "u1",
             zaimReviewedAt: null,
             OR: [
-                { origin: "SOURCE", sourceProvider: "zaim", status: "CONFIRMED" },
+                { origin: "SOURCE", sourceProvider: { in: ["zaim", "mf"] }, status: "CONFIRMED" },
                 { origin: "RECEIPT", id: { in: [5, 7] } },
             ],
         })
@@ -28,7 +28,7 @@ describe("zaimReviewWhere", () => {
             userId: "u1",
             zaimReviewedAt: { not: null },
             OR: [
-                { origin: "SOURCE", sourceProvider: "zaim" },
+                { origin: "SOURCE", sourceProvider: { in: ["zaim", "mf"] } },
                 { origin: "RECEIPT", id: { in: [5] } },
             ],
         })

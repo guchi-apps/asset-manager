@@ -3,7 +3,9 @@
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { fetchZaimSnapshotFromAide, ZaimAideError } from "@/lib/zaim-aide"
-import type { ZaimFreshness } from "@/lib/zaim-freshness"
+import { describeMoneyForwardHealth, fetchMoneyForwardSnapshotFromAide } from "@/lib/moneyforward-aide"
+import { hasMoneyForwardTargets } from "@/lib/zaim-sync"
+import { describeZaimFreshness, type ZaimFreshness } from "@/lib/zaim-freshness"
 import {
     getDataFetchRunDetail,
     getDataFetchRunHistory,
@@ -26,7 +28,8 @@ import { getImportBatches, getLedgerPageData, getLedgerSyncStatus, getMappingOve
 import type { ImportBatchView } from "@/lib/ledger-sources/csv-service"
 import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service"
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
-import { pickBalanceOnlyAccountNames, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { loadMfAccountNames } from "@/lib/ledger-sources/import-source-service"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
 
 /**
@@ -72,6 +75,8 @@ export interface DataFetchPageData {
     /** 取得元（AIDE）の最新の中身。取れなかった場合は null と `sourceError` */
     source: ZaimSourceView | null
     sourceError: string | null
+    /** MEを取得元にした資産がある場合の、取得元の状態（#2129）。無ければ null */
+    moneyForward: { label: string; warning: string | null } | null
     /** 積立の自動登録の設定（#343）。1件も無ければ画面は案内だけを出す */
     recurringDeposits: RecurringDepositRuleView[]
     /** 今月の積立の状況（#696）。月の切り替えは画面からアクションで読む */
@@ -90,6 +95,7 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
             canUseZaim: false,
             source: null,
             sourceError: null,
+            moneyForward: null,
             recurringDeposits: [],
             recurringMonth: null,
             ledgerAccounts: [],
@@ -126,6 +132,15 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
     let source: ZaimSourceView | null = null
     let sourceError: string | null = null
 
+    // MEの口座名は口座へ対応付けるまで取引にならないため、候補はAIDEの応答から足す（#2130）。読めなければ出さない
+    if (canUseZaim && ledger) {
+        try {
+            ledger.mapping = withMfAccountNames(ledger.mapping, await loadMfAccountNames())
+        } catch (error) {
+            console.error("MEの口座名の読み出しに失敗しました", error)
+        }
+    }
+
     // 取得元の中身はAIDEのログイン状態に紐づくため、Zaim操作を許可したユーザーにだけ見せる。
     if (canUseZaim) {
         try {
@@ -154,7 +169,57 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
         }
     }
 
-    return { ledger, latestRuns, history, canUseZaim, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
+    const moneyForward =
+        canUseZaim && (await hasMoneyForwardTargets(user.id)) ? await loadMoneyForwardState() : null
+
+    return { moneyForward, ledger, latestRuns, history, canUseZaim, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
+}
+
+/** MEの取得元の状態を一行にする。読めなくても画面は開けるようにする */
+async function loadMoneyForwardState(): Promise<NonNullable<DataFetchPageData["moneyForward"]>> {
+    try {
+        const snapshot = await fetchMoneyForwardSnapshotFromAide()
+        return {
+            label: describeZaimFreshness(snapshot, "ME").label.replace(/^ME取得:/, "MEの最新の値:"),
+            warning: describeMoneyForwardHealth(snapshot),
+        }
+    } catch (error) {
+        console.error("取得元（AIDE・ME）の読み出しに失敗しました", error)
+        return {
+            label: "MEの最新の値: 取得できません",
+            warning:
+                error instanceof ZaimAideError
+                    ? `取得元から受け取れません: ${error.message}`
+                    : "取得元から受け取れませんでした",
+        }
+    }
+}
+
+/** 口座名の対応に、MEの明細・残高に出てくる口座名と明細の件数を足す（#2130） */
+function withMfAccountNames(mapping: MappingOverview, names: ReadonlyMap<string, number>): MappingOverview {
+    const rest = new Map(names)
+    const accounts = mapping.accounts.map((a) => {
+        if (a.provider !== MF_PROVIDER || !rest.has(a.externalName)) return a
+        const sourceCount = rest.get(a.externalName)
+        rest.delete(a.externalName)
+        return { ...a, sourceCount }
+    })
+    for (const [externalName, sourceCount] of rest) {
+        accounts.push({
+            provider: MF_PROVIDER,
+            externalName,
+            sourceCount,
+            entryCount: 0,
+            target: null,
+            accountId: null,
+            retired: false,
+            zaimHidden: false,
+            lastEntryDate: null,
+            balanceOnly: false,
+            balanceAmount: null,
+        })
+    }
+    return { ...mapping, accounts }
 }
 
 /**
