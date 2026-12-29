@@ -58,3 +58,12 @@ describe("buildAccountMappingLayout", () => {
         assert.equal(new Set(keys).size, 4)
     })
 })
+
+describe("buildAccountMappingLayout（連携先に従う行）", () => {
+    it("未対応にせず、従う口座の下に置く", () => {
+        const following = { ...row(null), followsBase: { target: "ACCOUNT" as const, accountId: 1 } }
+        const layout = buildAccountMappingLayout([row(1), following], [account(1, null)])
+        assert.equal(layout.unmapped.length, 0)
+        assert.equal(layout.groups[0].items[0].rows.length, 2)
+    })
+})

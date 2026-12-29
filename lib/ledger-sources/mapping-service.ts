@@ -21,6 +21,7 @@ import {
     type AccountMappingTarget,
     type ExternalAccountClass,
     type ExternalAccountMappingRow,
+    type FollowedMapping,
 } from "@/lib/ledger-sources/mapping"
 import type { LedgerAccountKindValue } from "@/lib/ledger-input"
 import {
@@ -59,6 +60,8 @@ export interface AccountNameView {
     balanceOnly: boolean
     /** `balanceOnly` の行の、Zaimの残高（円）。それ以外は null */
     balanceAmount: number | null
+    /** 対応の行が無く、連携先の対応に従う残高の内訳の行（#2153。`markFollowingBalanceRows`）。未対応に数えない */
+    followsBase?: FollowedMapping
     /** MEの行で、AIDEが持っている明細の件数（#2130）。取り込み前の名前にも付く */
     sourceCount?: number
 }

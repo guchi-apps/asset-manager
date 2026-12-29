@@ -178,9 +178,10 @@ export function AccountMappingSettings({
     // 取り込み前のMEの名前（#2130）は、ふつう既存の口座に当たるため、まとめて作る対象にしない（重複した口座を作らない）
     // 対応の無いMEの内訳の行は連携先の対応に従う（#2140）。まとめて作る対象にもしない
     const inheritedOf = (row: AccountNameView) =>
-        row.target === null && !row.balanceOnly && hasAccountDetail(row.provider, row.externalName)
+        row.followsBase ??
+        (row.target === null && !row.balanceOnly && hasAccountDetail(row.provider, row.externalName)
             ? mapping.accounts.find((a) => a.provider === row.provider && a.externalName === baseAccountName(row.externalName) && a.target !== null)
-            : undefined
+            : undefined)
     const unmappedNames = mapping.accounts.filter(
         (a) => a.target === null && !a.balanceOnly && !(a.sourceCount !== undefined && a.entryCount === 0) && !inheritedOf(a)
     )
@@ -223,7 +224,7 @@ export function AccountMappingSettings({
                         )}
                     </span>
                 </div>
-                {row.balanceOnly && row.target === null && (
+                {row.balanceOnly && row.target === null && !inherited && (
                     <>
                         <Badge variant="outline" className="text-muted-foreground">残高のみ</Badge>
                         <Button

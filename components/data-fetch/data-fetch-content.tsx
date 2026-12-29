@@ -102,7 +102,7 @@ export function DataFetchContent({
     const moneyForwardRun = data.latestRuns.find((run) => run.job === "MF_VALUATION") ?? null
     const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT") ?? null
     const ledger = data.ledger
-    const unmappedCount = ledger ? ledger.mapping.accounts.filter((a) => a.target === null).length : 0
+    const unmappedCount = ledger ? ledger.mapping.accounts.filter((a) => a.target === null && !a.followsBase).length : 0
     const unmappedCategoryCount = ledger ? ledger.mapping.categories.filter((c) => c.resolvedCategoryId === null).length : 0
     const freshnessLabel = data.source ? describeZaimFreshness(data.source.freshness) : null
 
