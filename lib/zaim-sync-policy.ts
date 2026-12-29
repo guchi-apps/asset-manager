@@ -24,6 +24,10 @@ export type ZaimSkipReason =
      * どれを売ったか判別できないため、まとまりごと見送る
      */
     | "needsReview"
+    /** 取得元はマネーフォワード MEだが、MEでの名称が未入力（#2129） */
+    | "aliasMissing"
+    /** 金融機関の合計を指定したが、内訳を別のアセットが使っている（二重計上の防止。#2129） */
+    | "breakdownUsed"
 
 export type ZaimAutoSaveDecision =
     | { action: "save" }
@@ -120,19 +124,23 @@ export function canOverwriteRecordDay(input: ZaimOverwriteInput): boolean {
 }
 
 /** 通知・ログに出すためのスキップ理由の日本語表記 */
-export function describeZaimSkipReason(reason: ZaimSkipReason): string {
+export function describeZaimSkipReason(reason: ZaimSkipReason, sourceName = "Zaim"): string {
     switch (reason) {
         case "existing":
             return "当日の評価額がすでにあるため上書きしませんでした"
         case "largeDiff":
             return "直近の評価額から大きく離れているため保存を見送りました"
         case "staleSource":
-            return "Zaim側の最終更新が記録日より前のため保存を見送りました"
+            return `${sourceName}側の最終更新が記録日より前のため保存を見送りました`
         case "writeFailed":
             return "保存に失敗しました"
         case "sourceMissing":
-            return "Zaim表示名がZaimに見当たりません"
+            return `${sourceName}での名称が${sourceName}に見当たりません`
         case "needsReview":
             return "同じ銘柄の行が指定より少なく、対応付けの確認が必要です"
+        case "aliasMissing":
+            return `${sourceName}での名称が未入力です`
+        case "breakdownUsed":
+            return "合計の内訳を別の資産が使っているため反映しませんでした"
     }
 }

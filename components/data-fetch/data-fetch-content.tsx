@@ -79,6 +79,7 @@ export function DataFetchContent({
     }
 
     const zaimRun = data.latestRuns.find((run) => run.job === "ZAIM_VALUATION") ?? null
+    const moneyForwardRun = data.latestRuns.find((run) => run.job === "MF_VALUATION") ?? null
     const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT") ?? null
     const ledger = data.ledger
     const unmappedCount = ledger ? ledger.mapping.accounts.filter((a) => a.target === null).length : 0
@@ -99,6 +100,8 @@ export function DataFetchContent({
                     toast.success(`投資資産の評価額を取り込みました（${result.recordDayKey}ぶん）`, {
                         description: `反映 ${result.updated}件、見送り ${result.skipped}件、未対応 ${result.unmatched}件。内訳は「実行履歴」にあります。`,
                     })
+                    // 片方の取得元だけ失敗した場合
+                    for (const error of result.errors) toast.error(error)
                 } else {
                     toast.error("投資資産の評価額を取り込めませんでした", { description: result.error })
                 }
@@ -220,16 +223,38 @@ export function DataFetchContent({
             )}
 
             {(data.canUseZaim || zaimRun) && (
-                <Group title="投資資産" description="Zaimの金額を毎晩、投資資産の評価額に記録します">
+                <Group title="投資資産" description="取得元の金額を毎晩、投資資産の評価額に記録します">
                     <RunSummaryCard job="ZAIM_VALUATION" run={zaimRun} onShowSkipped={showSkippedItems} />
                     {data.canUseZaim && (
                         <SettingRow
                             icon={Settings}
-                            title="Zaim対応付け設定"
-                            summary="投資資産とZaimの名前"
+                            title="対応付け設定"
+                            summary="取得元（Zaim・ME）と名前"
                             onClick={() => setIsSettingsOpen(true)}
                         />
                     )}
+                </Group>
+            )}
+
+            {(data.moneyForward || moneyForwardRun) && (
+                <Group title="マネーフォワード MEの取得" description="取得元をMEにした投資資産の評価額を取り込みます">
+                    {data.moneyForward && (
+                        <div className="space-y-1 px-0.5 text-xs">
+                            <p className="text-muted-foreground">{data.moneyForward.label}</p>
+                            {data.moneyForward.warning && (
+                                <p className="text-amber-600 dark:text-amber-500">{data.moneyForward.warning}</p>
+                            )}
+                        </div>
+                    )}
+                    <RunSummaryCard job="MF_VALUATION" run={moneyForwardRun} />
+                    <AccordionSection id="mf-run" title="最新のME自動取得の明細" defaultOpen={openSection === "mf-run"}>
+                        <ZaimRunDetail
+                            run={moneyForwardRun}
+                            sourceName="ME"
+                            source={null}
+                            sourceError={null}
+                        />
+                    </AccordionSection>
                 </Group>
             )}
 

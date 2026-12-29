@@ -1,15 +1,23 @@
 import { prisma } from "../lib/prisma"
-import { findZaimSyncUser, syncZaimValuations, type ZaimSyncSkippedEntry } from "../lib/zaim-sync"
+import {
+    findZaimSyncUser,
+    hasMoneyForwardTargets,
+    syncZaimValuations,
+    type ZaimSyncSkippedEntry,
+} from "../lib/zaim-sync"
+import { describeMoneyForwardHealth } from "../lib/moneyforward-aide"
+import type { ValuationSourceKey } from "../lib/zaim-match"
 import { isZaimAideConfigured } from "../lib/zaim-aide"
 import { describeZaimFreshness, formatZaimFetchedAt } from "../lib/zaim-freshness"
 import { describeZaimSkipReason } from "../lib/zaim-sync-policy"
 import { postDiscordAlert } from "../lib/discord-alert"
 import { recordDataFetchRun } from "../lib/data-fetch-log"
 import { buildZaimFetchItems } from "../lib/zaim-sync-report"
-import { resolveScheduledRunDayKey } from "../lib/data-fetch-view"
+import { resolveScheduledRunDayKey, valuationSourceName, type DataFetchJobKey } from "../lib/data-fetch-view"
 
 /**
- * Zaim自動取得の定期実行エントリ（PM2のcronから呼ぶ）。
+ * Zaim自動取得の定期実行エントリ（PM2のcronから呼ぶ）。マネーフォワード MEを取得元にした資産があれば、
+ * 続けてMEも取り込む（#2129）。**片方が失敗しても、もう片方は続ける。**
  * HTTPエンドポイントと違い ZAIM_SYNC_SECRET を必要とせず、同期処理を直接呼び出す。
  *
  * 巡回そのものはAIDEが行う。ここはAIDEのキャッシュを読んで対応付け・保存するだけなので、
@@ -34,20 +42,21 @@ import { resolveScheduledRunDayKey } from "../lib/data-fetch-view"
  * - `existing`: デプロイのたびに走る1回実行でほぼ必ず起きる
  * - `staleSource`: 連携設定が壊れた口座は何日・何ヶ月も最終更新が進まないため、
  *   個別に通知すると毎日同じ内容が飛ぶ。**1件も保存できなかった日だけ**まとめて知らせる
+ * - `aliasMissing`・`breakdownUsed`: 設定の不足で毎回同じものが出る。画面で気づけるため通知しない
  * - `sourceMissing`: 売却・Zaimでの削除のあと、画面で片付けるまで毎晩出る。画面（`/data-fetch`）の
  *   「一部が未反映」で気づけるため通知しない（#1724）
  */
 function needsNotification(entry: ZaimSyncSkippedEntry): boolean {
-    return entry.reason !== "existing" && entry.reason !== "staleSource" && entry.reason !== "sourceMissing"
+    return !["existing", "staleSource", "sourceMissing", "aliasMissing", "breakdownUsed"].includes(entry.reason)
 }
 
 /**
  * 「Zaim側の最終更新がいつか」の表示。鮮度が理由のスキップは、これが無いと
  * どの口座がいつから止まっているのかを通知だけでは追えない。
  */
-function describeLastUpdatedAt(entry: ZaimSyncSkippedEntry): string {
+function describeLastUpdatedAt(entry: ZaimSyncSkippedEntry, sourceName: string): string {
     if (entry.reason !== "staleSource" || !entry.lastUpdatedAt) return ""
-    return `（Zaim最終更新 ${formatZaimFetchedAt(entry.lastUpdatedAt)}）`
+    return `（${sourceName}最終更新 ${formatZaimFetchedAt(entry.lastUpdatedAt)}）`
 }
 
 /**
@@ -63,10 +72,9 @@ async function notify(title: string, lines: string[] = []) {
  * 実行結果を画面（`/data-fetch`）から追えるように記録する（#269）。
  *
  * 通知は異常時にしか飛ばず、うまくいった日に何が反映されたかは残らない。
- * `catch` からも記録できるよう、対象ユーザーと開始時刻はここに置く。
+ * 開始時刻は、定期実行かどうかと実行日を決めるために1回だけ取る。
  */
 const startedAt = new Date()
-let syncUserId: string | null = null
 
 async function main() {
     const email = process.env.ZAIM_SYNC_USER_EMAIL
@@ -85,10 +93,18 @@ async function main() {
         return
     }
 
-    syncUserId = user.id
+    await syncSourceSafely(user.id, "ZAIM")
+    if (await hasMoneyForwardTargets(user.id)) await syncSourceSafely(user.id, "MONEYFORWARD")
+}
+
+/** 取得元1つぶんを取り込んで記録する */
+async function syncSource(userId: string, source: ValuationSourceKey) {
+    const job: DataFetchJobKey = source === "MONEYFORWARD" ? "MF_VALUATION" : "ZAIM_VALUATION"
+    const name = valuationSourceName(job)
 
     const dryRun = process.argv.includes("--dry-run")
-    const result = await syncZaimValuations(user.id, {
+    const result = await syncZaimValuations(userId, {
+        source,
         dryRun,
         overwriteExisting: process.argv.includes("--overwrite"),
         // 当日ぶんは毎晩上書きして直す。デプロイ直後の1回実行は前日ぶんを書こうとするため、
@@ -98,7 +114,7 @@ async function main() {
         // デプロイ直後の1回（窓の外）は実時刻の日付のままにする。
         runDayKey:
             resolveScheduledRunDayKey({
-                job: "ZAIM_VALUATION",
+                job,
                 at: startedAt,
                 underPm2: Boolean(process.env.pm_id),
             }) ?? undefined,
@@ -110,7 +126,7 @@ async function main() {
         requireFresh: true,
     })
 
-    const freshnessLabel = describeZaimFreshness(result.freshness).label
+    const freshnessLabel = describeZaimFreshness(result.freshness, name).label
     console.log(`  ${freshnessLabel}`)
     console.log(`  巡回日: ${result.recordDayKey}`)
 
@@ -134,23 +150,25 @@ async function main() {
     // （何もせず正常終了すると、巡回が何日止まっていても気付けない）。
     if (result.staleSkipped) {
         console.error(`❌ 取得結果が古い・まだ無いため保存を見送りました（${freshnessLabel}）`)
-        await notify(
-            result.freshness.empty
-                ? "⚠️ AIDEにZaimの取得結果がまだありません（保存を見送りました）"
-                : "⚠️ AIDEのZaim巡回結果が古いため保存を見送りました",
-            [`**取得**: ${freshnessLabel}`, "サブPCの `aide-zaim-sync.timer` を確認してください。"]
-        )
+        const health = source === "MONEYFORWARD" ? describeMoneyForwardHealth({ ...result.freshness, stopped: result.stopped }) : null
+        const message =
+            health ??
+            (result.freshness.empty
+                ? `AIDEに${name}の取得結果がまだありません`
+                : `AIDEの${name}巡回結果が古いため保存を見送りました`)
+        await notify(`⚠️ ${message}`, [
+            `**取得**: ${freshnessLabel}`,
+            `サブPCの \`${source === "MONEYFORWARD" ? "aide-mf-sync" : "aide-zaim-sync"}.timer\` を確認してください。`,
+        ])
         // 「1件も反映できなかった」ではなく「保存に進まなかった」として残す。
         await recordDataFetchRun({
-            userId: user.id,
-            job: "ZAIM_VALUATION",
+            userId,
+            job,
             startedAt,
             targetDay: result.recordDayKey,
             sourceLabel: freshnessLabel,
             nothingSaved: true,
-            message: result.freshness.empty
-                ? "AIDEにZaimの取得結果がまだありません（保存を見送りました）"
-                : "AIDEのZaim巡回結果が古いため保存を見送りました",
+            message,
             items: [],
         })
         process.exitCode = 1
@@ -160,16 +178,16 @@ async function main() {
     for (const skipped of result.skippedEntries) {
         console.log(
             `  スキップ: [${skipped.recordDayKey}] ${skipped.categoryName} = ${skipped.amount ?? "—"}` +
-                `（前回 ${skipped.baselineValue ?? "なし"}）${describeLastUpdatedAt(skipped)}` +
-                `— ${describeZaimSkipReason(skipped.reason)}`
+                `（前回 ${skipped.baselineValue ?? "なし"}）${describeLastUpdatedAt(skipped, name)}` +
+                `— ${describeZaimSkipReason(skipped.reason, name)}`
         )
     }
     console.log(`✅ 更新 ${result.updated}件 / スキップ ${result.skipped}件`)
 
     // 反映・見送り・未対応を同じ実行の明細として残す。組み立ては画面からの手動取り込みと共通。
     await recordDataFetchRun({
-        userId: user.id,
-        job: "ZAIM_VALUATION",
+        userId,
+        job,
         startedAt,
         targetDay: result.recordDayKey,
         sourceLabel: freshnessLabel,
@@ -180,58 +198,58 @@ async function main() {
     // 常態化した数口座のために毎日鳴らすのは避けつつ、その日1件も記録できなかったことは知らせる。
     const staleSourceSkips = result.skippedEntries.filter((entry) => entry.reason === "staleSource")
     if (result.updated === 0 && staleSourceSkips.length > 0) {
-        await notify("⚠️ Zaim側の最終更新が記録日より前のため、1件も保存できませんでした", [
+        await notify(`⚠️ ${name}側の最終更新が記録日より前のため、1件も保存できませんでした`, [
             `**巡回日**: ${result.recordDayKey}`,
             `**対象**: ${staleSourceSkips.length}件`,
-            "Zaimの連携口座の更新が通っているかを確認してください。",
+            `${name}の連携口座の更新が通っているかを確認してください。`,
         ])
     }
 
     const notable = result.skippedEntries.filter(needsNotification)
     if (notable.length > 0) {
-        await notify("⚠️ Zaim自動取得で保存を見送った項目があります", [
+        await notify(`⚠️ ${name}自動取得で保存を見送った項目があります`, [
             `**巡回日**: ${result.recordDayKey}`,
             `**更新**: ${result.updated}件 / **スキップ**: ${result.skipped}件`,
-            `**見送り**: ${notable.length}件（${[...new Set(notable.map((entry) => describeZaimSkipReason(entry.reason)))].join(" / ")}）`,
+            `**見送り**: ${notable.length}件（${[...new Set(notable.map((entry) => describeZaimSkipReason(entry.reason, name)))].join(" / ")}）`,
             "詳細はデータ取得状況の画面で確認してください。",
         ])
     }
 }
 
-main()
-    .catch(async (error) => {
-        console.error("❌ Zaim自動取得に失敗しました", error)
+/** 失敗は通知と記録に残して、次の取得元へ進む */
+async function syncSourceSafely(userId: string, source: ValuationSourceKey) {
+    const job: DataFetchJobKey = source === "MONEYFORWARD" ? "MF_VALUATION" : "ZAIM_VALUATION"
+    const name = valuationSourceName(job)
+    try {
+        await syncSource(userId, source)
+    } catch (error) {
+        console.error(`❌ ${name}自動取得に失敗しました`, error)
         const message = error instanceof Error ? error.message : String(error)
         const sessionExpired = message.includes("session expired")
         // スタックトレースやコードフレームで通知が埋まらないよう、1行に畳んで切り詰める。
         const summary = message.replace(/\s+/g, " ").trim().slice(0, 300)
+        const title = sessionExpired
+            ? `${name}のログイン状態が切れています（再ログインが必要です）`
+            : `${name}自動取得に失敗しました`
 
-        await notify(
-            sessionExpired
-                ? "🔐 Zaimのログイン状態が切れています（再ログインが必要です）"
-                : "❌ Zaim自動取得に失敗しました",
-            [`**内容**: ${summary}`]
-        )
+        await notify(`${sessionExpired ? "🔐" : "❌"} ${title}`, [`**内容**: ${summary}`])
+        await recordDataFetchRun({
+            userId,
+            job,
+            // 定期実行かどうかは起動時刻で決まる。前の取得元が長引いても変わらないよう同じ時刻にする
+            startedAt,
+            message: title,
+            items: [{ outcome: "FAILED", label: `${name}自動取得`, reason: "fetchFailed", detail: summary }],
+        })
+        process.exitCode = 1
+    }
+}
 
-        // 対象ユーザーを引く前に落ちた場合は記録先が決まらないため、ログと通知だけで終える。
-        if (syncUserId) {
-            await recordDataFetchRun({
-                userId: syncUserId,
-                job: "ZAIM_VALUATION",
-                startedAt,
-                message: sessionExpired
-                    ? "Zaimのログイン状態が切れています（再ログインが必要です）"
-                    : "Zaim自動取得に失敗しました",
-                items: [
-                    {
-                        outcome: "FAILED",
-                        label: "Zaim自動取得",
-                        reason: "fetchFailed",
-                        detail: summary,
-                    },
-                ],
-            })
-        }
+main()
+    .catch(async (error) => {
+        console.error("❌ 評価額の自動取得に失敗しました", error)
+        const summary = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim().slice(0, 300)
+        await notify("❌ 評価額の自動取得に失敗しました", [`**内容**: ${summary}`])
         process.exitCode = 1
     })
     .finally(() => prisma.$disconnect())

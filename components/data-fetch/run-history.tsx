@@ -12,6 +12,7 @@ import {
     formatDataFetchTimestamp,
     formatRecordDay,
     resolveSkippedReasonKey,
+    valuationSourceName,
 } from "@/lib/data-fetch-view"
 import type { DataFetchRunDetail, DataFetchRunView } from "@/lib/data-fetch-log"
 import { getDataFetchRunDetailAction } from "@/app/actions/data-fetch"
@@ -98,7 +99,7 @@ export function RunHistory({ history }: { history: DataFetchRunView[] }) {
                                 {run.alreadyRecorded > 0 && <span>記録済み {run.alreadyRecorded}</span>}
                                 {run.resolved > 0 && <span>確認済み {run.resolved}</span>}
                                 <span>見送り {run.skipped}</span>
-                                <span>未対応 {run.unmatched}</span>
+                                {run.job !== "MF_VALUATION" && <span>未対応 {run.unmatched}</span>}
                             </span>
                             <ChevronDown
                                 className={cn(
@@ -119,7 +120,7 @@ export function RunHistory({ history }: { history: DataFetchRunView[] }) {
                                     <ul className="flex flex-col gap-1.5">
                                         {detail.items.map((item) => {
                                             const isReflected = item.outcome === "REFLECTED"
-                                            const reason = describeDataFetchReason(resolveSkippedReasonKey(item), item.detail)
+                                            const reason = describeDataFetchReason(resolveSkippedReasonKey(item), item.detail, valuationSourceName(run.job))
                                             return (
                                                 <li
                                                     key={item.id}

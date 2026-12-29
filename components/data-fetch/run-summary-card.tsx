@@ -13,6 +13,8 @@ import {
     formatRecordDay,
     groupSkippedItemsByReason,
     isHandledSkippedItem,
+    isValuationJob,
+    valuationSourceName,
     type DataFetchJobKey,
 } from "@/lib/data-fetch-view"
 import type { DataFetchItemView, DataFetchRunDetail } from "@/lib/data-fetch-log"
@@ -25,11 +27,11 @@ import { TONE_BADGE_CLASS, TONE_ICON, TONE_MARKER_CLASS, TONE_TEXT_CLASS } from 
  * 「そもそもまだ動いていない」のかは原因がまったく違うため、区別できるようにする。
  */
 /** 保存値の `AIDEの巡回 <ISO8601>`（`lib/ledger-zaim-review.ts` が解析する形式）は変えず、表示だけ言い換える */
-function displaySourceLabel(label: string): string {
+function displaySourceLabel(label: string, sourceName: string): string {
     const fetchedAt = label.match(/^AIDEの巡回 (\S+)$/)?.[1]
     if (fetchedAt) return `Zaimの読み取り ${formatDataFetchTimestamp(fetchedAt)}`
     // 「（29分前）」は実行した時点の経過時間で、あとから読むと今からの時間に見えるため落とす
-    return label.replace(/^Zaim取得: (.+?)（(?:[^（）]*前|たった今)）$/, "このとき使ったZaimの値: $1")
+    return label.replace(/^(?:Zaim|ME)取得: (.+?)（(?:[^（）]*前|たった今)）$/, `このとき使った${sourceName}の値: $1`)
 }
 
 export function RunSummaryCard({
@@ -61,8 +63,9 @@ export function RunSummaryCard({
     const failedItems = run.items.filter((item) => item.outcome === "FAILED")
     // 積立は見送りを専用の欄（積立の自動登録）で出しているため、ここではZaim取得だけ内訳を出す
     // 画面で片付けた見送りは「確認済み」の件数で出し、内訳（次にすること）からは外す（#1767）
+    const sourceName = valuationSourceName(job)
     const skippedGroups =
-        job === "ZAIM_VALUATION"
+        isValuationJob(job)
             ? groupSkippedItemsByReason(run.items.filter((item) => !isHandledSkippedItem(item)))
             : []
 
@@ -106,12 +109,14 @@ export function RunSummaryCard({
                 )}
                 {run.resolved > 0 && <Stat label="確認済み" value={`${run.resolved}`} unit="件" tone="ok" />}
                 <Stat label="見送り" value={`${run.skipped}`} unit="件" tone={run.skipped > 0 ? "warn" : undefined} />
-                <Stat label="未対応" value={`${run.unmatched}`} unit="件" />
+                {/* MEの未対応はZaimで受け持つ口座も並ぶため、件数は出さない（#2129） */}
+                {job !== "MF_VALUATION" && <Stat label="未対応" value={`${run.unmatched}`} unit="件" />}
             </div>
 
             {skippedGroups.length > 0 && (
                 <SkippedBreakdown
                     groups={skippedGroups}
+                    sourceName={sourceName}
                     total={run.skipped + run.alreadyRecorded}
                     onShowSkipped={onShowSkipped}
                 />
@@ -120,7 +125,7 @@ export function RunSummaryCard({
             {(trigger || run.sourceLabel || run.message || failedItems.length > 0) && (
                 <div className="space-y-1 border-t pt-2.5 text-xs text-muted-foreground">
                     {trigger && <p>{trigger.note}</p>}
-                    {run.sourceLabel && <p className="tabular-nums">{displaySourceLabel(run.sourceLabel)}</p>}
+                    {run.sourceLabel && <p className="tabular-nums">{displaySourceLabel(run.sourceLabel, sourceName)}</p>}
                     {run.message && <p>{run.message}</p>}
                     {failedItems.map((item) => (
                         <p key={item.id} className="flex items-start gap-1.5">
@@ -150,7 +155,9 @@ function SkippedBreakdown({
     groups,
     total,
     onShowSkipped,
+    sourceName,
 }: {
+    sourceName: "Zaim" | "ME"
     groups: { reason: string | null; items: DataFetchItemView[] }[]
     total: number
     onShowSkipped?: () => void
@@ -162,7 +169,7 @@ function SkippedBreakdown({
                 {groups.map((group) => {
                     // 理由の説明は明細ごとに detail で変わりうるため、先頭の明細のものを代表として出す
                     const first = group.items[0]
-                    const reason = describeDataFetchReason(group.reason, group.items.length === 1 ? first.detail : null)
+                    const reason = describeDataFetchReason(group.reason, group.items.length === 1 ? first.detail : null, sourceName)
                     const names = group.items.slice(0, BREAKDOWN_NAME_LIMIT).map((item) => item.label)
                     const rest = group.items.length - names.length
                     return (

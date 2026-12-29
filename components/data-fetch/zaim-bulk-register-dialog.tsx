@@ -50,6 +50,7 @@ export function ZaimBulkRegisterDialog({
     const [rows, setRows] = React.useState<RowState[]>([])
     const [isLoading, setIsLoading] = React.useState(false)
     const [isSaving, setIsSaving] = React.useState(false)
+    const [unlinked, setUnlinked] = React.useState<string[]>([])
     const [error, setError] = React.useState<string | null>(null)
 
     // 開くたびに読み直す。閉じているあいだに対応付けが増えていることがある。
@@ -69,6 +70,7 @@ export function ZaimBulkRegisterDialog({
                     setError(result.error)
                     return
                 }
+                setUnlinked(result.unlinkedMoneyForward)
                 setRows(
                     result.balances.map((balance) => ({
                         ...balance,
@@ -137,6 +139,13 @@ export function ZaimBulkRegisterDialog({
                         名称をそのままZaim表示名（対応付け）に設定します。いまの残高も評価額として記録します。
                     </DialogDescription>
                 </DialogHeader>
+
+                {unlinked.length > 0 && (
+                    <p className="rounded-md border border-amber-500/60 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                        取得元がMEで、Zaimでの名前が無い資産があります（{unlinked.join("、")}）。
+                        同じ口座や銘柄を登録すると二重に数えるため、選ばないでください。
+                    </p>
+                )}
 
                 {isLoading ? (
                     <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
