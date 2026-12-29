@@ -112,3 +112,37 @@ test("内訳の行を別の口座へ対応付けた金融機関は、合計で�
     assert.deepEqual(names([{ externalName: "架空銀行", accountId: 1 }, { externalName: "架空銀行／明細の内訳", accountId: 1 }]), ["架空銀行"])
     assert.deepEqual(names([{ externalName: "架空銀行", accountId: 1 }, { externalName: "架空銀行／旅行", accountId: 2 }]), ["架空銀行／代表", "架空銀行／旅行"])
 })
+
+const balanceNames = (result: { name: string; amount: number }[]) => result.map((s) => [s.name, s.amount])
+
+test("同じ口座へ対応付けた内訳の行は足し合わせる。もう一方の側の行の対応では分けない", () => {
+    const { deposits, depositRows, liabilities, liabilityRows } = parseMfInstitutionBalances({
+        balances: [
+            { name: "代表", account: "架空銀行", amount: 1000, kind: "deposit" },
+            { name: "旅行", account: "架空銀行", amount: 500, kind: "deposit" },
+            { name: "貯蓄", account: "架空銀行", amount: 300, kind: "deposit" },
+            { name: "借入", account: "架空銀行", amount: -200, kind: "liability" },
+        ],
+    })
+    const mappings = [
+        { externalName: "架空銀行", accountId: 1 },
+        { externalName: "架空銀行／旅行", accountId: 2 },
+        { externalName: "架空銀行／貯蓄", accountId: 2 },
+    ]
+    assert.deepEqual(balanceNames(pickMfBalanceSources(deposits, depositRows, mappings, { otherRows: liabilityRows })), [
+        ["架空銀行／代表", 1000],
+        ["架空銀行／旅行", 800],
+    ])
+    assert.deepEqual(balanceNames(pickMfBalanceSources(liabilities, liabilityRows, mappings, { otherRows: depositRows })), [["架空銀行", -200]])
+})
+
+test("証券の口座は、連携先も同じ口座でも内訳の行の残高を使う", () => {
+    const { deposits, depositRows } = parseMfInstitutionBalances({
+        balances: [{ name: "預り金", account: "架空証券", amount: 700, kind: "deposit" }],
+    })
+    const mappings = [
+        { externalName: "架空証券", accountId: 3 },
+        { externalName: "架空証券／預り金", accountId: 3 },
+    ]
+    assert.deepEqual(balanceNames(pickMfBalanceSources(deposits, depositRows, mappings, { rowOnlyAccountIds: new Set([3]) })), [["架空証券／預り金", 700]])
+})

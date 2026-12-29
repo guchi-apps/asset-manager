@@ -1,7 +1,7 @@
 /** 口座ごとの取り込み元と切り替え日の保存、ME側の口座名の候補（Issue #2130） */
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
-import { baseAccountName, isLedgerProvider, MF_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
+import { isLedgerProvider, MF_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
 import { AIDE_MF_TRANSACTIONS_PATH } from "@/lib/ledger-sources/mf/fetch"
 import { accountNamesOf } from "@/lib/ledger-sources/routing"
 import { parseMfTransactions } from "@/lib/ledger-sources/mf/adapter"
@@ -25,7 +25,7 @@ export async function setAccountImportSource(userId: string, accountId: number, 
 export interface MfAccountNames {
     /** 口座名と明細の件数 */
     counts: Map<string, number>
-    /** 残高の内訳の行（`金融機関／名称`）と残高。行が2つ以上ある金融機関だけ（#2140） */
+    /** 残高の内訳の行（`金融機関／名称`）と残高（#2140） */
     balanceRows: Map<string, number>
 }
 
@@ -49,12 +49,8 @@ export async function loadMfAccountNames(): Promise<MfAccountNames> {
             if (name && !names.has(name)) names.set(name, 0)
         }
         const parsed = parseMfInstitutionBalances(summary.value)
-        const rows = [...parsed.depositRows, ...parsed.liabilityRows]
-        const perInstitution = new Map<string, number>()
-        for (const row of rows) perInstitution.set(baseAccountName(row.name), (perInstitution.get(baseAccountName(row.name)) ?? 0) + 1)
-        for (const row of rows) {
-            if ((perInstitution.get(baseAccountName(row.name)) ?? 0) > 1) balanceRows.set(row.name, row.amount)
-        }
+        // 行が1つだけの金融機関も出す。明細の内訳と残高の名称が違うカードは、この行を対応付ける（#2146）
+        for (const row of [...parsed.depositRows, ...parsed.liabilityRows]) balanceRows.set(row.name, row.amount)
     }
     if (transactions.status === "rejected" && summary.status === "rejected") throw transactions.reason
     return { counts: names, balanceRows }

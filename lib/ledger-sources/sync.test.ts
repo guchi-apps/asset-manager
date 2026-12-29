@@ -20,6 +20,7 @@ import {
     pickMissingRecords,
     readEditedFields,
     pickEntryUpdate,
+    pickRoundedIdRekeys,
     splitChanges,
     unchangedTouchOf,
     type CsvEntryFacet,
@@ -588,5 +589,22 @@ describe("pickDraftsCoveredBySource（遅着明細のあとの更新版CSV。#13
             [source({ amount: 300 }), source({ amount: 500 })]
         )
         assert.deepEqual([...covered], ["a"])
+    })
+})
+
+describe("丸めて保存した明細idの付け替え（#2146）", () => {
+    const id = "1234567890123456789"
+    const rounded = String(Number(id))
+    const record = { externalId: id, date: "2027-01-05", amount: 1200 }
+    const row = { id: 7, externalId: rounded, date: "2027-01-05", amount: 1200 }
+
+    it("同じ日付・金額なら本来のidへ付け替える。丸めた値に当たる明細が複数あっても1件だけ", () => {
+        const other = { ...record, externalId: "1234567890123456788" }
+        assert.deepEqual(pickRoundedIdRekeys([record, other], [row], new Set([id, other.externalId])), [{ id: 7, externalId: id }])
+    })
+
+    it("金額が違う・丸めた値そのものが届いているときは付け替えない", () => {
+        assert.deepEqual(pickRoundedIdRekeys([{ ...record, amount: 1 }], [row], new Set([id])), [])
+        assert.deepEqual(pickRoundedIdRekeys([record], [row], new Set([id, rounded])), [])
     })
 })

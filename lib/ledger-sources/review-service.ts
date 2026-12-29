@@ -18,6 +18,7 @@ import {
     buildEntryDraft,
     buildLineDrafts,
     ENTRY_FIELD_LABELS,
+    keepMergedSide,
     pickEntryUpdate,
     readEditedFields,
 } from "@/lib/ledger-sources/sync-plan"
@@ -209,12 +210,13 @@ export async function resolveChangedRecord(userId: string, recordId: number, cho
     if (row.state !== "CHANGED") throw new Error("確認が必要な状態ではありません")
     const pending = readEditedFields(row.pendingFields)
     if (choice === "source" && row.entryId != null) {
-        const entry = await prisma.ledgerEntry.findFirst({ where: { id: row.entryId, userId }, select: { editedFields: true } })
+        const entry = await prisma.ledgerEntry.findFirst({ where: { id: row.entryId, userId }, select: { editedFields: true, kind: true } })
         if (entry) {
             const record = row.payload as unknown as SourceRecordInput
             const resolver = await loadMappingResolver(userId, row.provider)
             const draft = buildEntryDraft(record, resolver)
-            const data = pickEntryUpdate(draft, pending)
+            // まとめた振替は、片側だけの明細で反対側の口座を消さない（自動の反映と同じ。#2146）
+            const data = keepMergedSide(pickEntryUpdate(draft, pending), draft.kind, entry.kind, pending)
             const edited = readEditedFields(entry.editedFields).filter((f) => !pending.includes(f))
             const entryId = row.entryId
             await prisma.$transaction(async (tx) => {
