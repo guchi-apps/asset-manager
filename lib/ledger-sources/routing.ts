@@ -27,6 +27,14 @@ export function earliestMfSwitchDate(accounts: Iterable<AccountImportSetting>): 
     return earliest
 }
 
+/**
+ * 取り込み元をまたぐ重複判定を行うか。口座をすべてZaimへ戻しても、MEで取り込んだ取引は残り、
+ * MEの間に見送ったZaimの明細が「新しい明細」として届くため、MEの記録がある間は判定を続ける。
+ */
+export function usesCrossSource(accounts: Iterable<AccountImportSetting>, hasMfRecords: boolean): boolean {
+    return hasMfRecords || earliestMfSwitchDate(accounts) !== null
+}
+
 /** 明細が使う口座名（支出は出金元、収入は入金先、振替は両方） */
 export function accountNamesOf(record: Pick<SourceRecordInput, "kind" | "fromName" | "toName">): string[] {
     const names = record.kind === "EXPENSE" ? [record.fromName] : record.kind === "INCOME" ? [record.toName] : [record.fromName, record.toName]

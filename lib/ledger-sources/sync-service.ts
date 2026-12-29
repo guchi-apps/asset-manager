@@ -16,7 +16,7 @@ import { loadMappingResolver } from "@/lib/ledger-sources/mapping-service"
 import { decideCrossSource } from "@/lib/ledger-sources/cross-source"
 import { loadCrossSourceCandidates, mergeStatementIntoEntry, releaseDuplicates, type IncomingStatement } from "@/lib/ledger-sources/duplicate-service"
 import { MF_PROVIDER, providerLabel } from "@/lib/ledger-sources/mapping"
-import { acceptsRecord, earliestMfSwitchDate, type AccountImportSetting } from "@/lib/ledger-sources/routing"
+import { acceptsRecord, earliestMfSwitchDate, usesCrossSource, type AccountImportSetting } from "@/lib/ledger-sources/routing"
 import { decideStatement, findStatementMatches } from "@/lib/ledger-receipt-service"
 import type { SourceRecordInput, SourceSnapshot } from "@/lib/ledger-sources/types"
 import {
@@ -189,7 +189,7 @@ function jobOf(provider: string) {
 
 /**
  * 新しい明細の行き先を決める。もう一方の取り込み元に同じ支払い・振替があればまとめ、決め手が無ければ
- * 取引を作らず確認待ちにする（#2130）。それ以外は `placeNewStatement`。`crossSource` はMEを使うときだけ真。
+ * 取引を作らず確認待ちにする（#2130）。それ以外は `placeNewStatement`。`crossSource` はMEを使う口座かMEの記録があるときだけ真。
  */
 async function placeStatement(
     db: Db,
@@ -319,13 +319,14 @@ export async function syncSourceSnapshotLocked(
     }
 
     const provider = snapshot.provider
-    const [user, accountRows] = await Promise.all([
+    const [user, accountRows, mfRecord] = await Promise.all([
         prisma.user.findUnique({ where: { id: userId }, select: { ledgerSourceStartDate: true } }),
         prisma.ledgerAccount.findMany({ where: { userId }, select: { id: true, importProvider: true, importSwitchDate: true } }),
+        prisma.ledgerSourceRecord.findFirst({ where: { userId, provider: MF_PROVIDER }, select: { id: true } }),
     ])
     const accounts = new Map<number, AccountImportSetting>(accountRows.map((a) => [a.id, a]))
     const mfSince = earliestMfSwitchDate(accountRows)
-    const crossSource = mfSince !== null
+    const crossSource = usesCrossSource(accountRows, mfRecord !== null)
     // MEは口座の切り替え日が取り込み開始日になる
     const startDate = provider === MF_PROVIDER ? mfSince : (user?.ledgerSourceStartDate ?? null)
     if (!startDate) {
