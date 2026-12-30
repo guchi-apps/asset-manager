@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic"
 export async function GET(request: NextRequest) {
     const result = await handleGetFurusato(
         request.nextUrl.searchParams.get("year"),
-        createFurusatoApiDeps(request.headers.get("authorization"))
+        createFurusatoApiDeps(request.headers.get("authorization"), "read", "GET /api/furusato")
     )
     return NextResponse.json(result.body, { status: result.status })
 }

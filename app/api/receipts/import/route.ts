@@ -4,7 +4,7 @@ import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
 import { importPayment, validatePaymentImportInput, type PaymentImportInput } from "@/lib/payment-import"
 
 async function isAuthorized(request: NextRequest): Promise<boolean> {
-    return isAutomationAuthorizedShared(request.headers.get("authorization"))
+    return isAutomationAuthorizedShared(request.headers.get("authorization"), "receipt-import", "POST /api/receipts/import")
 }
 
 export async function POST(request: NextRequest) {
