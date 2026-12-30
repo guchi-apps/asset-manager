@@ -87,5 +87,6 @@ function describeReason(
     }
     if (result.shadowed.some((c) => c.categoryId === id)) return "内訳を別の資産が使っているため、合計は反映しません"
     if (result.missing.some((c) => c.categoryId === id)) return `この名前が${label}に見つかりません`
-    return "反映できません。同じ名前をほかの資産にも設定していないか確認してください"
+    // 残高か銘柄の一覧が空の取得結果では「見つからない」を判定できないので、名前の間違いも含めて案内する（#2167）
+    return `反映できません。名前が${label}の表示と合っているか、同じ名前をほかの資産にも設定していないか確認してください`
 }

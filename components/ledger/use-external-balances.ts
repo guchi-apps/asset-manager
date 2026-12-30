@@ -3,7 +3,7 @@
 import * as React from "react"
 
 import { getExternalBalancesAction } from "@/app/actions/ledger"
-import type { ExternalBalance } from "@/lib/ledger-external-balance"
+import { unreadExternalSources, type ExternalBalance } from "@/lib/ledger-external-balance"
 import type { MfReadStatus } from "@/lib/ledger-external-balance-service"
 import { MF_PROVIDER } from "@/lib/ledger-sources/mapping"
 import type { PointSettingView } from "@/lib/ledger-points"
@@ -22,6 +22,8 @@ export function useExternalBalances(accountKey: string, enabled = true) {
     // 設定を保存したあとに同じ読み込みをやり直すための番号（#1603）
     const [reloadKey, setReloadKey] = React.useState(0)
     const [error, setError] = React.useState<string | null>(null)
+    // `error` がZaimだけの失敗か（MEの口座に「読めなかった」を出さないため。#2167）
+    const [zaimOnly, setZaimOnly] = React.useState(false)
     // 読み込みが終わった（成功・失敗）か。終わる前に保存すると「Zaimが更新されるまで使う」が付かない（#2082）
     const [settled, setSettled] = React.useState(false)
     React.useEffect(() => {
@@ -30,6 +32,7 @@ export function useExternalBalances(accountKey: string, enabled = true) {
         let cancelled = false
         setSettled(false)
         setError(null)
+        setZaimOnly(false)
         getExternalBalancesAction()
             .then((result) => {
                 if (cancelled) return
@@ -44,6 +47,7 @@ export function useExternalBalances(accountKey: string, enabled = true) {
                 if (result.data.zaimError !== null) {
                     // Zaimだけ読めなかったときは、読み込み済みのZaimの残高・ポイントを残す（#2159）
                     setError(result.data.zaimError)
+                    setZaimOnly(true)
                     setBalances((prev) => new Map([...[...prev].filter(([, b]) => b.provider !== MF_PROVIDER), ...next]))
                     return
                 }
@@ -62,5 +66,6 @@ export function useExternalBalances(accountKey: string, enabled = true) {
         }
     }, [accountKey, enabled, reloadKey])
     const reload = React.useCallback(() => setReloadKey((k) => k + 1), [])
-    return { balances, fetchedAt, mf, points, pointSettings, reload, error, loading: enabled && !settled }
+    const unread = unreadExternalSources({ error, zaimOnly, mf })
+    return { balances, fetchedAt, mf, points, pointSettings, reload, error, unread, loading: enabled && !settled }
 }

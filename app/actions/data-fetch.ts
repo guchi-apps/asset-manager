@@ -147,7 +147,7 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
     // MEの口座名は口座へ対応付けるまで取引にならないため、候補はAIDEの応答から足す（#2130）。読めなければ出さない
     if (canUseZaim && ledger) {
         try {
-            ledger.mapping = withMfAccountNames(ledger.mapping, await loadMfAccountNames())
+            ledger.mapping = withMfAccountNames(ledger.mapping, ledger.accounts, await loadMfAccountNames())
         } catch (error) {
             console.error("MEの口座名の読み出しに失敗しました", error)
         }
@@ -215,7 +215,11 @@ async function loadMoneyForwardState(): Promise<Pick<MoneyForwardSourceView, "la
 }
 
 /** 口座名の対応に、MEの明細・残高に出てくる口座名と明細の件数を足す（#2130）。残高の内訳の行は「残高のみ」にする（#2140） */
-function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows, updatedAt }: MfAccountNames): MappingOverview {
+function withMfAccountNames(
+    mapping: MappingOverview,
+    ledgerAccounts: readonly LedgerAccountView[],
+    { counts, balanceRows, updatedAt }: MfAccountNames
+): MappingOverview {
     const rest = new Map(counts)
     const restBalances = new Map([...balanceRows].filter(([name]) => !counts.has(name)))
     const accounts = mapping.accounts.map((a) => {
@@ -265,7 +269,7 @@ function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows, upd
         const elapsed = at ? now - Date.parse(at) : NaN
         return at && !Number.isNaN(elapsed) ? { ...a, sourceUpdatedAt: { at, days: Math.max(0, Math.floor(elapsed / 86_400_000)) } } : a
     })
-    return { ...mapping, accounts: markFollowingRows(withUpdatedAt, balanceRows.keys()) }
+    return { ...mapping, accounts: markFollowingRows(withUpdatedAt, balanceRows.keys(), new Set(ledgerAccounts.filter((a) => a.kind === "SECURITIES").map((a) => a.id))) }
 }
 
 /**
