@@ -10,7 +10,7 @@ import { runMfLedgerSyncAction, runZaimLedgerSyncAction } from "@/app/actions/le
 import { runZaimSyncAction } from "@/app/actions/zaim"
 import type { DataFetchRunDetail } from "@/lib/data-fetch-log"
 import { accountRowTab } from "@/lib/data-fetch-mapping-view"
-import { describeDataFetchStatus, formatDataFetchTimestamp } from "@/lib/data-fetch-view"
+import { countRunIssues, describeDataFetchStatus, formatDataFetchTimestamp } from "@/lib/data-fetch-view"
 import { describeZaimFreshness } from "@/lib/zaim-freshness"
 import { CountBadge, LinkRow, ListGroup } from "./list-ui"
 import { DATA_FETCH_SECTIONS, type DataFetchSection } from "./sections"
@@ -49,7 +49,9 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
     const unmappedCategoryCount = categories.filter((c) => c.resolvedCategoryId === null).length
     const reviewCount = ledger?.sync.review.length ?? 0
     const notReflected = data.valuation?.notReflected ?? 0
-    const failedRuns = [zaimRun, moneyForwardRun].filter((run): run is DataFetchRunDetail => run !== null && run.skipped + run.failed > 0)
+    const runIssues = [zaimRun, moneyForwardRun].reduce((sum, run) => sum + (run ? countRunIssues(run) : 0), 0)
+    const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT")
+    const recurringIssues = recurringRun ? countRunIssues(recurringRun) : 0
     const freshnessLabel = data.source ? describeZaimFreshness(data.source.freshness) : null
 
     const moneyForward = data.moneyForward
@@ -117,7 +119,7 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
         <LinkRow href={`/data-fetch/${section}`} title={DATA_FETCH_SECTIONS[section]} summary={summary} badge={badge} />
     )
     const badge = (count: number) => (count > 0 ? <CountBadge>{count}件</CountBadge> : null)
-    const hasAttention = unmappedCount + unmappedCategoryCount + reviewCount + notReflected + failedRuns.length > 0
+    const hasAttention = unmappedCount + unmappedCategoryCount + reviewCount + notReflected + runIssues + recurringIssues > 0
 
     const refreshButton = (
         <Button
@@ -180,12 +182,9 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
                             {notReflected > 0 && (
                                 <LinkRow href="/data-fetch/valuations" title="投資資産で反映されないもの" badge={badge(notReflected)} />
                             )}
-                            {failedRuns.length > 0 && (
-                                <LinkRow
-                                    href="/data-fetch/runs"
-                                    title="取り込みで見送り・失敗"
-                                    badge={badge(failedRuns.reduce((sum, run) => sum + run.skipped + run.failed, 0))}
-                                />
+                            {runIssues > 0 && <LinkRow href="/data-fetch/runs" title="取り込みで見送り・失敗" badge={badge(runIssues)} />}
+                            {recurringIssues > 0 && (
+                                <LinkRow href="/data-fetch/recurring" title="積立の自動登録で失敗" badge={badge(recurringIssues)} />
                             )}
                         </ListGroup>
                     )}

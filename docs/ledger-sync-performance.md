@@ -59,7 +59,7 @@ asset-manager側の使い方は次のとおり。
 | 巡回済みを取り込む（旧「最新を取得」） | `fetchLatestZaimAction` → `runLedgerSyncCore`（家計簿（Zaim・ME）＋スマートレシート・Amazon）。データ取得画面の「Zaimを取り込む」とは違い、MEも取り込み、投資資産の評価額は取り込まない | AIDEのキャッシュ（`GET /api/money/transactions`・`GET /api/money/mf/transactions`。`AIDE_READ_SECRET`） | 数秒 |
 | Zaimから取り直す | AIDEにZaimの明細一覧をその場で読み直させ（`POST /api/zaim/money-list/refresh`。aide#863）、成功したら「巡回済みを取り込む」と同じ取り込みを流す | AIDE → Zaim（`AIDE_ZAIM_WRITE_SECRET`）、そのあとAIDEのキャッシュ | 1〜3分 |
 
-- **「巡回済みを取り込む」はAIDEが巡回したキャッシュを読むだけで、Zaim本体からは取り直さない。** 巡回は1日2回（11:30・23:30）。巡回後にZaimへ入った明細は「Zaimから取り直す」で入る
+- **「巡回済みを取り込む」はAIDEが巡回したキャッシュを読むだけで、Zaim本体からは取り直さない。** 巡回は1日2回（10:30・22:30）。巡回後にZaimへ入った明細は「Zaimから取り直す」で入る
 - 「Zaimから取り直す」は商品内訳の再取得と同じ非同期で、`startZaimRefetchAction` が受付（`jobId`）を返し、画面が `getZaimRefetchJobAction` を4秒ごとに読む（`lib/zaim-aide-refresh.ts` の `requestMoneyListRefresh` / `fetchMoneyListRefreshJob`）。1つのリクエストで待ち切らないのは、1〜3分かかってタイムアウトしうるため。8分で待つのをやめる（AIDE側の読み直しは続き、次の取り込みで入る）
 - **依頼には書き込み用、取り込みには読み取り用のシークレットが要る。** どちらかが無ければ依頼しない（取り直しだけ成功して取り込めない、を避けるため）。取り直しは成功して取り込みだけ失敗したときは、そう分けてトーストに出す
 - **読むだけで、Zaimの取引は登録・更新・削除しない。** 銀行・カードからZaimへの反映（Zaimの「データを更新する」。最大45分）はここに含まない。AIDEは定期ジョブ `zaim-refresh`（巡回の60分前）でしか押しておらず、外から依頼する口は aide#918 で検討中

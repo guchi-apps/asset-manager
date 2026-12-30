@@ -412,6 +412,17 @@ export function describeDataFetchReason(
     }
 }
 
+/**
+ * 連携トップの「対応が必要」に出す、実行1回ぶんの件数（#2175）。取得元が古くて保存に進まなかった実行や
+ * 失敗した実行は明細が無くても1件と数える。積立の見送りは「入金日でない」などの通常の結果を含むので数えない
+ */
+export function countRunIssues(run: Pick<RunCountsForStatus, "job" | "status" | "skipped" | "failed">): number {
+    if (run.job === "RECURRING_DEPOSIT") return run.failed
+    const count = run.skipped + run.failed
+    if (count > 0) return count
+    return run.status === "FAILED" || run.status === "SKIPPED" ? 1 : 0
+}
+
 /** 見送りの理由を決めるのに要る、明細1件ぶんの値。`DataFetchItemView` のうち使うものだけ */
 export interface SkippedItemFields {
     outcome: DataFetchOutcomeKey

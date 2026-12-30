@@ -2,6 +2,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import {
     applySettledSkips,
+    countRunIssues,
     splitLargeDiffAlert,
     describeDataFetchReason,
     describeDataFetchStatus,
@@ -345,5 +346,18 @@ describe("画面で片付けた見送りとホームの乖離警告 (#1767)", ()
         const settled = { ...run, status: "SUCCESS" as const, skipped: 0 }
         const result = splitLargeDiffAlert({ ...settled, items: [{ ...item, resolvedAt: "2026-12-06T00:00:00Z" }] })
         assert.deepEqual(result, { largeDiffs: [], hasOtherIssues: false })
+    })
+})
+
+describe("countRunIssues (#2175)", () => {
+    const run = { job: "ZAIM_VALUATION" as const, status: "SUCCESS" as const, skipped: 0, failed: 0 }
+    it("明細の無い失敗・保存見送りは1件と数える", () => {
+        assert.equal(countRunIssues(run), 0)
+        assert.equal(countRunIssues({ ...run, status: "SKIPPED" }), 1)
+        assert.equal(countRunIssues({ ...run, status: "PARTIAL", skipped: 2, failed: 1 }), 3)
+    })
+    it("積立は失敗だけを数える", () => {
+        assert.equal(countRunIssues({ ...run, job: "RECURRING_DEPOSIT", status: "PARTIAL", skipped: 3 }), 0)
+        assert.equal(countRunIssues({ ...run, job: "RECURRING_DEPOSIT", status: "FAILED", failed: 1 }), 1)
     })
 })

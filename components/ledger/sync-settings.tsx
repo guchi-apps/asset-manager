@@ -42,7 +42,7 @@ function formatDateTime(iso: string): string {
 
 /**
  * Zaimからの明細の取り込み（Issue #817）。取り込み開始日・直近の実行・要対応を出す。
- * 毎日 1:02・7:02・13:02・19:02・23:02 に自動で取り込む（AIDEの巡回のあと）。
+ * 毎日 11:02・23:02 に自動で取り込む（AIDEの巡回のあと）。
  */
 export function SyncSettings({
     sync,
@@ -94,7 +94,7 @@ export function SyncSettings({
                     <CardTitle className="flex items-center gap-1.5">
                         明細の取り込み
                         <HelpTip>
-                            当月と前月ぶんのZaimの明細を、毎日 1:02、7:02、13:02、19:02、23:02 に取り込みます。
+                            当月と前月ぶんのZaimの明細を、毎日 11:02 と 23:02 に取り込みます。
                             取り込んだ明細はその後も家計簿に残ります。Zaimで見当たらなくなった明細は消さずに、下の「要対応」に出します。
                             続けて、スマートレシートとAmazonの明細（直近60日）をレシート・メールの一覧へ取り込みます。
                         </HelpTip>
