@@ -541,6 +541,8 @@ export function AccountSettings({
             <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 flex-col gap-1">
                     {external.error && <p className="text-sm text-amber-700 dark:text-amber-400">Zaimの残高を読めませんでした：{external.error}</p>}
+                    {/* 残高が古い口座の有無によらず出す（読めないときは「古い」と判定できる残高も無い。#2159） */}
+                    {external.mf?.warning && <p className="text-sm text-amber-700 dark:text-amber-400">{external.mf.warning}</p>}
                 </div>
                 {/* 画面幅によらず右上に固定する。ボタンを並べないので右へはみ出さない（#1562） */}
                 <div className="ml-auto flex shrink-0 items-center">
@@ -632,6 +634,11 @@ export function AccountSettings({
                                     <span className="block text-xs">
                                         {externalSourceLabels(staleRecordable.map((a) => zaimBalanceOf(a)?.provider))}
                                         の更新が止まっているときは、残高を自分で記録できます
+                                    </span>
+                                )}
+                                {staleSources.has("ME") && external.mf?.fetchedAt && (
+                                    <span className="block text-xs">
+                                        アプリがMEを読んだ時刻: {formatFetchedAt(external.mf.fetchedAt)}。MEに新しい残高が出ているなら、次の読み取り（毎日8:10・20:10ごろ）で反映されます
                                     </span>
                                 )}
                             </span>

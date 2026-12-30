@@ -4,6 +4,8 @@ import * as React from "react"
 
 import { getExternalBalancesAction } from "@/app/actions/ledger"
 import type { ExternalBalance } from "@/lib/ledger-external-balance"
+import type { MfReadStatus } from "@/lib/ledger-external-balance-service"
+import { MF_PROVIDER } from "@/lib/ledger-sources/mapping"
 import type { PointSettingView } from "@/lib/ledger-points"
 import type { ZaimPoint } from "@/lib/zaim-aide"
 
@@ -14,6 +16,7 @@ import type { ZaimPoint } from "@/lib/zaim-aide"
 export function useExternalBalances(accountKey: string, enabled = true) {
     const [balances, setBalances] = React.useState<Map<number, ExternalBalance>>(new Map())
     const [fetchedAt, setFetchedAt] = React.useState<string | null>(null)
+    const [mf, setMf] = React.useState<MfReadStatus | null>(null)
     const [points, setPoints] = React.useState<ZaimPoint[]>([])
     const [pointSettings, setPointSettings] = React.useState<Record<string, PointSettingView>>({})
     // 設定を保存したあとに同じ読み込みをやり直すための番号（#1603）
@@ -36,7 +39,15 @@ export function useExternalBalances(accountKey: string, enabled = true) {
                     setError(result.error)
                     return
                 }
-                setBalances(new Map(result.data.balances.map((b) => [b.accountId, b])))
+                const next = result.data.balances.map((b) => [b.accountId, b] as const)
+                setMf(result.data.mf)
+                if (result.data.zaimError !== null) {
+                    // Zaimだけ読めなかったときは、読み込み済みのZaimの残高・ポイントを残す（#2159）
+                    setError(result.data.zaimError)
+                    setBalances((prev) => new Map([...[...prev].filter(([, b]) => b.provider !== MF_PROVIDER), ...next]))
+                    return
+                }
+                setBalances(new Map(next))
                 setFetchedAt(result.data.fetchedAt)
                 setPoints(result.data.points)
                 setPointSettings(result.data.pointSettings ?? {})
@@ -51,5 +62,5 @@ export function useExternalBalances(accountKey: string, enabled = true) {
         }
     }, [accountKey, enabled, reloadKey])
     const reload = React.useCallback(() => setReloadKey((k) => k + 1), [])
-    return { balances, fetchedAt, points, pointSettings, reload, error, loading: enabled && !settled }
+    return { balances, fetchedAt, mf, points, pointSettings, reload, error, loading: enabled && !settled }
 }

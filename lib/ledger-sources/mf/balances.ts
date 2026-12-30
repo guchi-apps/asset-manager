@@ -7,11 +7,14 @@
 import { requestAideJson } from "@/lib/zaim-aide"
 import { baseAccountName, composeAccountName, hasAccountDetail, MF_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
 import type { ExternalBalanceSource } from "@/lib/ledger-external-balance"
-import { MONEYFORWARD_SUMMARY_PATH } from "@/lib/moneyforward-aide"
+import { describeMoneyForwardHealth, MONEYFORWARD_SUMMARY_PATH, parseMoneyForwardStopped } from "@/lib/moneyforward-aide"
 import { oldestTimestamp } from "@/lib/zaim-match"
 
 export interface MfInstitutionBalances {
+    /** AIDEがMEを読んだ時刻。MEが金融機関から取った時刻（`lastUpdatedAt`）とは別 */
     fetchedAt: string | null
+    /** 取得の停止・遅れを伝える文。問題が無ければ null（#2159） */
+    warning: string | null
     deposits: ExternalBalanceSource[]
     liabilities: ExternalBalanceSource[]
     /** `金融機関／名称` ごとの残高 */
@@ -42,6 +45,11 @@ export function parseMfInstitutionBalances(payload: unknown): MfInstitutionBalan
     }
     return {
         fetchedAt: typeof body.fetchedAt === "string" ? body.fetchedAt : null,
+        warning: describeMoneyForwardHealth({
+            stopped: parseMoneyForwardStopped(body.stopped),
+            stale: body.stale === true,
+            empty: body.empty === true,
+        }),
         deposits: [...totals.deposit.values()],
         liabilities: [...totals.liability.values()],
         depositRows: [...rows.deposit.values()],
