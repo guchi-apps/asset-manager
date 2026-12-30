@@ -5,17 +5,14 @@ import { revalidatePath } from "next/cache"
 import { prisma } from "@/lib/prisma"
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
-import { fetchZaimSnapshotFromAide, ZaimAideError } from "@/lib/zaim-aide"
+import { fetchZaimSnapshotFromAide, ZaimAideError, type ZaimSnapshot } from "@/lib/zaim-aide"
+import type { LedgerAccountNameRef } from "@/lib/data-fetch-unmatched"
 import { describeMoneyForwardHealth, fetchMoneyForwardSnapshotFromAide } from "@/lib/moneyforward-aide"
 import {
-    buildZaimAliasTargets,
-    resolveEntriesForSource,
     resolveZaimEntries,
     splitAliases,
     toMatchKey,
     type ValuationSourceKey,
-    type ZaimResolvedEntry,
-    type ZaimResolveResult,
 } from "@/lib/zaim-match"
 import {
     describeZaimFreshness,
@@ -31,22 +28,15 @@ import {
     type ZaimHoldingCandidate,
 } from "@/lib/zaim-holding-candidates"
 import { buildZaimFetchItems } from "@/lib/zaim-sync-report"
-import { recordDataFetchRun } from "@/lib/data-fetch-log"
+import { loadLedgerAccountNames, recordDataFetchRun } from "@/lib/data-fetch-log"
 import { valuationSourceName, type DataFetchJobKey } from "@/lib/data-fetch-view"
 import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 
-/** 取得元1つぶんのテスト読み込みの結果 */
-export type ValuationTestResult =
+/** 取得元1つぶんの、いま取得できている内容 */
+export type ValuationSourceResult =
     | {
           success: true
-          /** 対応付けできた項目。評価額入力欄へ反映する。 */
-          entries: ZaimResolvedEntry[]
-          /** どの名称にも対応付かなかった項目 */
-          unmatched: string[]
-          /** 反映されない理由の表示に使う（#2160） */
-          needsReview: ZaimResolveResult["needsReview"]
-          shadowed: ZaimResolveResult["shadowed"]
-          missing: ZaimResolveResult["missing"]
+          snapshot: ZaimSnapshot
           /** いつ巡回した結果か。AIDEは日次のため、押した瞬間の値ではない。 */
           freshness: ZaimFreshness
           /** MEの取得が止まっている・古いときの一文 */
@@ -54,8 +44,14 @@ export type ValuationTestResult =
       }
     | { success: false; error: string }
 
-export type ZaimFetchResult =
-    | { success: true; zaim: ValuationTestResult; moneyForward: ValuationTestResult }
+export type ValuationSourcesResult =
+    | {
+          success: true
+          zaim: ValuationSourceResult
+          moneyForward: ValuationSourceResult
+          /** 家計簿の口座と対応付けたZaim名。取得項目の「家計簿で管理中」に使う */
+          ledgerAccounts: LedgerAccountNameRef[]
+      }
     | { success: false; error: string }
 
 /** 手動取り込みの結果。画面はこの件数をそのままトーストへ出す。 */
@@ -73,15 +69,6 @@ export type ZaimSyncActionResult =
           freshness: ZaimFreshness
       }
     | { success: false; error: string }
-
-/** 保存前の表示設定。テスト読み込みで編集中の値を評価するために受け取る。 */
-export interface ZaimTestSetting {
-    id: number
-    valuationAlias: string | null
-    isValuationTarget: boolean
-    valuationSource: ValuationSourceKey
-    moneyForwardAlias: string | null
-}
 
 const NOT_ALLOWED_ERROR =
     "この操作は許可されていません。Zaim連携は管理者のアカウントでのみ利用できます。"
@@ -211,24 +198,14 @@ async function runSourceSync(userId: string, source: ValuationSourceKey) {
 }
 
 /**
- * 表示設定のテスト読み込み。保存していない編集中の名称で対応付けを試し、
- * どの項目がどのカテゴリへいくら反映されるかを取得元ごとに返す。DBへは一切書き込まない。
+ * 「投資資産の取得元」が開いた時点で読む、取得元ごとの内容（#2171）。対応付けは画面側で編集中の名前に対して行う。
+ * DBへは一切書き込まない。
  */
-export async function testZaimFetchAction(
-    settings: ZaimTestSetting[]
-): Promise<ZaimFetchResult> {
+export async function getValuationSourcesAction(): Promise<ValuationSourcesResult> {
     const auth = await authorizeZaimUser()
     if ("error" in auth) return { success: false, error: auth.error }
 
-    // 名称は必ずDBから取り、クライアントからは対象IDと編集中の名称・取得元だけを受け取る。
-    const categories = await prisma.category.findMany({
-        where: { userId: auth.userId },
-        select: { id: true, name: true, valuationAlias: true },
-    })
-    // 並び順は `settings` のまま保つ（同名行の割り当て順を画面の並びで決めるため）。
-    const targets = buildZaimAliasTargets(settings, categories)
-
-    const test = async (source: ValuationSourceKey): Promise<ValuationTestResult> => {
+    const load = async (source: ValuationSourceKey): Promise<ValuationSourceResult> => {
         const name = source === "MONEYFORWARD" ? "ME" : "Zaim"
         try {
             const fetched =
@@ -236,22 +213,21 @@ export async function testZaimFetchAction(
                     ? await fetchMoneyForwardSnapshotFromAide()
                     : { ...(await fetchZaimSnapshotFromAide()), stopped: null }
             const { snapshot, stopped, ...freshness } = fetched
-            const { entries, unmatched, needsReview, shadowed, missing } = resolveEntriesForSource(
-                targets,
-                snapshot,
-                source
-            )
             const warning =
                 source === "MONEYFORWARD" ? describeMoneyForwardHealth({ ...freshness, stopped }) : null
-            return { success: true, entries, unmatched, needsReview, shadowed, missing, freshness, warning }
+            return { success: true, snapshot, freshness, warning }
         } catch (error) {
-            console.error(`${name} test fetch failed:`, error)
+            console.error(`${name} source fetch failed:`, error)
             return { success: false, error: describeZaimError(error, name) }
         }
     }
 
-    const [zaim, moneyForward] = await Promise.all([test("ZAIM"), test("MONEYFORWARD")])
-    return { success: true, zaim, moneyForward }
+    const [zaim, moneyForward, ledgerAccounts] = await Promise.all([
+        load("ZAIM"),
+        load("MONEYFORWARD"),
+        loadLedgerAccountNames(auth.userId),
+    ])
+    return { success: true, zaim, moneyForward, ledgerAccounts }
 }
 
 /**

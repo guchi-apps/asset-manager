@@ -305,7 +305,7 @@ export function resolveEntriesForSource(
     }
 }
 
-/** 保存前の対応付け設定（テスト読み込みで画面から受け取る1件） */
+/** 保存前の対応付け設定（「投資資産の取得元」で編集中の1件） */
 export interface ZaimAliasSetting {
     id: number
     valuationAlias: string | null
@@ -315,11 +315,11 @@ export interface ZaimAliasSetting {
 }
 
 /**
- * テスト読み込みの対象を組み立てる。
+ * 編集中の設定で対応付けを試すときの対象を組み立てる。
  *
  * **`settings` の並び順をそのまま保つ。** 同名の行が複数あるときの割り当ては
  * `resolveZaimEntries` へ渡した配列の順で決まるため、保存済みの `valuationOrder` や
- * DBの返す順で組み直すと、**画面で入れ替えた順番がテスト読み込みに反映されない**（#340）。
+ * DBの返す順で組み直すと、**画面で入れ替えた順番がその場の表示に反映されない**（#340）。
  *
  * 名称は必ずDB側（`categories`）から取り、クライアントの値は使わない。
  * DBに無いID・対象外の項目は落とす。

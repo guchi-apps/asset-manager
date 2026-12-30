@@ -79,7 +79,7 @@ describe("describeDataFetchReason", () => {
     })
 
     it("tells the user where to fix an unmatched entry", () => {
-        assert.ok(describeDataFetchReason("unmatched").advice.includes("対応付け設定"))
+        assert.ok(describeDataFetchReason("unmatched").advice.includes("投資資産の取得元"))
     })
 })
 

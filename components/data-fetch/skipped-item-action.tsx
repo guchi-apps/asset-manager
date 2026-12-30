@@ -174,7 +174,7 @@ export function SkippedItemActions({ item }: { item: DataFetchItemView }) {
                                         {preview.previousValue === null ? "" : ` ${yen(preview.previousValue)} から`}
                                         {` ${yen(preview.target)} にします。`}
                                         {preview.action === "zeroAndDetach"
-                                            ? "毎晩の取得の対象から外し、「見当たらない」に出なくなります。買い直したときは「対応付け設定」で対象に戻してください。"
+                                            ? "毎晩の取得の対象から外し、「見当たらない」に出なくなります。買い直したときは「投資資産の取得元」で対象に戻してください。"
                                             : "翌晩からはこの値を基準に取得します。"}
                                     </p>
                                     {preview.recordSaleFirst && (

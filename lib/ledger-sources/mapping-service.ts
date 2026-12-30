@@ -2,6 +2,7 @@
  * 取り込み元の名前の対応表の読み書きと、対応表の一括適用（Issue #816）。
  */
 import type { Prisma } from "@prisma/client"
+import type { RowBalance } from "@/lib/data-fetch-mapping-view"
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
 import { lockAccountForDelete, lockAccountsForWrite } from "@/lib/ledger-account-lock"
@@ -61,6 +62,8 @@ export interface AccountNameView {
     balanceOnly: boolean
     /** `balanceOnly` の行の、Zaimの残高（円）。それ以外は null */
     balanceAmount: number | null
+    /** 取り込み元から取得した残高（#2171）。データ連携画面がAIDEの応答から足す。取れなければ付かない */
+    balances?: RowBalance[]
     /** 対応の行が無く、連携先の対応に従う内訳の行（#2153・#2155。`markFollowingRows`）。未対応に数えない */
     followsBase?: FollowedMapping
     /** MEの行で、AIDEが持っている明細の件数（#2130）。取り込み前の名前にも付く */

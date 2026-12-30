@@ -5,7 +5,7 @@ import { baseAccountName, isLedgerProvider, MF_PROVIDER, normalizeExternalName }
 import { AIDE_MF_TRANSACTIONS_PATH } from "@/lib/ledger-sources/mf/fetch"
 import { accountNamesOf } from "@/lib/ledger-sources/routing"
 import { parseMfTransactions } from "@/lib/ledger-sources/mf/adapter"
-import { parseMfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
+import { parseMfInstitutionBalances, type MfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
 import { matchMfOnlineAccounts } from "@/lib/ledger-sources/mf/online-accounts"
 import { MONEYFORWARD_SUMMARY_PATH } from "@/lib/moneyforward-aide"
 import { requestAideJson } from "@/lib/zaim-aide"
@@ -30,6 +30,8 @@ export interface MfAccountNames {
     balanceRows: Map<string, number>
     /** 連携先の名前と、MEが金融機関から最後に取得した時刻（#2155） */
     updatedAt: Map<string, string | null>
+    /** 金融機関ごとの合計と内訳の残高（預金と負債は別。#2171）。残高を読めなければ null */
+    institutions: MfInstitutionBalances | null
 }
 
 /**
@@ -40,6 +42,7 @@ export async function loadMfAccountNames(): Promise<MfAccountNames> {
     const names = new Map<string, number>()
     const balanceRows = new Map<string, number>()
     let updatedAt = new Map<string, string | null>()
+    let institutions: MfInstitutionBalances | null = null
     const [transactions, summary] = await Promise.allSettled([requestAideJson(AIDE_MF_TRANSACTIONS_PATH), requestAideJson(MONEYFORWARD_SUMMARY_PATH)])
     if (transactions.status === "fulfilled") {
         for (const record of parseMfTransactions(transactions.value).records) {
@@ -62,9 +65,10 @@ export async function loadMfAccountNames(): Promise<MfAccountNames> {
         updatedAt = matched.updatedAt
         for (const name of matched.missing) names.set(name, 0)
         const parsed = parseMfInstitutionBalances(summary.value)
+        institutions = parsed
         // 行が1つだけの金融機関も出す。明細の内訳と残高の名称が違うカードは、この行を対応付ける（#2146）
         for (const row of [...parsed.depositRows, ...parsed.liabilityRows]) balanceRows.set(row.name, row.amount)
     }
     if (transactions.status === "rejected" && summary.status === "rejected") throw transactions.reason
-    return { counts: names, balanceRows, updatedAt }
+    return { counts: names, balanceRows, updatedAt, institutions }
 }
