@@ -107,7 +107,7 @@ function toAccounts(value: unknown): ZaimOnlineAccount[] {
     })
 }
 
-function toStopped(value: unknown): MoneyForwardSnapshot["stopped"] {
+export function parseMoneyForwardStopped(value: unknown): MoneyForwardSnapshot["stopped"] {
     if (!value || typeof value !== "object") return null
     const record = value as Record<string, unknown>
     return { since: toText(record.since) || null, reason: toText(record.reason) || "取得を停止しています" }
@@ -136,7 +136,7 @@ export function parseMoneyForwardSummary(payload: unknown): MoneyForwardSnapshot
         stale: summary.stale === true,
         empty: summary.empty === true,
         staleAccounts: toAccounts(summary.staleAccounts),
-        stopped: toStopped(summary.stopped),
+        stopped: parseMoneyForwardStopped(summary.stopped),
     }
 }
 
@@ -154,7 +154,7 @@ export function describeMoneyForwardHealth(
     }
     if (snapshot.empty) return "マネーフォワード MEの取得結果がまだありません。"
     if (snapshot.stale) {
-        return "マネーフォワード MEの取得が18時間以上止まっています。再ログインが必要な可能性があります。"
+        return "マネーフォワード MEの取得が18時間以上止まっています。読み取りの失敗か、ログイン切れの可能性があります。"
     }
     return null
 }

@@ -177,3 +177,12 @@ test("連携口座の一覧は、表記が違っても前方一致で当て、�
     assert.equal(updatedAt.get("架空銀行"), "2027-01-02T00:00:00+09:00")
     assert.deepEqual(missing, ["架空電子マネー"])
 })
+
+test("残高の応答から、読んだ時刻と停止・遅れの理由を取り出す", () => {
+    const fetchedAt = "2027-01-06T08:10:00+09:00"
+    const normal = parseMfInstitutionBalances({ fetchedAt, stale: false, stopped: null, balances: [] })
+    assert.deepEqual([normal.fetchedAt, normal.warning], [fetchedAt, null])
+    assert.match(parseMfInstitutionBalances({ fetchedAt, stale: true }).warning ?? "", /18時間以上.*読み取りの失敗/)
+    assert.match(parseMfInstitutionBalances({ fetchedAt, stopped: { since: fetchedAt, reason: "ログイン切れ" } }).warning ?? "", /停止しています（ログイン切れ）/)
+    assert.match(parseMfInstitutionBalances({ empty: true, stale: true }).warning ?? "", /まだありません/)
+})
