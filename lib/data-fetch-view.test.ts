@@ -127,7 +127,7 @@ describe("formatDataFetchTimestamp", () => {
 })
 
 describe("resolveDataFetchTrigger", () => {
-    // 判定に使うのはJSTの時刻。cronは Zaim評価額が 1・7・13・19・23時、積立が 23:10 JSTで発火する。
+    // 判定に使うのはJSTの時刻。cronは Zaim評価額が 11・23時、積立が 23:10 JSTで発火する。
     const zaimCron = new Date("2026-08-29T14:00:00Z") // JST 23:00
     const recurringCron = new Date("2026-08-29T14:10:00Z") // JST 23:10
 
@@ -186,12 +186,12 @@ describe("resolveScheduledRunDayKey (#1232)", () => {
         )
     })
 
-    // 1:00 の回は日付が変わった直後なので、実行日は新しい日（11/09）になる。
-    it("uses the new day for the 1:00 run", () => {
+    // 11:00 の回はJSTの日付が実行日になる（UTCでは 02:00 台）。
+    it("uses the JST day for the 11:00 run", () => {
         assert.equal(
             resolveScheduledRunDayKey({
                 job: "ZAIM_VALUATION",
-                at: new Date("2026-11-08T16:04:40Z"), // JST 11/09 01:04
+                at: new Date("2026-11-09T02:04:40Z"), // JST 11/09 11:04
                 underPm2: true,
             }),
             "2026-11-09"
