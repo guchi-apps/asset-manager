@@ -8,9 +8,10 @@ import { findZaimSyncUser } from "@/lib/zaim-sync"
  * 対象は `ZAIM_SYNC_USER_EMAIL` の1人に固定する。これらの口は `lib/public-paths.ts` でセッション検証を外しているため、守りはここだけ。
  */
 export async function authorizeFinanceApi(
-    authorization: string | null
+    authorization: string | null,
+    route: string
 ): Promise<{ userId: string; error?: undefined } | { userId?: undefined; error: NextResponse }> {
-    if (!(await isAutomationAuthorizedShared(authorization))) {
+    if (!(await isAutomationAuthorizedShared(authorization, "read", route))) {
         return { error: NextResponse.json({ status: "error", reason: "Unauthorized" }, { status: 401 }) }
     }
     const user = await findZaimSyncUser()

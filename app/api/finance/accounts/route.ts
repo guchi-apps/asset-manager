@@ -12,7 +12,7 @@ import { todayDayKey } from "@/lib/subscription-billing"
  * 表示している口座は画面と一致しない。ポイント口座は `pointAccounts` にptで返す。詳細は `docs/finance-api.md`。
  */
 export async function GET(request: NextRequest) {
-    const auth = await authorizeFinanceApi(request.headers.get("authorization"))
+    const auth = await authorizeFinanceApi(request.headers.get("authorization"), "GET /api/finance/accounts")
     if (auth.error) return auth.error
 
     const purposeParam = request.nextUrl.searchParams.get("purpose")

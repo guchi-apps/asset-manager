@@ -18,6 +18,7 @@ Issue #1960。モローのチャットから「口座の残高」「投資資産
 
 `/api/subscriptions` と同じ。`Authorization: Bearer <ZAIM_SYNC_SECRET>`（共有トークン `ASSET_MANAGER_ZAIM_SYNC_SECRET` を優先）、
 対象ユーザーは `ZAIM_SYNC_USER_EMAIL` の1人。実装は `lib/finance-api-auth.ts`。
+呼び出し元・操作ごとの値は `docs/automation-auth.md`。
 
 `lib/public-paths.ts` には4本を**1本ずつ**足してある（接頭辞では外さない。#1899）。`/api/finance/` の下に別のルートを足しても
 公開にはならないので、外から読ませるなら同じように1本ずつ足す。

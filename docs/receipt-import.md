@@ -1470,8 +1470,7 @@ Morrowのメール詳細から取り込むときは、品目の分割・カテ�
   同名が複数あるときは決め打ちせず確認待ちのまま。`items`を送った場合は対象外。口座は従来どおり未定で登録する
 - `/receipts`画面のバッジは`ReceiptSource.EXTERNAL_APP`（表示は「外部アプリ」）になる。どのアプリが
   送ったかは`sourceMetadata.app`で判別できる
-- 認証は既存と同じ共有の`ZAIM_SYNC_SECRET`のBearerを使う。アプリごとの鍵にする場合は、この受け口の
-  認証を「許可するシークレットの一覧」に変える必要がある（car-care#141・asset-manager#373のコメント参照）
+- 認証はBearer。呼び出し元ごとの値は`docs/automation-auth.md`
 - 汎用の外部アプリを増やすときは`PAYMENT_IMPORT_SOURCES`へ追加する
 
 ### 削除したレシートの取り込み直し（Issue #1440）

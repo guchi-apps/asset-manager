@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic"
 export async function POST(request: NextRequest) {
     const result = await handleCreateDonation(
         () => request.json(),
-        createFurusatoApiDeps(request.headers.get("authorization"))
+        createFurusatoApiDeps(request.headers.get("authorization"), "write", "POST /api/furusato/donations")
     )
     return NextResponse.json(result.body, { status: result.status })
 }
