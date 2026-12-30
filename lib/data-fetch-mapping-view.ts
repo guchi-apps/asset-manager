@@ -16,6 +16,7 @@ export interface AccountTabRow {
     accountId: number | null
     entryCount: number
     sourceCount?: number
+    balances?: readonly unknown[]
     followsBase?: unknown
 }
 
@@ -23,7 +24,7 @@ export interface AccountTabRow {
 export function accountRowTab(row: AccountTabRow, accountIds: ReadonlySet<number>): AccountTab {
     if (row.followsBase || row.target === "INFO_SOURCE") return "done"
     if (row.target === "ACCOUNT" && row.accountId !== null && accountIds.has(row.accountId)) return "done"
-    return row.entryCount === 0 && row.sourceCount === 0 ? "empty" : "attention"
+    return row.entryCount === 0 && row.sourceCount === 0 && !row.balances?.length ? "empty" : "attention"
 }
 
 export interface MatchableAccount {

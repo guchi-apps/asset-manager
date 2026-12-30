@@ -41,6 +41,8 @@ export interface NotReflectedRow {
     source: ValuationSourceKey
     alias: string
     reason: string
+    /** 利用者が直せる未反映か。取得元を読めていないもの・Zaimの名前が無い手入力の資産は false（#2175） */
+    actionable: boolean
 }
 
 /**
@@ -66,7 +68,9 @@ export function buildTestRows(
             reflected.push({ id: item.id, name: item.name, source, entry })
             continue
         }
-        notReflected.push({ id: item.id, name: item.name, source, alias, reason: describeReason(item.id, hasAlias, source, result) })
+        // MEは取得元に選んだ時点で名前が要る（定期実行も見送りに数える）。Zaimで名前が無いのは手入力の資産
+        const actionable = result.success && !result.freshness.empty && (hasAlias || source === "MONEYFORWARD")
+        notReflected.push({ id: item.id, name: item.name, source, alias, reason: describeReason(item.id, hasAlias, source, result), actionable })
     }
 
     return { reflected, notReflected }

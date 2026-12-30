@@ -208,7 +208,7 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
     return { valuation, moneyForward, ledger, latestRuns, history, canUseZaim, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
 }
 
-/** 投資資産の件数と、いま反映されない件数（連携トップの「対応が必要」に出す。#2171） */
+/** 投資資産の件数と、いま反映されず対応できる件数（連携トップの「対応が必要」に出す。#2171） */
 async function summarizeValuation(
     userId: string,
     sources: Record<ValuationSourceKey, { snapshot: ZaimSnapshot; freshness: { empty: boolean } } | null>
@@ -225,7 +225,7 @@ async function summarizeValuation(
         return { success: true as const, freshness: fetched.freshness, ...resolveEntriesForSource(targets, fetched.snapshot, source) }
     }
     const rows = buildTestRows(targets, { ZAIM: resolve("ZAIM"), MONEYFORWARD: resolve("MONEYFORWARD") })
-    return { total: targets.length, notReflected: rows.notReflected.length }
+    return { total: targets.length, notReflected: rows.notReflected.filter((row) => row.actionable).length }
 }
 
 /** 口座名の対応に、Zaimの残高一覧の残高を付ける（#2171） */
