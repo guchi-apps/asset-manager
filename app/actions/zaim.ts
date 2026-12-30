@@ -15,6 +15,7 @@ import {
     toMatchKey,
     type ValuationSourceKey,
     type ZaimResolvedEntry,
+    type ZaimResolveResult,
 } from "@/lib/zaim-match"
 import {
     describeZaimFreshness,
@@ -42,6 +43,10 @@ export type ValuationTestResult =
           entries: ZaimResolvedEntry[]
           /** どの名称にも対応付かなかった項目 */
           unmatched: string[]
+          /** 反映されない理由の表示に使う（#2160） */
+          needsReview: ZaimResolveResult["needsReview"]
+          shadowed: ZaimResolveResult["shadowed"]
+          missing: ZaimResolveResult["missing"]
           /** いつ巡回した結果か。AIDEは日次のため、押した瞬間の値ではない。 */
           freshness: ZaimFreshness
           /** MEの取得が止まっている・古いときの一文 */
@@ -231,10 +236,14 @@ export async function testZaimFetchAction(
                     ? await fetchMoneyForwardSnapshotFromAide()
                     : { ...(await fetchZaimSnapshotFromAide()), stopped: null }
             const { snapshot, stopped, ...freshness } = fetched
-            const { entries, unmatched } = resolveEntriesForSource(targets, snapshot, source)
+            const { entries, unmatched, needsReview, shadowed, missing } = resolveEntriesForSource(
+                targets,
+                snapshot,
+                source
+            )
             const warning =
                 source === "MONEYFORWARD" ? describeMoneyForwardHealth({ ...freshness, stopped }) : null
-            return { success: true, entries, unmatched, freshness, warning }
+            return { success: true, entries, unmatched, needsReview, shadowed, missing, freshness, warning }
         } catch (error) {
             console.error(`${name} test fetch failed:`, error)
             return { success: false, error: describeZaimError(error, name) }
