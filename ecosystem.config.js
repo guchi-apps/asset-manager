@@ -44,13 +44,13 @@ module.exports = {
       // node は実行ファイルなので interpreter: "none" を付ける（付けないとPM2が node で node を起動する）。
       // 本番は `npm ci --omit=dev` のため、tsx は dependencies に置いている。
       //
-      // 評価額のZaim自動取得。1日5回（1・7・13・19・23時）、AIDEが巡回し終えたキャッシュを読んで保存する。
+      // 評価額のZaim・マネーフォワード ME自動取得。1日2回（11時・23時。#2169）、AIDEが巡回し終えたキャッシュを読んで保存する。
       // 確認する人がいないため、スクリプト側の既定で「当日の評価額があれば上書きしない」
       // 「直近から±50%を超える値は保存しない」で動く。詳細は docs/zaim-auto-sync.md。
       // ZAIM_SYNC_USER_EMAIL / AIDE_READ_SECRET 未設定の場合は何もせず終了する。
       //
-      // **AIDE側の巡回（aide-zaim-sync.timer、0:30・6:30・12:30・18:30・22:30 JST）より後に動かす。**
-      // 先に動くと前回のキャッシュ（最大6時間前）を読んでしまう。
+      // **AIDE側の巡回（aide-zaim-sync.timer、10:30・22:30 JST）より後に動かす。**
+      // 先に動くと前回のキャッシュ（最大12時間前）を読んでしまう。
       name: "asset-manager-zaim-sync",
       script: "node",
       interpreter: "none",
@@ -61,7 +61,7 @@ module.exports = {
       instances: 1,
       exec_mode: "fork",
       autorestart: false,
-      cron_restart: "0 1,7,13,19,23 * * *",
+      cron_restart: "0 11,23 * * *",
       watch: false,
       env_production: {
         NODE_ENV: "production",
@@ -94,7 +94,7 @@ module.exports = {
       },
     },
     {
-      // 家計簿の明細の取り込み（Issue #817）。AIDEのZaim明細の巡回（0:30・6:30・12:30・18:30・22:30）が
+      // 家計簿の明細の取り込み（Issue #817）。AIDEのZaim明細の巡回（10:30・22:30）が
       // 終わったキャッシュを読み、家計簿の取引へ反映する。取り込み開始日を画面で保存するまでは何もしない。
       // 二重取り込みの防止はZaimの明細id（LedgerSourceRecord）で行うので、デプロイ直後の1回起動でも増えない。
       name: "asset-manager-ledger-sync",
@@ -105,7 +105,7 @@ module.exports = {
       instances: 1,
       exec_mode: "fork",
       autorestart: false,
-      cron_restart: "2 1,7,13,19,23 * * *",
+      cron_restart: "2 11,23 * * *",
       watch: false,
       env_production: {
         NODE_ENV: "production",

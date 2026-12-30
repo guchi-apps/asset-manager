@@ -100,27 +100,27 @@ export function describeDataFetchSchedule(job: DataFetchJobKey): string {
     switch (job) {
         case "ZAIM_VALUATION":
         case "MF_VALUATION":
-            return "毎日 1:00・7:00・13:00・19:00・23:00"
+            return "毎日 11:00・23:00"
         case "RECURRING_DEPOSIT":
             return "毎日 23:10"
         case "LEDGER_TRANSACTIONS":
         case "MF_LEDGER_TRANSACTIONS":
-            return "毎日 1:02・7:02・13:02・19:02・23:02"
+            return "毎日 11:02・23:02"
     }
 }
 
 /** そのジョブのcronがJSTの何分に発火するか（`ecosystem.config.js` と対にする）。1日に複数回動くジョブは全部並べる。 */
 export const DATA_FETCH_SCHEDULE_MINUTES: Record<DataFetchJobKey, readonly number[]> = {
-    ZAIM_VALUATION: [1 * 60, 7 * 60, 13 * 60, 19 * 60, 23 * 60],
+    ZAIM_VALUATION: [11 * 60, 23 * 60],
     // Zaimと同じプロセスで続けて取り込む（`scripts/zaim-sync.ts`）
-    MF_VALUATION: [1 * 60, 7 * 60, 13 * 60, 19 * 60, 23 * 60],
+    MF_VALUATION: [11 * 60, 23 * 60],
     // その日最後のZaim自動取得（23:00）がその日の評価額を保存し終えてから判定する。
     // 日付が変わる1:10では「今日」が翌日になり判定が成立しないため、日付内の最後に置く。
     RECURRING_DEPOSIT: [23 * 60 + 10],
-    // AIDEの明細の巡回（0:30・6:30・12:30・18:30・22:30）が終わってから読む（#817）。
-    LEDGER_TRANSACTIONS: [1 * 60 + 2, 7 * 60 + 2, 13 * 60 + 2, 19 * 60 + 2, 23 * 60 + 2],
+    // AIDEの明細の巡回（10:30・22:30）が終わってから読む（#817）。
+    LEDGER_TRANSACTIONS: [11 * 60 + 2, 23 * 60 + 2],
     // Zaimの取り込みと同じプロセスで続けて取り込む（`scripts/ledger-sync.ts`。#2130）
-    MF_LEDGER_TRANSACTIONS: [1 * 60 + 2, 7 * 60 + 2, 13 * 60 + 2, 19 * 60 + 2, 23 * 60 + 2],
+    MF_LEDGER_TRANSACTIONS: [11 * 60 + 2, 23 * 60 + 2],
 }
 
 /**
