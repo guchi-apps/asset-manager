@@ -1,6 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, matchExternalBalances, parseReconcileMode, planExternalReconciliation } from "./ledger-external-balance"
+import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, matchExternalBalances, parseReconcileMode, planExternalReconciliation, unreadExternalSources, unreadSourceLabel } from "./ledger-external-balance"
 
 const card = { id: 1, name: "三井住友カード", hasStatementFeed: true }
 const bank = { id: 2, name: "住信SBIネット銀行", hasStatementFeed: true }
@@ -73,6 +73,27 @@ describe("matchExternalBalances", () => {
         )
         assert.equal(result.has(2), false)
         assert.equal(result.get(1)?.amount, -10)
+    })
+})
+
+describe("unreadExternalSources", () => {
+    const ok = { fetchedAt: "2026-01-01T00:00:00Z", warning: null }
+
+    it("Zaimだけの失敗は、MEの口座には出さない", () => {
+        const unread = unreadExternalSources({ error: "理由", zaimOnly: true, mf: ok })
+        assert.deepEqual(unread, ["Zaim"])
+        assert.equal(unreadSourceLabel(["mf"], unread), null)
+        assert.equal(unreadSourceLabel(["mf", null], unread), "Zaim")
+    })
+
+    it("MEの読み取り失敗はMEの口座に出す。遅れの警告だけなら出さない", () => {
+        const failed = unreadExternalSources({ error: null, zaimOnly: false, mf: { fetchedAt: null, warning: "理由" } })
+        assert.equal(unreadSourceLabel(["mf"], failed), "ME")
+        assert.deepEqual(unreadExternalSources({ error: null, zaimOnly: false, mf: { ...ok, warning: "遅れ" } }), [])
+    })
+
+    it("読み込み全体の失敗は両方", () => {
+        assert.deepEqual(unreadExternalSources({ error: "理由", zaimOnly: false, mf: null }), ["Zaim", "ME"])
     })
 })
 

@@ -2,7 +2,11 @@
 
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
-import { fetchZaimSnapshotFromAide, ZaimAideError } from "@/lib/zaim-aide"
+import { prisma } from "@/lib/prisma"
+import { fetchZaimSnapshotFromAide, ZaimAideError, type ZaimSnapshot } from "@/lib/zaim-aide"
+import { resolveEntriesForSource, type ValuationSourceKey } from "@/lib/zaim-match"
+import { buildTestRows } from "@/lib/valuation-test-view"
+import { pickMfBalanceSources, type MfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
 import { describeMoneyForwardHealth, fetchMoneyForwardSnapshotFromAide } from "@/lib/moneyforward-aide"
 import { hasMoneyForwardTargets } from "@/lib/zaim-sync"
 import { describeZaimFreshness, type ZaimFreshness } from "@/lib/zaim-freshness"
@@ -28,7 +32,7 @@ import { getImportBatches, getLedgerPageData, getLedgerSyncStatus, getMappingOve
 import type { ImportBatchView } from "@/lib/ledger-sources/csv-service"
 import type { LedgerAccountView, LedgerCategoryView } from "@/lib/ledger-service"
 import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
-import { baseAccountName, dropCoveredBaseRows, MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER, markFollowingRows } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, dropCoveredBaseRows, MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER, markFollowingRows, hasAccountDetail, looseAccountKey } from "@/lib/ledger-sources/mapping"
 import { earliestMfSwitchDate } from "@/lib/ledger-sources/routing"
 import { loadMfAccountNames, type MfAccountNames } from "@/lib/ledger-sources/import-source-service"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
@@ -89,6 +93,8 @@ export interface DataFetchPageData {
     sourceError: string | null
     /** MEの取得元の状態と、MEを使っている範囲（#2129・#2130）。Zaim連携を許可されていなければ null */
     moneyForward: MoneyForwardSourceView | null
+    /** 投資資産の件数と、いま反映されない件数（#2171）。Zaim連携を許可されていなければ null */
+    valuation: { total: number; notReflected: number } | null
     /** 積立の自動登録の設定（#343）。1件も無ければ画面は案内だけを出す */
     recurringDeposits: RecurringDepositRuleView[]
     /** 今月の積立の状況（#696）。月の切り替えは画面からアクションで読む */
@@ -108,6 +114,7 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
             source: null,
             sourceError: null,
             moneyForward: null,
+            valuation: null,
             recurringDeposits: [],
             recurringMonth: null,
             ledgerAccounts: [],
@@ -143,11 +150,14 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
 
     let source: ZaimSourceView | null = null
     let sourceError: string | null = null
+    let zaimSnapshot: ZaimSnapshot | null = null
+    let zaimFreshness: ZaimFreshness | null = null
 
     // MEの口座名は口座へ対応付けるまで取引にならないため、候補はAIDEの応答から足す（#2130）。読めなければ出さない
     if (canUseZaim && ledger) {
         try {
-            ledger.mapping = withMfAccountNames(ledger.mapping, await loadMfAccountNames())
+            const names = await loadMfAccountNames()
+            ledger.mapping = withMfBalances(withMfAccountNames(ledger.mapping, ledger.accounts, names), names.institutions)
         } catch (error) {
             console.error("MEの口座名の読み出しに失敗しました", error)
         }
@@ -157,7 +167,9 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
     if (canUseZaim) {
         try {
             const { snapshot, ...freshness } = await fetchZaimSnapshotFromAide()
-            if (ledger) ledger.mapping = withBalanceOnlyAccounts(ledger.mapping, ledger.accounts, snapshot.balances)
+            zaimSnapshot = snapshot
+            zaimFreshness = freshness
+            if (ledger) ledger.mapping = withZaimBalances(withBalanceOnlyAccounts(ledger.mapping, ledger.accounts, snapshot.balances), snapshot.balances)
             source = {
                 freshness,
                 balances: snapshot.balances.map((balance) => ({
@@ -183,20 +195,88 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
 
     // まだMEを使っていなくても、設定への案内を出すために状態を読む
     let moneyForward: MoneyForwardSourceView | null = null
+    let valuation: DataFetchPageData["valuation"] = null
     if (canUseZaim) {
-        const [state, usedByAssets] = await Promise.all([loadMoneyForwardState(), hasMoneyForwardTargets(user.id)])
+        const [{ snapshot, freshness, ...state }, usedByAssets] = await Promise.all([loadMoneyForwardState(), hasMoneyForwardTargets(user.id)])
         moneyForward = { ...state, usedByAssets, usedByLedger: earliestMfSwitchDate(ledger?.accounts ?? []) !== null }
+        valuation = await summarizeValuation(user.id, {
+            ZAIM: zaimSnapshot && zaimFreshness ? { snapshot: zaimSnapshot, freshness: zaimFreshness } : null,
+            MONEYFORWARD: snapshot && freshness ? { snapshot, freshness } : null,
+        })
     }
 
-    return { moneyForward, ledger, latestRuns, history, canUseZaim, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
+    return { valuation, moneyForward, ledger, latestRuns, history, canUseZaim, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
+}
+
+/** 投資資産の件数と、いま反映されない件数（連携トップの「対応が必要」に出す。#2171） */
+async function summarizeValuation(
+    userId: string,
+    sources: Record<ValuationSourceKey, { snapshot: ZaimSnapshot; freshness: { empty: boolean } } | null>
+): Promise<{ total: number; notReflected: number }> {
+    const categories = await prisma.category.findMany({
+        where: { userId },
+        select: { id: true, name: true, isValuationTarget: true, valuationSource: true, valuationAlias: true, moneyForwardAlias: true },
+        orderBy: [{ valuationOrder: "asc" }, { id: "asc" }],
+    })
+    const targets = categories.filter((c) => c.isValuationTarget)
+    const resolve = (source: ValuationSourceKey) => {
+        const fetched = sources[source]
+        if (!fetched) return { success: false as const, error: "" }
+        return { success: true as const, freshness: fetched.freshness, ...resolveEntriesForSource(targets, fetched.snapshot, source) }
+    }
+    const rows = buildTestRows(targets, { ZAIM: resolve("ZAIM"), MONEYFORWARD: resolve("MONEYFORWARD") })
+    return { total: targets.length, notReflected: rows.notReflected.length }
+}
+
+/** 口座名の対応に、Zaimの残高一覧の残高を付ける（#2171） */
+function withZaimBalances(mapping: MappingOverview, balances: readonly { name: string; amount: number }[]): MappingOverview {
+    const byName = new Map(balances.map((b) => [looseAccountKey(b.name), b.amount] as const))
+    for (const b of balances) byName.set(b.name.trim(), b.amount)
+    return {
+        ...mapping,
+        accounts: mapping.accounts.map((a) => {
+            if (a.provider !== ZAIM_PROVIDER) return a
+            const amount = byName.get(a.externalName.trim()) ?? byName.get(looseAccountKey(a.externalName))
+            return amount === undefined ? a : { ...a, balances: [{ kind: "any" as const, amount }] }
+        }),
+    }
+}
+
+/**
+ * 口座名の対応に、MEの残高を預金と負債を分けて付ける（#2171）。内訳を別の口座へ対応付けた金融機関は、
+ * 残高合わせと同じく合計を使わない（`pickMfBalanceSources`）
+ */
+function withMfBalances(mapping: MappingOverview, institutions: MfInstitutionBalances | null): MappingOverview {
+    if (!institutions) return mapping
+    const mappings = mapping.accounts.filter((a) => a.provider === MF_PROVIDER && a.target === "ACCOUNT")
+    const { deposits, depositRows, liabilities, liabilityRows } = institutions
+    const sides = [
+        { kind: "deposit" as const, rows: depositRows, totals: pickMfBalanceSources(deposits, depositRows, mappings, { otherRows: liabilityRows }) },
+        { kind: "liability" as const, rows: liabilityRows, totals: pickMfBalanceSources(liabilities, liabilityRows, mappings, { otherRows: depositRows }) },
+    ]
+    return {
+        ...mapping,
+        accounts: mapping.accounts.map((a) => {
+            if (a.provider !== MF_PROVIDER) return a
+            const balances = sides.flatMap(({ kind, rows, totals }) => {
+                const found = (hasAccountDetail(a.provider, a.externalName) ? rows : totals).find((b) => b.name === a.externalName)
+                return found ? [{ kind, amount: found.amount }] : []
+            })
+            return balances.length > 0 ? { ...a, balances } : a
+        }),
+    }
 }
 
 /** MEの取得元の状態を一行にする。読めなくても画面は開けるようにする */
-async function loadMoneyForwardState(): Promise<Pick<MoneyForwardSourceView, "label" | "warn" | "warning">> {
+async function loadMoneyForwardState(): Promise<
+    Pick<MoneyForwardSourceView, "label" | "warn" | "warning"> & { snapshot: ZaimSnapshot | null; freshness: { empty: boolean } | null }
+> {
     try {
         const snapshot = await fetchMoneyForwardSnapshotFromAide()
         const { label, warn } = describeZaimFreshness(snapshot, "ME")
         return {
+            snapshot: snapshot.snapshot,
+            freshness: { empty: snapshot.empty },
             label: label.replace(/^ME取得:/, "MEの最新の値:"),
             warn,
             warning: describeMoneyForwardHealth(snapshot),
@@ -204,6 +284,8 @@ async function loadMoneyForwardState(): Promise<Pick<MoneyForwardSourceView, "la
     } catch (error) {
         console.error("取得元（AIDE・ME）の読み出しに失敗しました", error)
         return {
+            snapshot: null,
+            freshness: null,
             label: "MEの最新の値: 取得できません",
             warn: true,
             warning:
@@ -215,7 +297,11 @@ async function loadMoneyForwardState(): Promise<Pick<MoneyForwardSourceView, "la
 }
 
 /** 口座名の対応に、MEの明細・残高に出てくる口座名と明細の件数を足す（#2130）。残高の内訳の行は「残高のみ」にする（#2140） */
-function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows, updatedAt }: MfAccountNames): MappingOverview {
+function withMfAccountNames(
+    mapping: MappingOverview,
+    ledgerAccounts: readonly LedgerAccountView[],
+    { counts, balanceRows, updatedAt }: MfAccountNames
+): MappingOverview {
     const rest = new Map(counts)
     const restBalances = new Map([...balanceRows].filter(([name]) => !counts.has(name)))
     const accounts = mapping.accounts.map((a) => {
@@ -265,7 +351,7 @@ function withMfAccountNames(mapping: MappingOverview, { counts, balanceRows, upd
         const elapsed = at ? now - Date.parse(at) : NaN
         return at && !Number.isNaN(elapsed) ? { ...a, sourceUpdatedAt: { at, days: Math.max(0, Math.floor(elapsed / 86_400_000)) } } : a
     })
-    return { ...mapping, accounts: markFollowingRows(withUpdatedAt, balanceRows.keys()) }
+    return { ...mapping, accounts: markFollowingRows(withUpdatedAt, balanceRows.keys(), new Set(ledgerAccounts.filter((a) => a.kind === "SECURITIES").map((a) => a.id))) }
 }
 
 /**

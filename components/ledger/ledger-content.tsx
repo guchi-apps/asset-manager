@@ -172,7 +172,7 @@ function LedgerContentInner({
                 <MatchBanners matches={sync.matches.length} unmatched={sync.unmatched.length} />
                 {sync.review.length > 0 && (
                     <Link
-                        href="/data-fetch?open=zaim-sync"
+                        href="/data-fetch/sync"
                         className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                     >
                         <span>Zaimから取り込んだ明細に、確認が必要なものが {sync.review.length}件 あります</span>
@@ -198,7 +198,7 @@ function LedgerContentInner({
                 <MatchBanners matches={sync.matches.length} unmatched={sync.unmatched.length} />
                 {sync.review.length > 0 && (
                     <Link
-                        href="/data-fetch?open=zaim-sync"
+                        href="/data-fetch/sync"
                         className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                     >
                         <span>Zaimから取り込んだ明細に、確認が必要なものが {sync.review.length}件 あります</span>

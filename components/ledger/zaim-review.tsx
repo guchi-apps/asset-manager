@@ -268,7 +268,7 @@ export function ZaimReview({
                         <div className="min-w-0">
                             <p className="flex items-center gap-1.5 text-sm font-semibold">
                                 読み取り済みを取り込む
-                                <HelpTip>1日5回（0:30、6:30、12:30、18:30、22:30ごろ）Zaimを読み取った内容を取り込みます。数秒で終わります。</HelpTip>
+                                <HelpTip>1日2回（11時と23時ごろ）、Zaimから読み取った内容を取り込みます。数秒で終わります。</HelpTip>
                             </p>
                         </div>
                         <Button variant="outline" size="sm" className="w-full shrink-0 sm:w-auto" disabled={syncing} onClick={() => void fetchLatest()}>

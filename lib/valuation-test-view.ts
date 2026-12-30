@@ -1,8 +1,9 @@
 /**
- * 「対応付け設定」のテスト読み込み結果を、投資資産ごとの「反映される／されない（理由）」へ並べ直す（#2160）。
+ * 「投資資産の取得元」の取得結果を、投資資産ごとの「反映される／されない（理由）」へ並べ直す（#2160）。
  * **純粋関数だけを置く**（クライアントコンポーネントから読む）。
  */
-import { splitAliases, type ValuationSourceKey, type ZaimResolvedEntry, type ZaimResolveResult } from "./zaim-match"
+import type { ZaimSnapshot } from "./zaim-aide"
+import { accountHoldingName, splitAliases, toMatchKey, type ValuationSourceKey, type ZaimResolvedEntry, type ZaimResolveResult } from "./zaim-match"
 
 export interface TestViewItem {
     id: number
@@ -87,5 +88,56 @@ function describeReason(
     }
     if (result.shadowed.some((c) => c.categoryId === id)) return "内訳を別の資産が使っているため、合計は反映しません"
     if (result.missing.some((c) => c.categoryId === id)) return `この名前が${label}に見つかりません`
-    return "反映できません。同じ名前をほかの資産にも設定していないか確認してください"
+    // 残高か銘柄の一覧が空の取得結果では「見つからない」を判定できないので、名前の間違いも含めて案内する（#2167）
+    return `反映できません。名前が${label}の表示と合っているか、同じ名前をほかの資産にも設定していないか確認してください`
+}
+
+/** `valuationAlias`・`moneyForwardAlias`（`VARCHAR(191)`）に入る文字数 */
+export const ALIAS_MAX_LENGTH = 191
+const ALIAS_SEPARATOR = /[,、|]/
+
+export interface SourceOption {
+    /** 名前欄へ入れる表記 */
+    name: string
+    amount: number
+    /** 同じ名前の行が複数ある銘柄の行数。合計で出す */
+    rows: number
+}
+
+/** 取得できている項目。銘柄（`口座名/銘柄名`）の後に、口座の残高を並べる */
+export function listSourceOptions(snapshot: Pick<ZaimSnapshot, "balances" | "holdings">): SourceOption[] {
+    const options = new Map<string, SourceOption>()
+    for (const holding of snapshot.holdings) {
+        const name = accountHoldingName(holding)
+        const current = options.get(toMatchKey(name))
+        if (!current) options.set(toMatchKey(name), { name, amount: holding.amount, rows: 1 })
+        else {
+            current.amount += holding.amount
+            current.rows += 1
+        }
+    }
+    for (const balance of snapshot.balances) {
+        const key = toMatchKey(balance.name)
+        if (!options.has(key)) options.set(key, { name: balance.name, amount: balance.amount, rows: 1 })
+    }
+    return [...options.values()]
+}
+
+const aliasParts = (alias: string | null) => (alias ?? "").split(ALIAS_SEPARATOR).map((part) => part.trim()).filter(Boolean)
+
+/** 名前欄にその項目が登録されているか */
+export function hasAliasName(alias: string | null, name: string): boolean {
+    return splitAliases(alias).includes(toMatchKey(name))
+}
+
+/** 項目を押したときの名前欄。登録済みなら外し、無ければ足す。足せないときは理由を返す */
+export function toggleAliasName(alias: string | null, name: string): { alias: string | null } | { error: string } {
+    const key = toMatchKey(name)
+    const parts = aliasParts(alias)
+    const rest = parts.filter((part) => toMatchKey(part) !== key)
+    if (rest.length !== parts.length) return { alias: rest.join(",") || null }
+    if (ALIAS_SEPARATOR.test(name)) return { error: "名前に区切り文字（, 、 |）を含むため登録できません" }
+    const next = [...parts, name].join(",")
+    if ([...next].length > ALIAS_MAX_LENGTH) return { error: `名前欄の上限（${ALIAS_MAX_LENGTH}文字）を超えるため追加できません` }
+    return { alias: next }
 }

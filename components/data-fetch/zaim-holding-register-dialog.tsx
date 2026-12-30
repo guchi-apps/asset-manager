@@ -176,7 +176,7 @@ export function ZaimHoldingRegisterDialog({
 
                         <p className="text-[11px] leading-relaxed text-muted-foreground">
                             同じ口座の同名銘柄（旧NISA・新NISAなど）は合計で1件にしています。分けて持つなら、登録後に
-                            「対応付け設定」で同じ表示名をもう1つの資産にも付けます。取得原価は登録後に資産詳細の
+                            「投資資産の取得元」で同じ表示名をもう1つの資産にも付けます。取得原価は登録後に資産詳細の
                             「入金・投資」で記録してください。
                         </p>
                     </>
@@ -241,14 +241,14 @@ function HoldingRow({
                 {blocked && (
                     <p className="mt-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
                         口座の合計を資産「{row.accountTotalCategory}」で反映しているため登録できません（二重に数えます）。
-                        銘柄ごとに管理するなら、先に「対応付け設定」でその資産を自動取得から外し、資産詳細で
+                        銘柄ごとに管理するなら、先に「投資資産の取得元」でその資産を自動取得から外し、資産詳細で
                         評価額を0円にします（外しただけでは最後の値のまま残り、銘柄と二重に数えます）。
                     </p>
                 )}
                 {!blocked && row.sameNameCategory && (
                     <p className="mt-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-400">
                         同じ名前の資産「{row.sameNameCategory}」があります。手で作ってあるなら、登録せずに
-                        「対応付け設定」でその資産に表示名を貼り付けます。
+                        「投資資産の取得元」でその資産に表示名を登録します。
                     </p>
                 )}
             </div>
