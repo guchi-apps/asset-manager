@@ -5,6 +5,8 @@ import { findAccountMapping } from "@/lib/ledger-sources/mapping"
 import { parseMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-sources/mf/balances"
 import { isSameAccountDetailChange } from "@/lib/ledger-sources/sync-plan"
 import { parseMfTransactions } from "@/lib/ledger-sources/mf/adapter"
+import { matchMfOnlineAccounts } from "@/lib/ledger-sources/mf/online-accounts"
+import { acceptsRecord } from "@/lib/ledger-sources/routing"
 
 const entry = (over: Record<string, unknown>) => ({
     id: 1,
@@ -145,4 +147,42 @@ test("証券の口座は、連携先も同じ口座でも内訳の行の残高�
         { externalName: "架空証券／預り金", accountId: 3 },
     ]
     assert.deepEqual(balanceNames(pickMfBalanceSources(deposits, depositRows, mappings, { rowOnlyAccountIds: new Set([3]) })), [["架空証券／預り金", 700]])
+})
+
+test("相手の口座が「未設定」の振替は、口座名なしにして取り込む（#2155）", () => {
+    const [transfer, expense] = parseMfTransactions({
+        entries: [
+            entry({ id: 1, mode: "transfer", account: "架空カード", toAccount: "未設定", accountDetail: "A" }),
+            entry({ id: 2, account: "未設定" }),
+        ],
+    }).records
+    assert.deepEqual([transfer.fromName, transfer.toName], ["架空カード／A", null])
+    const accounts = new Map([[1, { id: 1, importProvider: "mf", importSwitchDate: "2027-01-01" }]])
+    const accountIdOf = (name: string) => (name === "架空カード／A" ? 1 : null)
+    assert.equal(acceptsRecord("mf", transfer, accountIdOf, accounts), true)
+    assert.equal(acceptsRecord("mf", expense, accountIdOf, accounts), false)
+})
+
+test("連携口座の一覧は、表記が違っても前方一致で当て、当たらないものだけを足す（#2155）", () => {
+    const { updatedAt, missing } = matchMfOnlineAccounts(
+        ["架空カード", "架空カード (ID連携)", "架空銀行"],
+        [
+            { name: "架空カード", lastUpdatedAt: "2027-01-01T00:00:00+09:00" },
+            { name: "架空銀行 (法人)", lastUpdatedAt: "2027-01-02T00:00:00+09:00" },
+            { name: "架空電子マネー", lastUpdatedAt: null },
+        ]
+    )
+    assert.equal(updatedAt.get("架空カード"), "2027-01-01T00:00:00+09:00")
+    assert.equal(updatedAt.get("架空カード (ID連携)"), undefined)
+    assert.equal(updatedAt.get("架空銀行"), "2027-01-02T00:00:00+09:00")
+    assert.deepEqual(missing, ["架空電子マネー"])
+})
+
+test("残高の応答から、読んだ時刻と停止・遅れの理由を取り出す", () => {
+    const fetchedAt = "2027-01-06T08:10:00+09:00"
+    const normal = parseMfInstitutionBalances({ fetchedAt, stale: false, stopped: null, balances: [] })
+    assert.deepEqual([normal.fetchedAt, normal.warning], [fetchedAt, null])
+    assert.match(parseMfInstitutionBalances({ fetchedAt, stale: true }).warning ?? "", /18時間以上.*読み取りの失敗/)
+    assert.match(parseMfInstitutionBalances({ fetchedAt, stopped: { since: fetchedAt, reason: "ログイン切れ" } }).warning ?? "", /停止しています（ログイン切れ）/)
+    assert.match(parseMfInstitutionBalances({ empty: true, stale: true }).warning ?? "", /まだありません/)
 })

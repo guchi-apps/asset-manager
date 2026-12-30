@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 
 import { Prisma } from "@prisma/client"
 
-import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
+import { isAutomationAuthorizedShared, type AutomationScope } from "@/lib/automation-auth"
 import { isIsoDate, parseConfirmWithdrawalInput } from "@/lib/ledger-card-withdrawal-confirm"
 import { WITHDRAWAL_HORIZON_DAYS } from "@/lib/ledger-card-withdrawal"
 import {
@@ -30,8 +30,8 @@ import { findZaimSyncUser } from "@/lib/zaim-sync"
 
 const MAX_HORIZON_DAYS = 62
 
-async function authorize(request: NextRequest) {
-    if (!(await isAutomationAuthorizedShared(request.headers.get("authorization")))) {
+async function authorize(request: NextRequest, scope: AutomationScope) {
+    if (!(await isAutomationAuthorizedShared(request.headers.get("authorization"), scope, `${request.method} /api/card-withdrawals`))) {
         return { error: NextResponse.json({ status: "error", reason: "Unauthorized" }, { status: 401 }) }
     }
     const user = await findZaimSyncUser()
@@ -40,7 +40,7 @@ async function authorize(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-    const auth = await authorize(request)
+    const auth = await authorize(request, "read")
     if ("error" in auth) return auth.error
 
     const daysParam = request.nextUrl.searchParams.get("days")
@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-    const auth = await authorize(request)
+    const auth = await authorize(request, "write")
     if ("error" in auth) return auth.error
 
     let body: unknown
@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-    const auth = await authorize(request)
+    const auth = await authorize(request, "write")
     if ("error" in auth) return auth.error
 
     const params = request.nextUrl.searchParams

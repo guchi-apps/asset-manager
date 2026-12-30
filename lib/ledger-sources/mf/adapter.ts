@@ -6,6 +6,8 @@
  * - 内容（`name`）をお店として扱う（MEには店名の欄が無い）
  * - `months` は全日を読めた暦月だけ。空なら「見当たらない」の判定をしない（Zaimの推定はしない）
  * - 「未分類」の大項目・中項目は分類なし
+ * - 口座名の「未設定」は口座が選ばれていないという表示なので、口座名なしにする（#2155）。名前のまま扱うと未対応の口座と
+ *   みなされ、相手の口座が未設定の振替が取り込まれない
  * - 振替の `account` / `toAccount` は画面の並びのまま。先の口座を出金元とみなす（向きは未確認）
  * - `accountDetail`（`account` の口座のカード名など。収入では入金先）と `toAccountDetail`（振替の入金先）があれば、
  *   口座名を `連携先／内訳` にする（#2140）
@@ -15,6 +17,7 @@ import type { SourceSnapshot } from "@/lib/ledger-sources/types"
 import { parseZaimTransactions } from "@/lib/ledger-sources/zaim/adapter"
 
 const UNCLASSIFIED = "未分類"
+const UNSET_ACCOUNT = "未設定"
 
 function classified(value: string | null): string | null {
     return value === UNCLASSIFIED ? null : value
@@ -31,7 +34,8 @@ export function parseMfTransactions(payload: unknown, now: Date = new Date()): S
             toDetail: normalizeExternalName(entry?.toAccountDetail),
         })
     }
-    const withDetail = (name: string | null, detail: string | null | undefined) => (name === null ? null : composeAccountName(name, detail ?? null))
+    const withDetail = (name: string | null, detail: string | null | undefined) =>
+        name === null || name === UNSET_ACCOUNT ? null : composeAccountName(name, detail ?? null)
     return {
         ...base,
         provider: MF_PROVIDER,

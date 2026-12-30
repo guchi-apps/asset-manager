@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 
 import { findZaimSyncUser } from "@/lib/zaim-sync"
-import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
+import { isAutomationAuthorizedShared, type AutomationScope } from "@/lib/automation-auth"
 import { createSubscription, listSubscriptions, resolveActivePaymentMethodId } from "@/lib/subscription-service"
 import { parseSubscriptionCreateApiInput } from "@/lib/subscription-api-input"
 import {
@@ -23,12 +23,12 @@ import {
  * `summary.fixedCost*` は同じ値を返す互換項目。`byCategory` と各契約の `category` は無くなった。
  */
 
-async function isAuthorized(request: NextRequest): Promise<boolean> {
-    return isAutomationAuthorizedShared(request.headers.get("authorization"))
+async function isAuthorized(request: NextRequest, scope: AutomationScope): Promise<boolean> {
+    return isAutomationAuthorizedShared(request.headers.get("authorization"), scope, `${request.method} /api/subscriptions`)
 }
 
 export async function GET(request: NextRequest) {
-    if (!(await isAuthorized(request))) {
+    if (!(await isAuthorized(request, "read"))) {
         return NextResponse.json({ status: "error", reason: "Unauthorized" }, { status: 401 })
     }
 
@@ -191,7 +191,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-    if (!(await isAuthorized(request))) {
+    if (!(await isAuthorized(request, "write"))) {
         return NextResponse.json({ status: "error", reason: "Unauthorized" }, { status: 401 })
     }
 

@@ -33,7 +33,7 @@ import type { AccountNameView, MappingOverview } from "@/lib/ledger-sources/mapp
 import { MergeAccountDialog } from "@/components/ledger/account-settings"
 import { buildAccountMappingLayout, type MappedAccount } from "@/lib/ledger-mapping-order"
 import { accountDotColor } from "@/lib/ledger-filters"
-import { baseAccountName, hasAccountDetail, LEDGER_PROVIDERS, MF_PROVIDER, providerLabel, sourceCategoryLabel } from "@/lib/ledger-sources/mapping"
+import { LEDGER_PROVIDERS, MF_PROVIDER, providerLabel, sourceCategoryLabel } from "@/lib/ledger-sources/mapping"
 import { DateField } from "@/components/ui/date-field"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { formatYen } from "@/components/ledger/format"
@@ -41,6 +41,8 @@ import { HelpTip } from "@/components/ui/help-tip"
 
 const UNSET = "unset"
 const INFO = "info"
+/** MEの連携先の更新が止まっているとみなす日数 */
+const SOURCE_STALE_DAYS = 3
 
 function useRunner(onChanged: () => void) {
     const [busy, setBusy] = React.useState<string | null>(null)
@@ -74,6 +76,16 @@ function ProviderBadge({ provider }: { provider: string }) {
         >
             {providerLabel(provider)}
         </Badge>
+    )
+}
+
+/** MEが連携先から最後に取得した時刻（#2155）。止まっていると、新しい明細はMEにも無い */
+function SourceUpdatedAt({ at, days }: { at: string; days: number }) {
+    const label = `MEの最終更新 ${getCalendarDayKey(new Date(at)).replaceAll("-", "/")}`
+    return days >= SOURCE_STALE_DAYS ? (
+        <span className="text-xs text-amber-700 dark:text-amber-400">{label}（{days}日前）。MEで更新が必要です</span>
+    ) : (
+        <span className="text-xs text-muted-foreground">{label}</span>
     )
 }
 
@@ -177,12 +189,8 @@ export function AccountMappingSettings({
     // 残高だけの口座名（#1132）は家計簿に要らない口座（積立の目的別口座など）も混ざるので、まとめて作る対象から外し、行ごとに作る
     // 取り込み前のMEの名前（#2130）は、ふつう既存の口座に当たるため、まとめて作る対象にしない（重複した口座を作らない）
     // 対応の無いMEの内訳の行は連携先の対応に従う（#2140）。まとめて作る対象にもしない
-    const inheritedOf = (row: AccountNameView) =>
-        row.target === null && !row.balanceOnly && hasAccountDetail(row.provider, row.externalName)
-            ? mapping.accounts.find((a) => a.provider === row.provider && a.externalName === baseAccountName(row.externalName) && a.target !== null)
-            : undefined
     const unmappedNames = mapping.accounts.filter(
-        (a) => a.target === null && !a.balanceOnly && !(a.sourceCount !== undefined && a.entryCount === 0) && !inheritedOf(a)
+        (a) => a.target === null && !a.balanceOnly && !(a.sourceCount !== undefined && a.entryCount === 0) && !a.followsBase
     )
     const layout = React.useMemo(() => buildAccountMappingLayout(mapping.accounts, accounts), [mapping.accounts, accounts])
 
@@ -190,7 +198,7 @@ export function AccountMappingSettings({
         const value = row.target === "INFO_SOURCE" ? INFO : row.accountId != null ? String(row.accountId) : UNSET
         const key = `a:${row.provider}:${row.externalName}`
         const retiredId = `retired-${row.provider}-${row.externalName}`
-        const inherited = inheritedOf(row)
+        const inherited = row.followsBase
         const accountId = inherited?.accountId ?? row.accountId
         const inheritedName = inherited?.target === "INFO_SOURCE" ? "情報源" : accounts.find((a) => a.id === inherited?.accountId)?.name
         return (
@@ -222,8 +230,9 @@ export function AccountMappingSettings({
                             </>
                         )}
                     </span>
+                    {row.sourceUpdatedAt && !row.retired && <SourceUpdatedAt {...row.sourceUpdatedAt} />}
                 </div>
-                {row.balanceOnly && row.target === null && (
+                {row.balanceOnly && row.target === null && !inherited && (
                     <>
                         <Badge variant="outline" className="text-muted-foreground">残高のみ</Badge>
                         <Button
