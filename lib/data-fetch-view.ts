@@ -304,13 +304,13 @@ export function describeDataFetchReason(
         case "sourceMissing":
             return {
                 badge: `${sourceName}に見当たらない`,
-                advice: `${detail ? `${sourceName}での名称「${detail}」が${sourceName}にありません。` : `${sourceName}での名称が${sourceName}にありません。`}全額売却・${sourceName}で削除した場合は、売却を資産詳細で記録してから「0円で記録して自動取得から外す」を押してください。名称が変わった・違うだけなら対応付け設定で直してください。${sourceName === "ME" ? "カードやローンの残高は、MEの有料会員のときだけ読めます。" : ""}`,
+                advice: `${detail ? `${sourceName}での名称「${detail}」が${sourceName}にありません。` : `${sourceName}での名称が${sourceName}にありません。`}全額売却・${sourceName}で削除した場合は、売却を資産詳細で記録してから「0円で記録して自動取得から外す」を押してください。名称が変わった・違うだけなら「投資資産の取得元」で直してください。${sourceName === "ME" ? "カードやローンの残高は、MEの有料会員のときだけ読めます。" : ""}`,
                 tone: "warn",
             }
         case "needsReview":
             return {
                 badge: "対応付けの確認が必要",
-                advice: `${detail ? `${detail}。` : ""}同じ銘柄を分けて指定したアセットより${sourceName}の行が少なく、どれを売ったか判別できないため、まとめて保存を見送りました。対応付け設定で、残っている方だけに表示名を付け直してください。`,
+                advice: `${detail ? `${detail}。` : ""}同じ銘柄を分けて指定したアセットより${sourceName}の行が少なく、どれを売ったか判別できないため、まとめて保存を見送りました。「投資資産の取得元」で、残っている方だけに表示名を付け直してください。`,
                 tone: "bad",
             }
         case "staleSource":
@@ -330,19 +330,19 @@ export function describeDataFetchReason(
         case "unmatched":
             return {
                 badge: "対応付けなし",
-                advice: `データ取得状況の「対応付け設定」で${sourceName}での名称を登録すると反映されます。`,
+                advice: `データ連携の「投資資産の取得元」で${sourceName}での名称を登録すると反映されます。`,
                 tone: "info",
             }
         case "aliasMissing":
             return {
                 badge: "名称が未入力",
-                advice: `取得元が${sourceName}ですが、${sourceName}での名称が未入力のため評価額は前のままです。対応付け設定で入力してください。`,
+                advice: `取得元が${sourceName}ですが、${sourceName}での名称が未入力のため評価額は前のままです。「投資資産の取得元」で入力してください。`,
                 tone: "warn",
             }
         case "breakdownUsed":
             return {
                 badge: "内訳を使用中",
-                advice: "指定した金融機関の内訳を別の資産が使っているため、合計は反映していません（二重計上の防止）。対応付け設定で、合計か内訳のどちらかに揃えてください。",
+                advice: "指定した金融機関の内訳を別の資産が使っているため、合計は反映していません（二重計上の防止）。「投資資産の取得元」で、合計か内訳のどちらかに揃えてください。",
                 tone: "warn",
             }
         case "fetchFailed":

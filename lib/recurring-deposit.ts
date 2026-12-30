@@ -95,7 +95,7 @@ export async function listRecurringDeposits(userId: string): Promise<RecurringDe
 export type SaveRecurringDepositsResult = { success: true } | { success: false; error: string }
 
 /**
- * 設定を一覧ごと保存する（`ZaimSettingsDialog` と同じ「全体を保存」の形）。
+ * 設定を一覧ごと保存する（「投資資産の取得元」と同じ「全体を保存」の形）。
  * 渡されなかったカテゴリの設定は削除する。
  */
 export async function saveRecurringDeposits(

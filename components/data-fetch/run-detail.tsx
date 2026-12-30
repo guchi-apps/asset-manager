@@ -131,7 +131,7 @@ export function ZaimRunDetail({
                             {isZaim
                                 ? "Zaimにあって、資産にも家計簿の口座にも対応付いていない項目です。"
                                 : "MEにあって、取得元をMEにした資産に使われていない項目です。Zaimで取り込んでいるものも並びます。"}
-                            <span className="mx-1 font-medium text-foreground">「対応付け設定」</span>
+                            <span className="mx-1 font-medium text-foreground">「投資資産の取得元」</span>
                             で名前を登録すると反映されます。
                         </p>
                         {/* 取得元を見られるアカウント（Zaim連携の利用者）だけに出す。登録はZaimの認可を通る */}
