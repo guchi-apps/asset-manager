@@ -10,7 +10,7 @@ name: Claude Conflict Resolve
 #
 # 参照はタグ固定にする。@developを参照するとissue-deck側の不具合が即座に波及するため。
 # `uses:`のタグと`prompts-ref`は必ず同じ値にし、**このリポジトリの他のcaller
-# （claude-issue-dispatch.yml）とも揃える**。`prompts-ref`を空にすると呼び出し元＝
+# とも揃える**。`prompts-ref`を空にすると呼び出し元＝
 # asset-managerの.github/prompts/を読みに行き、asset-managerはそれを持たないため
 # Claudeステップで落ちる。
 #
@@ -69,7 +69,7 @@ jobs:
   conflict-resolve:
     uses: guchi-apps/issue-deck/.github/workflows/reusable-claude-conflict-resolve.yml@workflows/v63
     with:
-      # asset-managerはNext.js + Prisma + MariaDBのため node-db（claude-issue-dispatch.ymlと揃える）。
+      # asset-managerはNext.js + Prisma + MariaDBのため node-db（他のcallerと揃える）。
       runtime-setup: node-db
       # package-lock.json のため npm（inputsの既定値と同じだが、判断の根拠を残すため明示する）。
       package-manager: npm

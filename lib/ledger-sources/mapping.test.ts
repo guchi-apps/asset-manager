@@ -184,6 +184,12 @@ describe("markFollowingRows", () => {
         assert.deepEqual(followed([row("架空銀行"), row("架空銀行／普通", null, true)], ["架空銀行／普通"]), [null, null])
     })
 
+    it("連携先が証券の口座なら、残高の内訳は従わない（#2167）", () => {
+        const rows = [row("架空証券", 1), row("架空証券／預り金", null, true), row("架空証券／A")]
+        const result = markFollowingRows(rows, ["架空証券／預り金"], new Set([1]))
+        assert.deepEqual(result.map((r) => r.followsBase?.accountId ?? null), [null, null, 1])
+    })
+
     it("内訳が2行以上ある金融機関は従わない", () => {
         const names = ["架空カード／A", "架空カード／B"]
         assert.deepEqual(followed([row("架空カード", 1), row(names[0], null, true), row(names[1], null, true)], names), [null, null, null])

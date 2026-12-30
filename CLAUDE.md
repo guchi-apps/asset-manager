@@ -494,25 +494,18 @@ gate（guchi-apps/vps の `scripts/app-deploy-gate.sh`）側の固定の手順�
   `package.json` の版だけを手で書き換えると `npm test` が落ちる。そのときは `node ios/scripts/sync-version.mjs`
 - `ios/` を変えたら、pushのあとPRの前に Mac で `ios-precheck`（issue-deck の `scripts/ios-precheck.sh`）を通す。subpc には Xcode が無い
 
-## マルチエージェント運用（GitHub Actions 無人実行）
+## GitHub Actions の Claude ワークフロー
 
-`@claude` コメントを起点に、計画提示〜実装〜develop向けPR作成までを GitHub Actions 上で無人実行する。
-ワークフローの実体は `guchi-apps/issue-deck` にあり、このリポジトリの `.github/workflows/` には
-`uses:` で参照する薄い caller だけを置いている（`@workflows/v9`）。
+Issueの計画・実装はホスト（サブPCなど）のセッションで行う。`@claude` コメントから GitHub Actions 上で実装する
+`claude-issue-dispatch.yml` は issue-deck が廃止し（guchi-apps/issue-deck#4680）、このリポジトリからも削除した（#2167）。
+残っているのは PR のレビュー・CI修復・コンフリクト解消・レビュー修正と、進捗の状態遷移で、ワークフローの実体は
+`guchi-apps/issue-deck`、このリポジトリの `.github/workflows/` には `uses:` で参照する薄い caller だけを置いている。
 
-| ファイル | 役割 |
-|---|---|
-| `claude-issue-dispatch.yml` | `@claude` 起点の無人実行（計画提示・実装・PR作成・質問応答） |
-| `issue-labels.yml` | Issueの進捗（Project Status）の状態遷移 |
+進捗管理の設計は issue-deck の
+[progress-status-architecture.md](https://github.com/guchi-apps/issue-deck/blob/main/docs/progress-status-architecture.md) を参照する。
 
-設計・運用の詳細は issue-deck 側を参照する。
-
-- 進捗管理の設計: [progress-status-architecture.md](https://github.com/guchi-apps/issue-deck/blob/main/docs/progress-status-architecture.md)
-- 無人実行の挙動: [multi-agent/dispatch.md](https://github.com/guchi-apps/issue-deck/blob/main/docs/multi-agent/dispatch.md)
-
-**`/install-github-app` を実行しないこと。** 生成される素の `claude.yml` は
-`claude-issue-dispatch.yml` と同じ `issue_comment` イベントで起動するため、1つのコメントで
-Claude が二重に走る（`subscription-lists` で実際に起きた）。
+**`/install-github-app` を実行しないこと。** 生成される素の `claude.yml` は issue-deck の管理の外で
+`@claude` コメントから Claude を起動し、ホストのセッションと二重に進む。
 
 `.claude/settings.json` はローカルの Claude Code 用の権限許可リストで、この運用とは別物。
 
@@ -520,7 +513,7 @@ Claude が二重に走る（`subscription-lists` で実際に起きた）。
 
 - `main` は本番と一致するリリース用ブランチ。直接pushは禁止し、`develop` → `main` のPRのみで進める
 - `develop` が日常の開発ブランチ。**デフォルトブランチは `develop`**（`issues`・`issue_comment`
-  イベントはデフォルトブランチのワークフローしか起動しないため、変更すると無人実行が動かなくなる）
+  イベントはデフォルトブランチのワークフローしか起動しないため、変更するとこれらのワークフローが動かなくなる）
 - Issue専用ブランチは `develop` から作成し、ブランチ名は **`issue-<Issue番号>`** とする（例: `issue-155`）。
   ワークフローはブランチ名から対象Issueを特定するため、**この命名規約に従わないブランチはすべて対象外**になる
 

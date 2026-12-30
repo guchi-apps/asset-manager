@@ -56,7 +56,7 @@ asset-manager側の使い方は次のとおり。
 | ボタン | 中身 | 通信先 | かかる時間 |
 |---|---|---|---|
 | 再表示（旧「更新」） | `router.refresh()`。画面を読み直すだけ | なし（このアプリのDBだけ） | 一瞬 |
-| 巡回済みを取り込む（旧「最新を取得」） | `fetchLatestZaimAction` → `runLedgerSyncCore`（家計簿（Zaim・ME）＋スマートレシート・Amazon）。データ取得画面の「Zaimを取り込む」とは違い、MEも取り込み、投資資産の評価額は取り込まない | AIDEのキャッシュ（`GET /api/money/transactions`。`AIDE_READ_SECRET`） | 数秒 |
+| 巡回済みを取り込む（旧「最新を取得」） | `fetchLatestZaimAction` → `runLedgerSyncCore`（家計簿（Zaim・ME）＋スマートレシート・Amazon）。データ取得画面の「Zaimを取り込む」とは違い、MEも取り込み、投資資産の評価額は取り込まない | AIDEのキャッシュ（`GET /api/money/transactions`・`GET /api/money/mf/transactions`。`AIDE_READ_SECRET`） | 数秒 |
 | Zaimから取り直す | AIDEにZaimの明細一覧をその場で読み直させ（`POST /api/zaim/money-list/refresh`。aide#863）、成功したら「巡回済みを取り込む」と同じ取り込みを流す | AIDE → Zaim（`AIDE_ZAIM_WRITE_SECRET`）、そのあとAIDEのキャッシュ | 1〜3分 |
 
 - **「巡回済みを取り込む」はAIDEが巡回したキャッシュを読むだけで、Zaim本体からは取り直さない。** 巡回は1日2回（11:30・23:30）。巡回後にZaimへ入った明細は「Zaimから取り直す」で入る

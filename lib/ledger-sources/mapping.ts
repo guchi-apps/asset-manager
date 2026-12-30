@@ -70,11 +70,16 @@ export interface FollowedMapping {
  * 対応の無いMEの内訳の行のうち、連携先の対応に従うものに `followsBase` を付ける。付いた行は「未対応」にしない。
  * - 明細の内訳（`連携先／内訳`）: 連携先が対応済みなら従う（取り込みの `findAccountMapping` と同じ。#2155）
  * - 残高の内訳（`金融機関／名称`）: 内訳の行が1つだけなら行の残高が合計と同じなので従う（#2153）。
- *   内訳の名前に対応がある金融機関は、行ごとの残高を使いうるので付けない
+ *   内訳の名前に対応がある金融機関は、行ごとの残高を使いうるので付けない。連携先が証券の口座のときも、
+ *   行を直接対応付けないと残高が使われないので付けない（#2167）
  */
 export function markFollowingRows<
     T extends { provider: string; externalName: string; target: AccountMappingTarget | null; accountId: number | null; balanceOnly: boolean },
->(rows: readonly T[], balanceRowNames: Iterable<string>): (T & { followsBase?: FollowedMapping })[] {
+>(
+    rows: readonly T[],
+    balanceRowNames: Iterable<string>,
+    securitiesAccountIds: ReadonlySet<number> = new Set()
+): (T & { followsBase?: FollowedMapping })[] {
     const rowCounts = new Map<string, number>()
     for (const name of balanceRowNames) rowCounts.set(baseAccountName(name), (rowCounts.get(baseAccountName(name)) ?? 0) + 1)
     const mapped = rows.filter((r) => r.provider === MF_PROVIDER && r.target !== null)
@@ -87,6 +92,8 @@ export function markFollowingRows<
         const base = baseAccountName(row.externalName)
         if (!row.balanceOnly) return follow(row, base)
         if (rowCounts.get(base) !== 1 || mapped.some((m) => m.externalName !== base && baseAccountName(m.externalName) === base)) return row
+        const followed = mapped.find((m) => m.externalName === base)
+        if (followed?.accountId != null && securitiesAccountIds.has(followed.accountId)) return row
         return follow(row, base)
     })
 }

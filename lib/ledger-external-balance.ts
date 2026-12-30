@@ -97,6 +97,27 @@ export function externalSourceLabels(providers: readonly (string | null | undefi
     return labels.size === 0 ? "Zaim" : (["Zaim", "ME"] as const).filter((l) => labels.has(l)).join("・")
 }
 
+/**
+ * 残高を読めなかった取り込み元。`error` は読み込み全体かZaimの失敗理由で、Zaimだけの失敗は `zaimOnly`（#2167）。
+ * MEの失敗は例外にならず、読んだ時刻が無く理由だけがある形で届く
+ */
+export function unreadExternalSources(state: {
+    error: string | null
+    zaimOnly: boolean
+    mf: { fetchedAt: string | null; warning: string | null } | null
+}): ("Zaim" | "ME")[] {
+    if (state.error !== null && !state.zaimOnly) return ["Zaim", "ME"]
+    const unread: ("Zaim" | "ME")[] = state.error !== null ? ["Zaim"] : []
+    if (state.mf && state.mf.fetchedAt === null && state.mf.warning !== null) unread.push("ME")
+    return unread
+}
+
+/** 選んでいる口座の取り込み元のうち、読めなかったものの名前（「ME」「Zaim・ME」）。無ければ null */
+export function unreadSourceLabel(providers: readonly (string | null | undefined)[], unread: readonly ("Zaim" | "ME")[]): string | null {
+    const failed = providers.filter((p) => unread.includes(externalSourceLabel(p)))
+    return failed.length === 0 ? null : externalSourceLabels(failed)
+}
+
 /** 口座の最も新しい残高の記録（#2077） */
 export interface LatestBalanceRecord {
     date: string
