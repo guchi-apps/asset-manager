@@ -8,6 +8,7 @@ import { CalendarClock, ChevronLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { SyncSettings } from "@/components/ledger/sync-settings"
 import { CsvImport } from "@/components/ledger/csv-import"
+import { ExportSection } from "./export-section"
 import { AccountMappingSettings, CategoryMappingSettings } from "@/components/ledger/mapping-settings"
 import type { DataFetchPageData } from "@/app/actions/data-fetch"
 import { RunSummaryCard } from "./run-summary-card"
@@ -44,6 +45,8 @@ export function DataFetchSectionContent({ section, data }: { section: DataFetchS
                 return ledger ? <SyncSettings sync={ledger.sync} suggestedStartDate={ledger.periodStart} onChanged={refresh} /> : noLedger
             case "csv":
                 return ledger ? <CsvImport batches={ledger.batches} startDate={ledger.sync.startDate} onChanged={refresh} /> : noLedger
+            case "export":
+                return <ExportSection />
             case "runs":
                 return <Runs data={data} />
             case "recurring":
