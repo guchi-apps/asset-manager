@@ -28,6 +28,7 @@ interface Row {
     name: string
     amount: number
     lastUpdatedAt: string | null
+    profit?: number
 }
 
 function toText(value: unknown): string {
@@ -47,7 +48,8 @@ function toRows(value: unknown): Row[] {
         if (!name || amount === null) return []
         // 金融機関の無い行（手入力の財布など）は、名称を金融機関名としても扱う
         const account = toText(record?.account) || name
-        return [{ account, name, amount, lastUpdatedAt: toText(record?.lastUpdatedAt) || null }]
+        const profit = toNumber(record?.profit)
+        return [{ account, name, amount, lastUpdatedAt: toText(record?.lastUpdatedAt) || null, ...(profit !== null && { profit }) }]
     })
 }
 

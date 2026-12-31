@@ -63,6 +63,8 @@ export interface ZaimHolding {
     occurrenceCount: number
     /** その銘柄が属する証券口座の最終更新時刻（ISO8601）。読めなければ null。 */
     lastUpdatedAt: string | null
+    /** 評価損益（円）。MEの銘柄だけが持つ。同名の行を見分ける目印に使い、取り込む値には使わない */
+    profit?: number | null
 }
 
 /**

@@ -76,3 +76,9 @@ test("停止の理由があれば再ログインを案内し、古いだけな�
     assert.match(describeMoneyForwardHealth(parseMoneyForwardSummary({ stale: true })) ?? "", /可能性/)
     assert.equal(describeMoneyForwardHealth(parseMoneyForwardSummary({})), null)
 })
+
+test("銘柄の評価損益は、数値のときだけ読み取る", () => {
+    const holding = { account: "架空証券", name: "全世界株", amount: 100 }
+    const parsed = parseMoneyForwardSummary({ holdings: [{ ...holding, profit: -3 }, { ...holding, profit: null }] })
+    assert.deepEqual(parsed.snapshot.holdings.map((h) => h.profit), [-3, undefined])
+})
