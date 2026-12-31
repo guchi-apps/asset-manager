@@ -185,13 +185,10 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
 
                     {hasAttention && (
                         <ListGroup title="対応が必要">
-                            {unmappedCount > 0 && link("accounts", undefined, badge(unmappedCount))}
+                            {unmappedCount + notReflected > 0 && link("accounts", undefined, badge(unmappedCount + notReflected))}
                             {unmappedCategoryCount > 0 && link("categories", undefined, badge(unmappedCategoryCount))}
                             {reviewCount > 0 && (
                                 <LinkRow href="/data-fetch/sync" title="明細の確認" summary="変更・見当たらない" badge={badge(reviewCount)} />
-                            )}
-                            {notReflected > 0 && (
-                                <LinkRow href="/data-fetch/valuations" title="投資資産で反映されないもの" badge={badge(notReflected)} />
                             )}
                             {runIssues > 0 && <LinkRow href="/data-fetch/runs" title="取り込みで見送り・失敗" badge={badge(runIssues)} />}
                             {recurringIssues > 0 && (
@@ -203,8 +200,7 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
 
                 <div className="flex min-w-0 flex-col gap-2 md:gap-3">
                     <ListGroup title="設定" action={data.canUseZaim || moneyForward ? undefined : refreshButton}>
-                        {data.canUseZaim && link("valuations", data.valuation ? `${data.valuation.total}件` : undefined)}
-                        {ledger && link("accounts", `対応済み ${accountTabs.filter((tab) => tab === "done").length}件`)}
+                        {(ledger || data.canUseZaim) && link("accounts")}
                         {ledger && link("categories", `対応済み ${categories.length - unmappedCategoryCount}件`)}
                         {ledger &&
                             link("sync", ledger.sync.startDate ? `開始日 ${ledger.sync.startDate.replaceAll("-", "/")}` : "開始日が未設定")}

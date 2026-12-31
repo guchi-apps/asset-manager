@@ -88,7 +88,9 @@ function describeReason(
     if (result.freshness.empty) return `${label}の読み取り結果がまだありません`
     const review = result.needsReview.find((group) => group.categories.some((c) => c.categoryId === id))
     if (review) {
-        return `要確認: 「${review.name}」は${review.expectedRows}件の指定に対して${review.foundRows}件しかありません`
+        const others = review.categories.filter((category) => category.categoryId !== id).map((category) => category.categoryName)
+        const names = others.length ? `（ほかの設定先: ${others.join("、")}）` : ""
+        return `要確認: 「${review.name}」は${review.expectedRows}件の指定に対して${review.foundRows}件しかありません${names}`
     }
     if (result.shadowed.some((c) => c.categoryId === id)) return "内訳を別の資産が使っているため、合計は反映しません"
     if (result.missing.some((c) => c.categoryId === id)) return `この名前が${label}に見つかりません`

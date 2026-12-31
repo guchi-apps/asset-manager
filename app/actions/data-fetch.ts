@@ -5,12 +5,12 @@ import { hasZaimValuationTargets, loadUsesZaimForLedger } from "@/lib/zaim-usage
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { prisma } from "@/lib/prisma"
 import { fetchZaimSnapshotFromAide, ZaimAideError, type ZaimSnapshot } from "@/lib/zaim-aide"
-import { resolveEntriesForSource, type ValuationSourceKey } from "@/lib/zaim-match"
-import { buildTestRows } from "@/lib/valuation-test-view"
+import { accountHoldingName, holdingRowName, resolveEntriesForSource, type ValuationSourceKey } from "@/lib/zaim-match"
+import { buildTestRows, listSourceOptions } from "@/lib/valuation-test-view"
 import { pickMfBalanceSources, withoutPointMappings, type MfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
 import { describeMoneyForwardHealth, fetchMoneyForwardSnapshotFromAide } from "@/lib/moneyforward-aide"
 import { hasMoneyForwardTargets } from "@/lib/zaim-sync"
-import { describeZaimFreshness, type ZaimFreshness } from "@/lib/zaim-freshness"
+import { describeZaimFreshness, isStaleForDay, type ZaimFreshness } from "@/lib/zaim-freshness"
 import {
     getDataFetchRunDetail,
     getDataFetchRunHistory,
@@ -36,6 +36,9 @@ import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
 import { baseAccountName, dropCoveredBaseRows, MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER, markFollowingRows, hasAccountDetail, looseAccountKey } from "@/lib/ledger-sources/mapping"
 import { earliestMfSwitchDate } from "@/lib/ledger-sources/routing"
 import { loadMfAccountNames, type MfAccountNames } from "@/lib/ledger-sources/import-source-service"
+import { aliasField, itemKey } from "@/lib/source-mapping"
+import { splitAliases } from "@/lib/zaim-match"
+import { buildSourceMappingItems, type SourceMappingItem } from "@/lib/data-fetch-mapping-view"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
 
 /**
@@ -99,6 +102,8 @@ export interface DataFetchPageData {
     /** 投資資産の件数と、いま反映されない件数（#2171）。Zaim連携を許可されていなければ null */
     valuation: { total: number; notReflected: number } | null
     /** 積立の自動登録の設定（#343）。1件も無ければ画面は案内だけを出す */
+    sourceMappings: SourceMappingItem[]
+    valuationAssets: { id: number; name: string; valuationSource: ValuationSourceKey }[]
     recurringDeposits: RecurringDepositRuleView[]
     /** 今月の積立の状況（#696）。月の切り替えは画面からアクションで読む */
     recurringMonth: RecurringDepositMonthView | null
@@ -106,7 +111,7 @@ export interface DataFetchPageData {
     ledgerAccounts: LedgerAccountNameRef[]
 }
 
-export async function getDataFetchPageData(): Promise<DataFetchPageData> {
+export async function getDataFetchPageData(includeSourceMappings = false): Promise<DataFetchPageData> {
     const user = await getCurrentUser()
     if (!user) {
         return {
@@ -119,6 +124,8 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
             sourceError: null,
             moneyForward: null,
             valuation: null,
+            sourceMappings: [],
+            valuationAssets: [],
             recurringDeposits: [],
             recurringMonth: null,
             ledgerAccounts: [],
@@ -200,30 +207,62 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
     // まだMEを使っていなくても、設定への案内を出すために状態を読む
     let moneyForward: MoneyForwardSourceView | null = null
     let valuation: DataFetchPageData["valuation"] = null
+    const day = getCalendarDayKey(new Date())
+    const balanceRecords = includeSourceMappings && canUseZaim ? await prisma.ledgerFetchedBalance.findMany({
+        where: { userId: user.id }, select: { accountId: true, provider: true, sourceName: true, amount: true, sourceUpdatedAt: true },
+    }) : []
+    let sourceMappings = includeSourceMappings && !canUseZaim ? buildSourceMappingItems(ledger?.mapping.accounts ?? [], [], [], [], day) : []
+    let valuationAssets: DataFetchPageData["valuationAssets"] = []
     if (canUseZaim) {
         const [{ snapshot, freshness, ...state }, usedByAssets] = await Promise.all([loadMoneyForwardState(), hasMoneyForwardTargets(user.id)])
         moneyForward = { ...state, usedByAssets, usedByLedger: earliestMfSwitchDate(ledger?.accounts ?? []) !== null }
-        valuation = await summarizeValuation(user.id, {
+        const summary = await summarizeValuation(user.id, {
             ZAIM: zaimSnapshot && zaimFreshness ? { snapshot: zaimSnapshot, freshness: zaimFreshness } : null,
             MONEYFORWARD: snapshot && freshness ? { snapshot, freshness } : null,
         })
+        valuation = { total: summary.total, notReflected: summary.notReflected }
+        if (includeSourceMappings) {
+            valuationAssets = summary.targets.map(({ id, name, valuationSource }) => ({ id, name, valuationSource }))
+            const options = (["ZAIM", "MONEYFORWARD"] as const).flatMap((source) => {
+                const fetched = source === "ZAIM" ? zaimSnapshot : snapshot
+                if (!fetched) return []
+                const timestamps = new Map(fetched.balances.map((balance) => [balance.name, balance.lastUpdatedAt]))
+                for (const holding of fetched.holdings) {
+                    timestamps.set(holdingRowName(holding), holding.lastUpdatedAt)
+                    const name = accountHoldingName(holding)
+                    const previous = timestamps.get(name) ?? null
+                    timestamps.set(name, !previous || (holding.lastUpdatedAt && holding.lastUpdatedAt < previous) ? holding.lastUpdatedAt : previous)
+                }
+                const configured = new Set(summary.targets.flatMap((asset) => splitAliases(asset[aliasField(source)]).map((name) => itemKey(source, name))))
+                const indexed = fetched.holdings.filter((holding) => holding.occurrenceCount === 1 && configured.has(itemKey(source, holdingRowName(holding))))
+                    .map((holding) => ({ name: holdingRowName(holding), holdingName: holding.name }))
+                return [...listSourceOptions(fetched), ...indexed].map((option) => {
+                    const updated = timestamps.get(option.name) ?? null
+                    return {
+                        source, name: option.name, holding: option.holdingName !== undefined, updated,
+                        stale: isStaleForDay(updated, day),
+                    }
+                })
+            })
+            sourceMappings = buildSourceMappingItems(ledger?.mapping.accounts ?? [], options, summary.targets, summary.matches, day, latestRuns, balanceRecords)
+        }
     }
 
     const zaimUsage = canUseZaim
         ? { usedByAssets: await hasZaimValuationTargets(user.id), usedByLedger: await loadUsesZaimForLedger(user.id) }
         : { usedByAssets: false, usedByLedger: false }
 
-    return { valuation, moneyForward, ledger, latestRuns, history, canUseZaim, zaimUsage, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
+    return { valuation, valuationAssets, sourceMappings, moneyForward, ledger, latestRuns, history, canUseZaim, zaimUsage, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
 }
 
 /** 投資資産の件数と、いま反映されず対応できる件数（連携トップの「対応が必要」に出す。#2171） */
 async function summarizeValuation(
     userId: string,
     sources: Record<ValuationSourceKey, { snapshot: ZaimSnapshot; freshness: { empty: boolean } } | null>
-): Promise<{ total: number; notReflected: number }> {
+) {
     const categories = await prisma.category.findMany({
         where: { userId },
-        select: { id: true, name: true, isValuationTarget: true, valuationSource: true, valuationAlias: true, moneyForwardAlias: true },
+        select: { id: true, name: true, valuationOrder: true, isValuationTarget: true, valuationSource: true, valuationAlias: true, moneyForwardAlias: true },
         orderBy: [{ valuationOrder: "asc" }, { id: "asc" }],
     })
     const targets = categories.filter((c) => c.isValuationTarget)
@@ -232,8 +271,13 @@ async function summarizeValuation(
         if (!fetched) return { success: false as const, error: "" }
         return { success: true as const, freshness: fetched.freshness, ...resolveEntriesForSource(targets, fetched.snapshot, source) }
     }
-    const rows = buildTestRows(targets, { ZAIM: resolve("ZAIM"), MONEYFORWARD: resolve("MONEYFORWARD") })
-    return { total: targets.length, notReflected: rows.notReflected.filter((row) => row.actionable).length }
+    const results = { ZAIM: resolve("ZAIM"), MONEYFORWARD: resolve("MONEYFORWARD") }
+    const rows = buildTestRows(targets, results)
+    const matches = [
+        ...rows.reflected.map((row) => ({ id: row.id, names: row.entry.sources, reason: null })),
+        ...rows.notReflected.map((row) => ({ id: row.id, names: [], reason: row.reason })),
+    ]
+    return { targets, matches, total: targets.length, notReflected: rows.notReflected.filter((row) => row.actionable).length }
 }
 
 /** 口座名の対応に、Zaimの残高一覧の残高を付ける（#2171） */

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { accountRowTab, matchingAccountIds, type MatchableAccount } from "./data-fetch-mapping-view"
+import { accountRowTab, buildSourceMappingItems, matchingAccountIds, type MatchableAccount } from "./data-fetch-mapping-view"
 import { isOptionUsedBy, listSourceOptions, toggleAliasName, toggleSourceOption } from "./valuation-test-view"
 
 const ids = new Set([1])
@@ -13,6 +13,7 @@ test("未対応は要対応、明細も残高も無い連携先は明細なし�
     assert.equal(accountRowTab({ ...row, target: "ACCOUNT", accountId: 1 }, ids), "done")
     assert.equal(accountRowTab({ ...row, target: "ACCOUNT", accountId: 9 }, ids), "attention")
     assert.equal(accountRowTab({ ...row, target: "INFO_SOURCE" }, ids), "done")
+    assert.equal(accountRowTab({ ...row, target: "UNUSED" }, ids), "done")
     assert.equal(accountRowTab({ ...row, followsBase: {}, sourceCount: 0 }, ids), "done")
 })
 
@@ -80,4 +81,38 @@ test("口座を指定して足すと、銘柄名だけの指定は外す。同�
     assert.deepEqual(toggleSourceOption("投信X,銀行B", option, [option]), { alias: "銀行B,証券A/投信X#1" })
     const balance = { name: "投信X", title: "投信X", amount: 1, rows: 1 }
     assert.deepEqual(toggleSourceOption("投信X", option, [option, balance]), { alias: "投信X,証券A/投信X#1" })
+})
+
+test("MEの明細と残高を連携先でまとめ、銘柄の行番号と照合用の名前を区別する", () => {
+    const names = buildSourceMappingItems(
+        [{
+            provider: "mf", externalName: "架空証券", target: "ACCOUNT", accountId: 7,
+            entryCount: 1, retired: false, zaimHidden: false, lastEntryDate: "2026-12-29", balanceOnly: false, balanceAmount: null,
+        }, {
+            provider: "mf", externalName: "架空証券／預り金", target: null, accountId: null,
+            entryCount: 0, retired: false, zaimHidden: false, lastEntryDate: null, balanceOnly: true, balanceAmount: 10,
+        }],
+        [
+            { source: "MONEYFORWARD", name: "架空証券/預り金", updated: null, stale: false, holding: false },
+            { source: "MONEYFORWARD", name: "架空証券/投信#1", updated: null, stale: false, holding: true },
+            { source: "MONEYFORWARD", name: "架空証券/投信#2", updated: null, stale: false, holding: true },
+        ],
+        [
+            { id: 1, name: "積立", valuationSource: "MONEYFORWARD", isValuationTarget: true, moneyForwardAlias: "架空証券/投信#1", valuationAlias: "旧名称" },
+            { id: 2, name: "運用", valuationSource: "MONEYFORWARD", isValuationTarget: true, moneyForwardAlias: "架空証券/投信#1", valuationAlias: null },
+        ],
+        [],
+        "2026-12-31",
+    )
+    const me = names.filter((item) => item.source === "MONEYFORWARD")
+    assert.equal(me.length, 4)
+    assert.deepEqual(new Set(me.map((item) => item.group)), new Set(["架空証券"]))
+    const cash = me.find((item) => item.name === "架空証券／預り金")
+    assert.equal(cash?.aliasName, "架空証券/預り金")
+    assert.equal(cash?.account?.balanceAmount, 10)
+    assert.deepEqual(me.find((item) => item.name.endsWith("#1"))?.assets.map((asset) => asset.name), ["積立", "運用"])
+    assert.deepEqual(me.find((item) => item.name.endsWith("#2"))?.assets, [])
+    const reference = names.find((item) => item.name === "旧名称")
+    assert.deepEqual(reference?.referenceAssets, ["積立"])
+    assert.deepEqual(reference?.assets, [])
 })

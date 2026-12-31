@@ -47,6 +47,7 @@ export interface AccountNameView {
     externalName: string
     /** 取り込み済みの取引でこの名前が出てくる件数 */
     entryCount: number
+    entryAccountIds?: number[]
     target: AccountMappingTarget | null
     accountId: number | null
     /** 旧口座の名前か（#2104） */
@@ -92,13 +93,13 @@ export interface MappingOverview {
 export async function loadMappingOverview(userId: string): Promise<MappingOverview> {
     const [fromNames, toNames, accountMappings, lineGroups, categoryMappings, hiddenZaim] = await Promise.all([
         prisma.ledgerEntry.groupBy({
-            by: ["sourceProvider", "sourceFromName"],
+            by: ["sourceProvider", "sourceFromName", "fromAccountId"],
             where: { userId, sourceProvider: { not: null }, sourceFromName: { not: null } },
             _count: { _all: true },
             _max: { date: true },
         }),
         prisma.ledgerEntry.groupBy({
-            by: ["sourceProvider", "sourceToName"],
+            by: ["sourceProvider", "sourceToName", "toAccountId"],
             where: { userId, sourceProvider: { not: null }, sourceToName: { not: null } },
             _count: { _all: true },
             _max: { date: true },
@@ -133,20 +134,21 @@ export async function loadMappingOverview(userId: string): Promise<MappingOvervi
         balanceOnly: false,
         balanceAmount: null,
     })
-    const addName = (provider: string | null, name: string | null, count: number, lastDate: string | null) => {
+    const addName = (provider: string | null, name: string | null, count: number, lastDate: string | null, accountId: number | null) => {
         if (!provider || !name) return
         const key = accountKey(provider, name)
         const view = accounts.get(key) ?? newView(provider, name)
         view.entryCount += count
+        if (accountId !== null && !view.entryAccountIds?.includes(accountId)) (view.entryAccountIds ??= []).push(accountId)
         view.lastEntryDate = laterDate(view.lastEntryDate, lastDate)
         accounts.set(key, view)
     }
-    for (const row of fromNames) addName(row.sourceProvider, row.sourceFromName, row._count._all, row._max.date)
-    for (const row of toNames) addName(row.sourceProvider, row.sourceToName, row._count._all, row._max.date)
+    for (const row of fromNames) addName(row.sourceProvider, row.sourceFromName, row._count._all, row._max.date, row.fromAccountId)
+    for (const row of toNames) addName(row.sourceProvider, row.sourceToName, row._count._all, row._max.date, row.toAccountId)
     for (const mapping of accountMappings) {
         const key = accountKey(mapping.provider, mapping.externalName)
         const view = accounts.get(key) ?? newView(mapping.provider, mapping.externalName)
-        view.target = mapping.target === "INFO_SOURCE" ? "INFO_SOURCE" : "ACCOUNT"
+        view.target = mapping.target === "INFO_SOURCE" || mapping.target === "UNUSED" ? mapping.target : "ACCOUNT"
         view.accountId = mapping.accountId
         view.retired = mapping.retired
         accounts.set(key, view)
@@ -200,49 +202,58 @@ export async function setAccountMapping(
     target: AccountMappingTarget | null,
     accountId: number | null
 ): Promise<void> {
-    if (target === "ACCOUNT") {
+    await prisma.$transaction((tx) => writeAccountMapping(tx, userId, provider, externalName, target, accountId))
+    await invalidateLedgerSourceEtag(userId)
+}
+
+export async function writeAccountMapping(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    provider: string,
+    externalName: string,
+    target: AccountMappingTarget | null,
+    accountId: number | null,
+    moveExisting = true
+): Promise<void> {
+    if (target === "ACCOUNT" && (accountId !== null || moveExisting)) {
         if (accountId == null) throw new Error("対応させる口座を選んでください")
-        const owned = await prisma.ledgerAccount.count({ where: { id: accountId, userId } })
+        const owned = await tx.ledgerAccount.count({ where: { id: accountId, userId } })
         if (owned === 0) throw new Error("口座が見つかりません")
     }
-    // 対応の変更と外した記録は、片方だけが残らないよう同じトランザクションで書く（途中で失敗すると、再試行では元の口座が分からない）
-    await prisma.$transaction(async (tx) => {
-        // 元の口座はロックして読む。続けて `keepPointBaseOnUnsync` が口座の行に排他ロックを取る（ロックを取らない読み取りはこの後に行う）
-        const [previous] = await tx.$queryRaw<{ accountId: number | null }[]>`
-            SELECT accountId FROM LedgerSourceAccountMapping
-            WHERE userId = ${userId} AND provider = ${provider} AND externalName = ${externalName} FOR UPDATE`
-        const previousId = previous?.accountId == null ? null : Number(previous.accountId)
-        await keepPointBaseOnUnsync(tx, userId, previousId, async () => {
-            if (target === null) {
-                await tx.ledgerSourceAccountMapping.deleteMany({ where: { userId, provider, externalName } })
-                return
-            }
-            await tx.ledgerSourceAccountMapping.upsert({
-                where: { userId_provider_externalName: { userId, provider, externalName } },
-                create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
-                // 対応先が変わったら「旧口座」の指定は外す（別の口座での新旧は分からないため。#2104）
-                update: {
-                    target,
-                    accountId: target === "ACCOUNT" ? accountId : null,
-                    ...(target === "ACCOUNT" && accountId === previousId ? {} : { retired: false }),
-                },
-            })
-        })
-        if (hasAccountDetail(provider, externalName)) {
-            // 内訳の行は、行が無いあいだ連携先の対応に従っている（#2140）
-            const base = await tx.ledgerSourceAccountMapping.findUnique({
-                where: { userId_provider_externalName: { userId, provider, externalName: baseAccountName(externalName) } },
-                select: { accountId: true },
-            })
-            const inherited = base?.accountId ?? null
-            const before = previous ? previousId : inherited
-            const after = target === null ? inherited : target === "ACCOUNT" ? accountId : null
-            if (before !== null && after !== null && before !== after) {
-                await moveDetailEntries(tx, userId, provider, externalName, before, after)
-            }
+    // 元の口座はロックして読む。続けて `keepPointBaseOnUnsync` が口座の行に排他ロックを取る（ロックを取らない読み取りはこの後に行う）
+    const [previous] = await tx.$queryRaw<{ accountId: number | null }[]>`
+        SELECT accountId FROM LedgerSourceAccountMapping
+        WHERE userId = ${userId} AND provider = ${provider} AND externalName = ${externalName} FOR UPDATE`
+    const previousId = previous?.accountId == null ? null : Number(previous.accountId)
+    await keepPointBaseOnUnsync(tx, userId, previousId, async () => {
+        if (target === null) {
+            await tx.ledgerSourceAccountMapping.deleteMany({ where: { userId, provider, externalName } })
+            return
         }
+        await tx.ledgerSourceAccountMapping.upsert({
+            where: { userId_provider_externalName: { userId, provider, externalName } },
+            create: { userId, provider, externalName, target, accountId: target === "ACCOUNT" ? accountId : null },
+            // 対応先が変わったら「旧口座」の指定は外す（別の口座での新旧は分からないため。#2104）
+            update: {
+                target,
+                accountId: target === "ACCOUNT" ? accountId : null,
+                ...(target === "ACCOUNT" && accountId === previousId ? {} : { retired: false }),
+            },
+        })
     })
-    await invalidateLedgerSourceEtag(userId)
+    if (hasAccountDetail(provider, externalName)) {
+        // 内訳の行は、行が無いあいだ連携先の対応に従っている（#2140）
+        const base = await tx.ledgerSourceAccountMapping.findUnique({
+            where: { userId_provider_externalName: { userId, provider, externalName: baseAccountName(externalName) } },
+            select: { accountId: true },
+        })
+        const inherited = base?.accountId ?? null
+        const before = previous ? previousId : inherited
+        const after = target === null ? inherited : target === "ACCOUNT" ? accountId : null
+        if (moveExisting && before !== null && after !== null && before !== after) {
+            await moveDetailEntries(tx, userId, provider, externalName, before, after)
+        }
+    }
 }
 
 /**
@@ -529,7 +540,7 @@ export async function loadMappingResolver(userId: string, provider: string, mode
             // 対応がまだ無い名前でも、スマートレシート・Amazonのような連携サービスは取引にしない
             // （作ってしまうとカード明細と二重に数える。対応表を決めるまでの安全側の既定）
             if (!mapping) return { accountId: null, infoSource: guessAccount(name).target === "INFO_SOURCE" }
-            return { accountId: mapping.target === "ACCOUNT" ? mapping.accountId : null, infoSource: mapping.target === "INFO_SOURCE" }
+            return { accountId: mapping.target === "ACCOUNT" ? mapping.accountId : null, infoSource: mapping.target === "INFO_SOURCE" || mapping.target === "UNUSED" }
         },
         /** 取り込み元の分類名から対応表で引く（レシートの品目の分類に使う） */
         category,
