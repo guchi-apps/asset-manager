@@ -151,6 +151,13 @@ Web版の一覧（`lib/zaim-web-source.ts`）だけから読む。**
 カテゴリ・内訳・口座のマスタ（`ZaimGenre`・`ZaimAccount`）は取り込めなくなり、取り込み済みの行を
 使い続けている。棚卸しと、API由来データ・認証情報の削除計画は `docs/zaim-api-shutdown.md`。
 
+## 口座と残高の正本はAsset Manager。Zaim・MEは口座へ紐付ける取得元（#2187）
+
+Zaimからマネーフォワード MEへ移行中。**ZaimやMEにあるものを基準に機能を作らず、Asset Managerの口座ごとに何を取るかを紐付ける。**
+現金・借金・ポイントはAsset Manager側で持ち、銀行・カードの明細と残高、証券の評価額だけを取得元から取る。
+Zaimだけを読む処理を新しく足さない。名前にzaimが付くコード・ジョブ・環境変数はMEも使うものがあるので、消す前に
+`docs/zaim-to-moneyforward.md` の「止めたあとも残すもの」を見る。
+
 ## AIDE・Zaim連携で2度踏んだ落とし穴（実例: #335）
 
 **AIDEの `POST /api/zaim/payment/web` はカテゴリ・内訳を「名前」で受け取る。**
