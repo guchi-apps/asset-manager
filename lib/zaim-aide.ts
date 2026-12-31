@@ -67,6 +67,8 @@ export interface ZaimHolding {
     lastUpdatedAt: string | null
     /** 評価損益（円）。MEの銘柄だけが持つ。同名の行を見分ける目印に使い、取り込む値には使わない */
     profit?: number | null
+    /** MEの預金・負債の行（銘柄ではない。#2239）。画面の金額の種類にだけ使う */
+    cash?: boolean
 }
 
 /**

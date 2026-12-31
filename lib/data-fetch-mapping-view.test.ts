@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { accountRowTab, buildSourceMappingItems, matchingAccountIds, type MatchableAccount } from "./data-fetch-mapping-view"
+import { accountRowTab, buildSourceMappingItems, buildSourceOptions, matchingAccountIds, NO_ACCOUNT_GROUP, type MatchableAccount } from "./data-fetch-mapping-view"
+import { parseMoneyForwardSummary } from "./moneyforward-aide"
 import { isOptionUsedBy, listSourceOptions, toggleAliasName, toggleSourceOption } from "./valuation-test-view"
 
 const ids = new Set([1])
@@ -93,9 +94,9 @@ test("MEの明細と残高を連携先でまとめ、銘柄の行番号と照合
             entryCount: 0, retired: false, zaimHidden: false, lastEntryDate: null, balanceOnly: true, balanceAmount: 10,
         }],
         [
-            { source: "MONEYFORWARD", name: "架空証券/預り金", updated: null, stale: false, holding: false },
-            { source: "MONEYFORWARD", name: "架空証券/投信#1", updated: null, stale: false, holding: true },
-            { source: "MONEYFORWARD", name: "架空証券/投信#2", updated: null, stale: false, holding: true },
+            { source: "MONEYFORWARD", name: "架空証券/預り金", group: "架空証券", amount: 10, amountKind: "balance", updated: null, stale: false },
+            { source: "MONEYFORWARD", name: "架空証券/投信#1", group: "架空証券", amount: 100, amountKind: "valuation", updated: null, stale: false },
+            { source: "MONEYFORWARD", name: "架空証券/投信#2", group: "架空証券", amount: 100, amountKind: "valuation", updated: null, stale: false },
         ],
         [
             { id: 1, name: "積立", valuationSource: "MONEYFORWARD", isValuationTarget: true, moneyForwardAlias: "架空証券/投信#1", valuationAlias: "旧名称" },
@@ -115,4 +116,37 @@ test("MEの明細と残高を連携先でまとめ、銘柄の行番号と照合
     const reference = names.find((item) => item.name === "旧名称")
     assert.deepEqual(reference?.referenceAssets, ["積立"])
     assert.deepEqual(reference?.assets, [])
+})
+
+test("MEの預金・負債の行は残高にし、銘柄だけを評価額にする（#2239）", () => {
+    const { snapshot } = parseMoneyForwardSummary({
+        balances: [
+            { account: "架空銀行", name: "普通預金", amount: 500 },
+            { account: "架空カード", name: "利用残高", amount: -200, kind: "liability" },
+            { account: "架空証券", name: "預り金", amount: 10 },
+        ],
+        holdings: [{ account: "架空証券", name: "全世界株", amount: 100, profit: 5 }],
+    })
+    const options = new Map(buildSourceOptions("MONEYFORWARD", snapshot, [], "2026-12-31").map((option) => [option.name, option]))
+    assert.equal(options.get("架空銀行/普通預金")?.amountKind, "balance")
+    assert.equal(options.get("架空カード/利用残高")?.amountKind, "balance")
+    assert.equal(options.get("架空証券/全世界株")?.amountKind, "valuation")
+    assert.equal(options.get("架空証券/全世界株")?.profit, 5)
+    assert.equal(options.get("架空銀行")?.amountKind, "balance")
+    assert.equal(options.get("架空証券")?.amountKind, "mixed")
+    assert.equal(options.get("架空証券/全世界株")?.group, "架空証券")
+})
+
+test("銘柄名だけの指定は全口座の合計を出し、口座指定なしにまとめる。行番号の指定も足す（#2239）", () => {
+    const holding = { name: "投信X", lastUpdatedAt: null, occurrence: 1, occurrenceCount: 1 }
+    const snapshot = {
+        balances: [{ name: "銀行B", amount: 10, lastUpdatedAt: null }],
+        holdings: [{ ...holding, account: "証券A", amount: 100 }, { ...holding, account: "証券C", amount: 50 }],
+    }
+    const options = buildSourceOptions("ZAIM", snapshot, ["投信X", "証券A/投信X#1", "存在しない"], "2026-12-31")
+    const total = options.find((option) => option.name === "投信X")
+    assert.deepEqual([total?.amount, total?.group, total?.crossAccount, total?.amountKind], [150, NO_ACCOUNT_GROUP, true, "valuation"])
+    assert.equal(options.find((option) => option.name === "証券A/投信X#1")?.amount, 100)
+    assert.equal(options.find((option) => option.name === "銀行B")?.amountKind, "balance")
+    assert.equal(options.some((option) => option.name === "存在しない"), false)
 })

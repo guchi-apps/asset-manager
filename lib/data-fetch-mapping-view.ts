@@ -9,7 +9,9 @@ import type { DataFetchRunDetail } from "@/lib/data-fetch-log"
 import type { AccountNameView } from "@/lib/ledger-sources/mapping-service"
 import { aliasField, aliasParts, itemKey, overlapsSourceItem, valuationSource, type SourceAsset } from "@/lib/source-mapping"
 import { isStaleForDay } from "@/lib/zaim-freshness"
-import type { ValuationSourceKey } from "@/lib/zaim-match"
+import { accountHoldingName, holdingRowName, OCCURRENCE_PREFIX, toMatchKey, type ValuationSourceKey } from "@/lib/zaim-match"
+import type { ZaimHolding, ZaimSnapshot } from "@/lib/zaim-aide"
+import { listSourceOptions } from "@/lib/valuation-test-view"
 
 /** 取り込み元から取得した残高1つ。MEは預金と負債を分けて持つ（同じ金融機関名が両方に出るため） */
 export interface RowBalance {
@@ -67,12 +69,87 @@ export function matchingAccountIds(balances: readonly RowBalance[], accounts: re
     return ids
 }
 
+/** 取得元の金額の種類（#2239）。`mixed` はMEの預金と銘柄を足した金融機関の合計 */
+export type SourceAmountKind = "balance" | "valuation" | "mixed"
+
 export interface SourceMappingOption {
     source: ValuationSourceKey
     name: string
-    holding: boolean
+    /** 画面でまとめる口座名 */
+    group: string
+    amount: number
+    amountKind: SourceAmountKind
+    /** 評価損益。全部の行にあるときだけ */
+    profit?: number
+    /** 銘柄名だけの指定（口座をまたいだ合計） */
+    crossAccount?: boolean
     updated: string | null
     stale: boolean
+}
+
+export const NO_ACCOUNT_GROUP = "口座指定なし"
+
+/**
+ * 取得結果を、画面の取得項目の元になる一覧にする（#2239）。`aliases` は投資資産の名前欄の指定。
+ * 行番号の指定と銘柄名だけの指定は、指定があるものだけを足す
+ */
+export function buildSourceOptions(
+    source: ValuationSourceKey,
+    snapshot: Pick<ZaimSnapshot, "balances" | "holdings">,
+    aliases: readonly string[],
+    day: string,
+): SourceMappingOption[] {
+    const timestamps = new Map(snapshot.balances.map((balance) => [balance.name, balance.lastUpdatedAt]))
+    const older = (left: string | null, right: string | null) => !left || (right && right < left) ? right : left
+    for (const holding of snapshot.holdings) {
+        timestamps.set(holdingRowName(holding), holding.lastUpdatedAt)
+        const name = accountHoldingName(holding)
+        timestamps.set(name, older(timestamps.get(name) ?? null, holding.lastUpdatedAt))
+    }
+    const describe = (rows: readonly ZaimHolding[]) => {
+        const cash = rows.filter((row) => row.cash).length
+        const amountKind: SourceAmountKind = rows.length > 0 && cash === 0 ? "valuation" : cash === rows.length ? "balance" : "mixed"
+        const profits = rows.flatMap((row) => typeof row.profit === "number" ? [row.profit] : [])
+        const profit = amountKind === "valuation" && profits.length === rows.length ? profits.reduce((sum, value) => sum + value, 0) : undefined
+        return { amountKind, ...(profit !== undefined && { profit }) }
+    }
+    const option = (name: string, group: string, amount: number, updated: string | null) =>
+        ({ source, name, group, amount, updated, stale: isStaleForDay(updated, day) })
+    const byName = new Map(snapshot.holdings.map((holding) => [holdingRowName(holding), holding]))
+
+    const options: SourceMappingOption[] = listSourceOptions(snapshot).map((listed) => {
+        const base = option(listed.name, "", listed.amount, timestamps.get(listed.name) ?? null)
+        if (listed.holdingName === undefined) {
+            // Zaimの残高は口座の合計。MEの合計は預金・負債と銘柄を足した値
+            const rows = source === "ZAIM" ? [] : snapshot.holdings.filter((holding) => toMatchKey(holding.account) === toMatchKey(listed.name))
+            return { ...base, group: listed.name, ...(rows.length > 0 ? describe(rows) : { amountKind: "balance" as const }) }
+        }
+        const single = listed.row === undefined ? undefined : byName.get(listed.name)
+        const rows = single ? [single] : snapshot.holdings.filter((holding) => toMatchKey(accountHoldingName(holding)) === toMatchKey(listed.title))
+        return { ...base, group: rows[0]?.account ?? listed.title, ...describe(rows) }
+    })
+
+    const known = new Set(options.map((item) => itemKey(source, item.name)))
+    const configured = new Map(aliases.map((alias) => [itemKey(source, alias), alias]))
+    for (const [key, alias] of configured) {
+        if (known.has(key)) continue
+        // 1行しかない銘柄にも行番号の指定（`#1`）はできる
+        const indexed = snapshot.holdings.find((holding) => itemKey(source, `${accountHoldingName(holding)}${OCCURRENCE_PREFIX}${holding.occurrence}`) === key)
+        if (indexed) {
+            options.push({ ...option(alias, indexed.account, indexed.amount, indexed.lastUpdatedAt), ...describe([indexed]) })
+            continue
+        }
+        // 照合（`lib/zaim-match.ts`）と同じく、口座名付きで一致しなければ銘柄名だけで一致する行を使う
+        const rows = snapshot.holdings.filter((holding) => toMatchKey(holding.name) === toMatchKey(alias))
+        if (rows.length === 0) continue
+        const updated = rows.reduce<string | null>((value, row) => older(value, row.lastUpdatedAt), null)
+        options.push({
+            ...option(alias, NO_ACCOUNT_GROUP, rows.reduce((sum, row) => sum + row.amount, 0), updated),
+            ...describe(rows),
+            crossAccount: true,
+        })
+    }
+    return options
 }
 
 export interface SourceMappingItem {
@@ -110,13 +187,12 @@ export function buildSourceMappingItems(
     for (const account of accounts) {
         if (account.provider !== MF_PROVIDER && account.provider !== ZAIM_PROVIDER) continue
         const source = valuationSource(account.provider)
-        const group = source === "MONEYFORWARD" ? baseAccountName(account.externalName) : "Zaim"
+        const group = source === "MONEYFORWARD" ? baseAccountName(account.externalName) : account.externalName
         const row = find(source, account.externalName, group)
         if (!row.account || account.target !== null) row.account = account
     }
     for (const option of options) {
-        const group = option.source === "ZAIM" ? "Zaim" : option.name.split("/")[0]
-        const row = find(option.source, option.name, group)
+        const row = find(option.source, option.name, option.group)
         row.option = option
         row.aliasName = option.name
     }
@@ -125,7 +201,7 @@ export function buildSourceMappingItems(
         for (const source of ["ZAIM", "MONEYFORWARD"] as const) {
             const match = matchesById.get(asset.id)
             for (const name of aliasParts(asset[aliasField(source)])) {
-                const row = find(source, name, source === "ZAIM" ? "Zaim" : name.split("/")[0])
+                const row = find(source, name, name.split("/")[0])
                 row.aliasName ??= name
                 if (asset.valuationSource !== source) {
                     row.referenceAssets.push(asset.name)
