@@ -430,14 +430,28 @@ function isDifferentAmount(incoming: ComparedAmount, receipt: ExistingImport["re
 }
 
 /**
+ * `lineKey` の無い記録と金額が違う明細を、確認待ちに回す理由（Issue #2182）。比べる相手は画面で直せる今の金額で、
+ * 取り込み時点の金額は残っていないため、金額を直した明細の再送と別の明細を見分けられない。
+ */
+export const AMOUNT_DIFFERS_FROM_IMPORTED_REASON =
+    "同じメールから取り込み済みの明細と金額が違います。二重でないか確認してください"
+
+/** 上の場合は、自動で確定・家計簿へ登録せず確認待ちにする（Issue #2182）。 */
+export function holdForDuplicateCheck(decision: PaymentImportDecision, needsCheck: boolean): PaymentImportDecision {
+    if (!needsCheck || (decision.status !== "imported" && decision.status !== "confirmed")) return decision
+    return { ...decision, status: "pendingReview", reason: AMOUNT_DIFFERS_FROM_IMPORTED_REASON }
+}
+
+/**
  * 既にある記録から、重複かどうかを決める（Issue #2178）。
  * `lineKey` の無い取り込みは、同じメールの記録が1件でもあれば重複。`lineKey` のある取り込みは、同じ `lineKey` の記録か、
  * 金額が違うと言えない `lineKey` の無い記録があれば重複。削除済みのレシートを指す記録は数えず、`orphans` で返す（#1440）。
+ * 金額が違う `lineKey` の無い記録があって取り込むときは `needsCheck` を立てる（#2182）。
  */
 export function judgeExistingImports(
     input: ComparedAmount & Pick<PaymentImportInput, "lineKey">,
     existing: readonly ExistingImport[]
-): { duplicate: ExistingImport | null; orphans: ExistingImport[] } {
+): { duplicate: ExistingImport | null; orphans: ExistingImport[]; needsCheck: boolean } {
     const orphans = existing.filter((row) => isOrphanedImportRecord(row.receiptId, row.receipt !== null))
     const live = existing.filter((row) => !orphans.includes(row))
     const lineKey = input.lineKey ?? ""
@@ -446,7 +460,8 @@ export function judgeExistingImports(
             ?? live.find((row) => row.lineKey === "" && !isDifferentAmount(input, row.receipt)))
         // 返すレシートは lineKey の無い記録を優先し、次にレシートのある記録にする
         : (live.find((row) => row.lineKey === "") ?? live.find((row) => row.receiptId !== null) ?? live[0])
-    return { duplicate: duplicate ?? null, orphans }
+    const needsCheck = !duplicate && lineKey !== "" && live.some((row) => row.lineKey === "")
+    return { duplicate: duplicate ?? null, orphans, needsCheck }
 }
 
 async function loadExistingImports(userId: string, input: PaymentImportInput): Promise<ExistingImport[]> {
@@ -485,7 +500,7 @@ export function registrationFailureReason(error: unknown): string {
 
 export async function importPayment(userId: string, input: PaymentImportInput): Promise<PaymentImportResult> {
     const lineKey = input.lineKey ?? ""
-    const { duplicate, orphans } = judgeExistingImports(input, await loadExistingImports(userId, input))
+    const { duplicate, orphans, needsCheck } = judgeExistingImports(input, await loadExistingImports(userId, input))
     // 削除済みのレシートを指す記録は消して、新しく取り込み直せるようにする（Issue #1440）。
     // receiptId も条件に入れ、同時に取り込み直した別のリクエストが付け替えた記録は消さない
     if (orphans.length > 0) {
@@ -533,7 +548,10 @@ export async function importPayment(userId: string, input: PaymentImportInput): 
     const totalAmount = input.amount ?? (input.items?.length ? sumItemAmounts(input.items) : null)
     const itemsMismatch = !!input.items?.length && input.amount !== null && sumItemAmounts(input.items) !== input.amount
     const approximate = isApproximateAmount(input)
-    const decision = decidePaymentImport({ ...input, amount: totalAmount }, rule, approximate, itemsMismatch)
+    const decision = holdForDuplicateCheck(
+        decidePaymentImport({ ...input, amount: totalAmount }, rule, approximate, itemsMismatch),
+        needsCheck
+    )
     // 時刻が付いていればそのまま残す（Issue #323）。日付だけならJSTの00:00になる。
     const date = parsePurchasedAt(input.date)
 
