@@ -10,14 +10,16 @@ import type { ValuationSourceKey } from "../lib/zaim-match"
 import { isZaimAideConfigured } from "../lib/zaim-aide"
 import { describeZaimFreshness, formatZaimFetchedAt } from "../lib/zaim-freshness"
 import { describeZaimSkipReason } from "../lib/zaim-sync-policy"
+import { hasZaimValuationTargets } from "../lib/zaim-usage"
+import { loadPreviousRunMessage } from "../lib/data-fetch-stop"
 import { postDiscordAlert } from "../lib/discord-alert"
 import { recordDataFetchRun } from "../lib/data-fetch-log"
 import { buildZaimFetchItems } from "../lib/zaim-sync-report"
 import { resolveScheduledRunDayKey, valuationSourceName, type DataFetchJobKey } from "../lib/data-fetch-view"
 
 /**
- * Zaim自動取得の定期実行エントリ（PM2のcronから呼ぶ）。マネーフォワード MEを取得元にした資産があれば、
- * 続けてMEも取り込む（#2129）。**片方が失敗しても、もう片方は続ける。**
+ * 評価額の自動取得の定期実行エントリ（PM2のcronから呼ぶ）。取得元ごとに、その取得元を使う資産が
+ * あるときだけ読む（#2129・#2192）。**片方が失敗しても、もう片方は続ける。**
  * HTTPエンドポイントと違い ZAIM_SYNC_SECRET を必要とせず、同期処理を直接呼び出す。
  *
  * 巡回そのものはAIDEが行う。ここはAIDEのキャッシュを読んで対応付け・保存するだけなので、
@@ -93,7 +95,8 @@ async function main() {
         return
     }
 
-    await syncSourceSafely(user.id, "ZAIM")
+    if (await hasZaimValuationTargets(user.id)) await syncSourceSafely(user.id, "ZAIM")
+    else console.log("Zaimを取得元にした資産が無いため、Zaimは読みません")
     if (await hasMoneyForwardTargets(user.id)) await syncSourceSafely(user.id, "MONEYFORWARD")
 }
 
@@ -156,10 +159,13 @@ async function syncSource(userId: string, source: ValuationSourceKey) {
             (result.freshness.empty
                 ? `AIDEに${name}の取得結果がまだありません`
                 : `AIDEの${name}巡回結果が古いため保存を見送りました`)
-        await notify(`⚠️ ${message}`, [
-            `**取得**: ${freshnessLabel}`,
-            `サブPCの \`${source === "MONEYFORWARD" ? "aide-mf-sync" : "aide-zaim-sync"}.timer\` を確認してください。`,
-        ])
+        // Zaimの停止は長引くので、同じ理由の通知は最初の1回だけにする（#2192）
+        if (source !== "ZAIM" || (await loadPreviousRunMessage(userId, job)) !== message) {
+            await notify(`⚠️ ${message}`, [
+                `**取得**: ${freshnessLabel}`,
+                `サブPCの \`${source === "MONEYFORWARD" ? "aide-mf-sync" : "aide-zaim-sync"}.timer\` を確認してください。`,
+            ])
+        }
         // 「1件も反映できなかった」ではなく「保存に進まなかった」として残す。
         await recordDataFetchRun({
             userId,
@@ -232,7 +238,9 @@ async function syncSourceSafely(userId: string, source: ValuationSourceKey) {
             ? `${name}のログイン状態が切れています（再ログインが必要です）`
             : `${name}自動取得に失敗しました`
 
-        await notify(`${sessionExpired ? "🔐" : "❌"} ${title}`, [`**内容**: ${summary}`])
+        if (source !== "ZAIM" || (await loadPreviousRunMessage(userId, job)) !== title) {
+            await notify(`${sessionExpired ? "🔐" : "❌"} ${title}`, [`**内容**: ${summary}`])
+        }
         await recordDataFetchRun({
             userId,
             job,

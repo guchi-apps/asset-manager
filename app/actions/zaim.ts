@@ -22,6 +22,7 @@ import {
 import { getCalendarDayKey, parseValuationDateInput } from "@/lib/valuation-day"
 import { planAssetSnapshotWrite } from "@/lib/valuation-change"
 import { hasMoneyForwardTargets, syncZaimValuations } from "@/lib/zaim-sync"
+import { hasZaimValuationTargets } from "@/lib/zaim-usage"
 import {
     buildZaimHoldingCandidates,
     findAccountTotalCategories,
@@ -121,6 +122,9 @@ export async function runZaimSyncAction(source: ValuationSourceKey): Promise<Zai
     if (source !== "ZAIM" && source !== "MONEYFORWARD") return { success: false, error: "取得元の指定が正しくありません" }
     if (source === "MONEYFORWARD" && !(await hasMoneyForwardTargets(auth.userId))) {
         return { success: false, error: "取得元をMEにした投資資産がありません" }
+    }
+    if (source === "ZAIM" && !(await hasZaimValuationTargets(auth.userId))) {
+        return { success: false, error: "取得元をZaimにした投資資産がありません" }
     }
 
     const { result, error } = await runSourceSync(auth.userId, source)

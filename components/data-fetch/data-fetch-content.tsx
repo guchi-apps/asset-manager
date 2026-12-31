@@ -52,6 +52,7 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
     const runIssues = [zaimRun, moneyForwardRun].reduce((sum, run) => sum + (run ? countRunIssues(run) : 0), 0)
     const recurringRun = data.latestRuns.find((run) => run.job === "RECURRING_DEPOSIT")
     const recurringIssues = recurringRun ? countRunIssues(recurringRun) : 0
+    const usesZaim = data.zaimUsage.usedByAssets || data.zaimUsage.usedByLedger
     const freshnessLabel = data.source ? describeZaimFreshness(data.source.freshness) : null
 
     const moneyForward = data.moneyForward
@@ -102,9 +103,9 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
         setSyncing(source)
         try {
             if (source === "ZAIM") {
-                await syncValuations(source)
+                if (data.zaimUsage.usedByAssets) await syncValuations(source)
                 // 取り込み開始日を決めるまで、Zaimの明細は取り込めない
-                if (ledger?.sync.startDate) await syncLedger(source)
+                if (data.zaimUsage.usedByLedger && ledger?.sync.startDate) await syncLedger(source)
             } else {
                 if (moneyForward?.usedByAssets) await syncValuations(source)
                 if (moneyForward?.usedByLedger) await syncLedger(source)
@@ -144,10 +145,14 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
                             {data.canUseZaim && (
                                 <SourceRow
                                     name="Zaim"
-                                    status={data.sourceError ?? freshnessLabel?.label.replace(/^Zaim取得:/, "値:") ?? ""}
-                                    warn={Boolean(data.sourceError || freshnessLabel?.warn)}
+                                    status={
+                                        usesZaim
+                                            ? (data.sourceError ?? freshnessLabel?.label.replace(/^Zaim取得:/, "値:") ?? "")
+                                            : "Zaimから取り込む資産・口座はまだありません"
+                                    }
+                                    warn={usesZaim && Boolean(data.sourceError || freshnessLabel?.warn)}
                                     detail={runSummary(zaimRun)}
-                                    action={<SyncButton source="ZAIM" syncing={syncing} onClick={() => handleSync("ZAIM")} />}
+                                    action={<SyncButton source="ZAIM" syncing={syncing} disabled={!usesZaim} onClick={() => handleSync("ZAIM")} />}
                                 />
                             )}
                             {moneyForward && (
