@@ -400,7 +400,7 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
         }
     }
 
-    const linked = detail.source === "SMART_RECEIPT" || detail.source === "AMAZON"
+    const linked = (detail.source === "SMART_RECEIPT" && !detail.fromTsv) || detail.source === "AMAZON"
     const missingCount = items.filter((item) => item.detailMissing && !item.detailResolved).length
 
     // 元の取引から最新の商品別の明細を取り直す（#677）。

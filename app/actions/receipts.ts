@@ -57,6 +57,7 @@ import { toDetailRefreshState, type DetailRefreshState } from "@/lib/detail-refr
 import { getJpyRate } from "@/lib/exchange-rate"
 import { convertToYen, needsYenConversion } from "@/lib/foreign-amount"
 import { getCalendarDayKey } from "@/lib/valuation-day"
+import { SMART_RECEIPT_TSV_KEY_PREFIX } from "@/lib/smart-receipt-records"
 
 const NOT_ALLOWED_ERROR =
     "この操作は許可されていません。レシート取込は管理者のアカウントでのみ利用できます。"
@@ -347,6 +348,8 @@ export interface ReceiptDetail {
     /** 解析中のまま止まっている（Issue #1517）。確認画面で「読み取り直す」を出す。 */
     analysisStalled: boolean
     source: string
+    /** スマートレシートのTSVから入れた明細（#2206）。Zaimから取り直せない */
+    fromTsv: boolean
     storeName: string | null
     storePhone: string | null
     registrationNumber: string | null
@@ -435,6 +438,7 @@ export async function getReceiptDetailAction(
                 status: receipt.status,
                 analysisStalled: isAnalysisStalled(receipt.status, receipt.updatedAt, new Date()),
                 source: receipt.source,
+                fromTsv: receipt.sourceKey?.startsWith(SMART_RECEIPT_TSV_KEY_PREFIX) ?? false,
                 storeName: receipt.storeName,
                 storePhone: receipt.storePhone,
                 registrationNumber: receipt.registrationNumber,
