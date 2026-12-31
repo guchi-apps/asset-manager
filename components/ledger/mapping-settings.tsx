@@ -36,9 +36,11 @@ import { CountTabs, ListGroup, OptionButton } from "@/components/data-fetch/list
 import {
     hasAccountDetail,
     isSourceChoice,
+    FOLLOW_STATEMENT,
     LEDGER_PROVIDERS,
     MF_PROVIDER,
     NO_PROVIDER,
+    pendingConfirmNote,
     providerLabel,
     SOURCE_CHOICE_LABELS,
     sourceCategoryLabel,
@@ -140,7 +142,7 @@ function ImportSourceControl({ account, busy, run }: { account: LedgerAccountVie
                         const next = v as SourceChoice
                         // MEは切り替え日を入れて保存する。保存済みのMEから変えるときは確認してから保存する
                         if (next === MF_PROVIDER) setSource(next)
-                        else if (saved) setConfirmLeave(next)
+                        else if (saved || (next === NO_PROVIDER && account.pendingCount > 0)) setConfirmLeave(next)
                         else {
                             setSource(next)
                             if (next !== savedSource) save(next)
@@ -173,22 +175,28 @@ function ImportSourceControl({ account, busy, run }: { account: LedgerAccountVie
             <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-muted-foreground">残高の取得元</span>
                 <Select
-                    value={balanceSourceAt(account, today)}
+                    value={account.balanceProvider ?? FOLLOW_STATEMENT}
                     disabled={busy !== null}
                     onValueChange={(v) =>
                         run(
                             `balance:${account.id}`,
-                            () => setAccountBalanceSourceAction(account.id, v),
-                            `残高の取得元を「${SOURCE_CHOICE_LABELS[v as SourceChoice]}」にしました`
+                            () => setAccountBalanceSourceAction(account.id, v === FOLLOW_STATEMENT ? null : v),
+                            v === FOLLOW_STATEMENT
+                                ? "残高の取得元を明細の取得元に合わせました"
+                                : `残高の取得元を「${SOURCE_CHOICE_LABELS[v as SourceChoice]}」にしました`
                         )
                     }
                 >
                     <SelectTrigger size="sm" className="w-52 max-md:data-[size=sm]:h-11" aria-label={`${account.name} の残高の取得元`}>
                         <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>{options}</SelectContent>
+                    <SelectContent>
+                        <SelectItem value={FOLLOW_STATEMENT}>
+                            明細に合わせる（{SOURCE_CHOICE_LABELS[balanceSourceAt({ ...account, balanceProvider: null }, today)]}）
+                        </SelectItem>
+                        {options}
+                    </SelectContent>
                 </Select>
-                {account.balanceProvider === null && <span className="text-xs text-muted-foreground">明細の取得元に合わせています</span>}
             </div>
             {mf && saved && !dirty && (
                 <p className="text-xs text-muted-foreground">
@@ -203,7 +211,9 @@ function ImportSourceControl({ account, busy, run }: { account: LedgerAccountVie
                         </AlertDialogTitle>
                         <AlertDialogDescription>
                             {confirmLeave === NO_PROVIDER
-                                ? "取り込み済みの取引は残ります。これから届くこの口座の明細は取り込みません。"
+                                ? `取り込み済みの取引は残ります。これから届くこの口座の明細は取り込みません。${
+                                      account.pendingCount > 0 ? pendingConfirmNote(account.pendingCount) : ""
+                                  }`
                                 : "MEで取り込んだ取引は残ります。同じ期間のZaimの明細は突き合わせますが、日付がずれるものは確認待ちになり、大きくずれるものや金額が違うものは二重になることがあります。"}
                         </AlertDialogDescription>
                     </AlertDialogHeader>

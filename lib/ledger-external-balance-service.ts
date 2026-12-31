@@ -9,7 +9,7 @@ import { prisma } from "@/lib/prisma"
 import { describeZaimAideError, fetchZaimSnapshotFromAide, ZaimAideError, type ZaimPoint } from "@/lib/zaim-aide"
 import { hasAccountDetail, MF_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { fetchMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-sources/mf/balances"
-import { balanceSourceAt } from "@/lib/ledger-sources/routing"
+import { balanceSourceAt, type AccountBalanceSetting } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { loadUsesZaimForLedger } from "@/lib/zaim-usage"
 import {
@@ -120,12 +120,12 @@ function parseTime(value: string | null): Date | null {
 
 async function loadSavedBalances(
     userId: string,
-    accounts: readonly ExternalBalanceAccount[],
+    accounts: readonly AccountBalanceSetting[],
     live: readonly ExternalBalance[]
 ): Promise<SavedExternalBalance[]> {
     try {
         const rows = await prisma.ledgerFetchedBalance.findMany({ where: { userId } })
-        return pickSavedBalances(accounts, live, rows)
+        return pickSavedBalances(accounts, live, rows, getCalendarDayKey(new Date()))
     } catch (error) {
         console.error("[ledger] 保存した残高を読めませんでした", error)
         return []

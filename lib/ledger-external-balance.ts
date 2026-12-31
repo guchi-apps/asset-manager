@@ -12,6 +12,7 @@
  */
 import { isExcludedFromReconcile } from "@/lib/ledger-account-holdings"
 import { baseAccountName, hasAccountDetail, MF_PROVIDER, NO_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { balanceSourceAt, type AccountBalanceSetting } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 
 export interface ExternalBalanceAccount {
@@ -177,16 +178,18 @@ export interface SavedExternalBalance {
 /**
  * 保存した残高のうち画面に出すもの（#2194）。今回読めた口座は今の値を使うので出さず、
  * 残高を取らない口座（明細が届かない・「取らない」）も出さない。
+ * 取得元を変える前の値も出さない（保存した取り込み元が、今の残高の取得元と同じものだけ。#2208）。
  */
 export function pickSavedBalances(
-    accounts: readonly (Pick<ExternalBalanceAccount, "hasStatementFeed" | "balanceProvider"> & { id: number })[],
+    accounts: readonly AccountBalanceSetting[],
     live: readonly { accountId: number }[],
-    rows: readonly { accountId: number; provider: string; amount: number; sourceUpdatedAt: Date | null; fetchedAt: Date }[]
+    rows: readonly { accountId: number; provider: string; amount: number; sourceUpdatedAt: Date | null; fetchedAt: Date }[],
+    today: string
 ): SavedExternalBalance[] {
     const read = new Set(live.map((b) => b.accountId))
-    const feed = new Set(accounts.filter(takesExternalBalance).map((a) => a.id))
+    const sources = new Map(accounts.map((a) => [a.id, balanceSourceAt(a, today)]))
     return rows
-        .filter((r) => feed.has(r.accountId) && !read.has(r.accountId))
+        .filter((r) => sources.get(r.accountId) === r.provider && !read.has(r.accountId))
         .map((r) => ({ accountId: r.accountId, provider: r.provider, amount: r.amount, asOf: (r.sourceUpdatedAt ?? r.fetchedAt).toISOString() }))
 }
 

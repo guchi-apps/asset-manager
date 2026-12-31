@@ -854,7 +854,7 @@ export async function setAccountImportSourceAction(accountId: number, provider: 
     return run("setAccountImportSource", (userId) => setAccountImportSource(userId, accountId, provider, switchDate))
 }
 
-export async function setAccountBalanceSourceAction(accountId: number, provider: string): Promise<LedgerActionResult> {
+export async function setAccountBalanceSourceAction(accountId: number, provider: string | null): Promise<LedgerActionResult> {
     return run("setAccountBalanceSource", (userId) => setAccountBalanceSource(userId, accountId, provider))
 }
 

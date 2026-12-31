@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag, LEDGER_ETAG_CLEARED } from "@/lib/ledger-sources/etag"
+import { confirmPendingEntries } from "@/lib/ledger-pending-confirm"
 import { defaultImportProvider, NO_PROVIDER } from "@/lib/ledger-sources/mapping"
 import type { CreditCardView } from "@/lib/credit-card"
 import { toCreditCardView } from "@/lib/credit-card-service"
@@ -113,6 +114,8 @@ export interface LedgerAccountView {
     /** 最も新しい残高の記録（#2077）。無ければ null */
     latestRecord: LatestBalanceRecord | null
     entryCount: number
+    /** この口座の反映待ちの取引の件数（明細を取らなくする前の確認に使う。#2208） */
+    pendingCount: number
     /** カードの締め日・引き落とし日・引き落とし先（#1141）。未設定は null */
     closingDay: number | null
     paymentDay: number | null
@@ -441,6 +444,7 @@ function toAccountView(
         balance: computeBalance(a, balanceRows),
         latestRecord: latestRecordView(a),
         entryCount: balanceRows.filter((e) => touchesAccount(e, a.id)).length,
+        pendingCount: balanceRows.filter((e) => e.status === "PENDING_STATEMENT" && (e.fromAccountId === a.id || e.toAccountId === a.id)).length,
         closingDay: a.closingDay,
         paymentDay: a.paymentDay,
         paymentMonthOffset: a.paymentMonthOffset,
@@ -1506,6 +1510,7 @@ export async function updateAccount(userId: string, accountId: number, input: Pa
         const updated = await tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: isCard ? data : { ...data, ...CLEAR_WITHDRAWAL } })
         if (updated.count === 0) throw new Error("口座が見つかりません")
         await linkAssetCategories(tx, userId, accountId, assetCategoryIds)
+        if (data.importProvider === NO_PROVIDER && current.importProvider !== NO_PROVIDER) await confirmPendingEntries(tx, userId, accountId)
         // 取り込む明細が変わるので、次の定期実行が304で見送らないようにする
         const sourceChanged =
             data.importProvider !== undefined &&

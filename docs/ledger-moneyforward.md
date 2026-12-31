@@ -10,6 +10,8 @@ Zaimを止めるまでの計画と条件は `docs/zaim-to-moneyforward.md`。
 
 - 明細: `LedgerAccount.importProvider`（`"none"` / `"mf"` / null=Zaim）。「取らない」は新しい明細を取り込まず、
   `hasStatementFeed` を false にする（反映待ちにしない）。取り込み済みの取引はそのまま。Zaimの口座との振替はZaimの明細から入る
+  「取らない」に変えると、その口座の反映待ちは件数を確認してから確定にする（#2208。`lib/ledger-pending-confirm.ts`）。
+  口座未定の反映待ちは触らない
 - 残高: `LedgerAccount.balanceProvider`（`"none"` / `"zaim"` / `"mf"` / null）。null は明細の取得元に合わせ、明細が届かない口座は
   取らない（`balanceSourceAt`）。指定した口座は明細が届かなくても残高を取る。「取らない」は古い残高の警告・残高合わせの対象外
 - 手で作る現金・ポイントの口座と、用途が「負債」の口座は、明細の取得元の既定が「取らない」（`defaultImportProvider`）。
