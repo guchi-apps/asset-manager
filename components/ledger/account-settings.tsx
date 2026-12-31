@@ -109,6 +109,7 @@ import {
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import {
     accountPointKey,
+    mileagePointsKey,
     formatLedgerPointBalance,
     formatPointAmount,
     isPointAccount,
@@ -389,11 +390,15 @@ export function AccountSettings({
     const mileageAccounts = accounts.filter((a) => !a.hidden && a.mileage)
     const showPointSection = pointAccounts.length > 0 || external.points.length > 0 || mileageAccounts.length > 0
     // 「ポイント」区画の項目。Zaim由来のポイントも口座のポイントも、保存済みの並びで混ぜて並べる（未保存は Zaim由来→口座の順。#1579）
-    type PointItem = { key: string; zaim?: ZaimPoint; account?: LedgerAccountView; mileage?: LedgerAccountView }
+    type PointItem = { key: string; zaim?: ZaimPoint; account?: LedgerAccountView; mileage?: LedgerAccountView; mileageKind?: "points" | "credit" }
     const pointItems = sortPointItems<PointItem>(
         [
             ...external.points.filter((p) => !external.pointSettings[zaimPointKey(p.name)]?.hidden).map((p) => ({ key: zaimPointKey(p.name), zaim: p })),
-            ...mileageAccounts.map((a) => ({ key: accountPointKey(a.id), mileage: a })),
+            // ポイント数と還元額は別のカード。ポイント数は取れた口座だけ（#2240）
+            ...mileageAccounts.flatMap((a) => [
+                ...(a.mileage!.points ? [{ key: mileagePointsKey(a.id), mileage: a, mileageKind: "points" as const }] : []),
+                { key: accountPointKey(a.id), mileage: a, mileageKind: "credit" as const },
+            ]),
             ...pointAccounts.map((a) => ({ key: accountPointKey(a.id), account: a })),
         ],
         (item) => item.key,
@@ -492,7 +497,7 @@ export function AccountSettings({
         item.zaim ? (
             renderZaimPointCard(item.zaim, handle)
         ) : item.mileage ? (
-            <MileagePointCard accountId={item.mileage.id} mileage={item.mileage.mileage!} handle={handle} />
+            <MileagePointCard accountId={item.mileage.id} mileage={item.mileage.mileage!} kind={item.mileageKind!} handle={handle} />
         ) : item.account ? (
             renderCard(item.account, handle)
         ) : null
@@ -836,7 +841,7 @@ export function AccountSettings({
                                 <SortableContext items={pointItems.map((item) => item.key)} strategy={rectSortingStrategy}>
                                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                                         {pointItems.map((item) => {
-                                            const name = item.zaim ? pointDisplayName(item.zaim.name, external.pointSettings[zaimPointKey(item.zaim.name)]) : item.account ? accountDisplayName(item.account) : item.mileage ? accountDisplayName(item.mileage) : ""
+                                            const name = item.zaim ? pointDisplayName(item.zaim.name, external.pointSettings[zaimPointKey(item.zaim.name)]) : item.account ? accountDisplayName(item.account) : item.mileage ? (item.mileageKind === "points" ? "ETCマイレージ ポイント" : "ETCマイレージ 還元額") : ""
                                             return (
                                                 <SortableAccount key={item.key} id={item.key} label={`${name}を並び替え`}>
                                                     {(handle) =>
@@ -2322,18 +2327,15 @@ function PointAccrualFields({
     )
 }
 
-/** ETCマイレージ（ETC利用照会の口座）の使用分・還元残高の表示の設定。種類が「その他」の口座だけに出す */
+/** ETCマイレージ（ETC利用照会の口座）のポイント数・還元額の表示の設定。種類が「その他」の口座だけに出す */
 function EtcMileageFields({ enabled, onEnabled }: { enabled: boolean; onEnabled: (value: boolean) => void }) {
     return (
-        <FormAccordion title="ETCマイレージ" summary={enabled ? "使用分・残高を出す" : undefined}>
+        <FormAccordion title="ETCマイレージ" summary={enabled ? "ポイント・還元額を出す" : undefined}>
             <div className="flex items-center gap-2">
                 <Checkbox id="account-mileage-enabled" checked={enabled} onCheckedChange={(v) => onEnabled(v === true)} />
-                <Label htmlFor="account-mileage-enabled">ETCマイレージのポイント使用分・還元の残高を出す（ETC利用照会の口座）</Label>
+                <Label htmlFor="account-mileage-enabled">ETCマイレージのポイントと還元額を出す（ETC利用照会の口座）</Label>
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                還元の残高は口座の詳細画面で入力します
-                <HelpTip>この口座の出金（ポイントを使う前の利用実績）とカードからの振替（使った後の請求額）の差を、ポイントで払った分として数えます。</HelpTip>
-            </div>
+            <p className="text-xs text-muted-foreground">値はMEから取り込みます。還元額は口座の詳細画面で手入力もできます</p>
         </FormAccordion>
     )
 }

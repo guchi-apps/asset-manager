@@ -1,50 +1,31 @@
 /**
- * ETCマイレージのポイント使用分・還元残高を、DBの口座・取引から作る。算出は `lib/etc-mileage.ts`。
+ * ETCマイレージのポイント数・還元額を、DBに保存した値から作る。組み立ては `lib/etc-mileage.ts`。
  */
 import { prisma } from "@/lib/prisma"
-import { computeMileageProgress, type MfMileage, type MileageProgress, type MileageSnapshot } from "@/lib/etc-mileage"
+import { buildMileageProgress, type MfMileage, type MileageProgress, type MileageSnapshot } from "@/lib/etc-mileage"
 
 interface MileageAccountRow {
     id: number
     mileageEnabled: boolean
 }
 
-/** ETCマイレージを出す口座ごとの進捗。出さない口座は含めない */
+/** ETCマイレージを出す口座ごとの値。出さない口座は含めない */
 export async function loadMileageProgress(userId: string, accounts: readonly MileageAccountRow[], today: string): Promise<Map<number, MileageProgress>> {
     const enabled = accounts.filter((a) => a.mileageEnabled)
     const result = new Map<number, MileageProgress>()
     if (enabled.length === 0) return result
-    const ids = enabled.map((a) => a.id)
-    const [snapshotRows, rows] = await Promise.all([
-        prisma.ledgerMileageSnapshot.findMany({ where: { userId, accountId: { in: ids } }, select: { id: true, accountId: true, date: true, amount: true, points: true, source: true } }),
-        prisma.ledgerEntry.findMany({
-            where: {
-                userId,
-                status: "CONFIRMED",
-                OR: [
-                    { kind: "EXPENSE", OR: [{ fromAccountId: { in: ids } }, { payments: { some: { accountId: { in: ids } } } }] },
-                    { kind: "TRANSFER", toAccountId: { in: ids } },
-                ],
-            },
-            select: {
-                kind: true,
-                status: true,
-                date: true,
-                amount: true,
-                fromAccountId: true,
-                toAccountId: true,
-                payments: { select: { accountId: true, amount: true } },
-            },
-        }),
-    ])
+    const rows = await prisma.ledgerMileageSnapshot.findMany({
+        where: { userId, accountId: { in: enabled.map((a) => a.id) } },
+        select: { id: true, accountId: true, date: true, amount: true, points: true, source: true },
+    })
     const snapshotsByAccount = new Map<number, MileageSnapshot[]>()
-    for (const row of snapshotRows) {
+    for (const row of rows) {
         const list = snapshotsByAccount.get(row.accountId) ?? []
         list.push({ id: row.id, date: row.date, amount: row.amount, points: row.points, source: row.source === "mf" ? "mf" : "manual" })
         snapshotsByAccount.set(row.accountId, list)
     }
     for (const a of enabled) {
-        result.set(a.id, computeMileageProgress(a.id, rows, today, snapshotsByAccount.get(a.id) ?? []))
+        result.set(a.id, buildMileageProgress(snapshotsByAccount.get(a.id) ?? [], today))
     }
     return result
 }
@@ -56,7 +37,7 @@ async function requireMileageAccount(userId: string, accountId: number): Promise
     if (!account.mileageEnabled) throw new Error("この口座ではETCマイレージを出していません")
 }
 
-/** 還元の残高を保存する。同じ日付の値があれば上書きする */
+/** 還元額を保存する。同じ日付の値があれば上書きする */
 export async function saveMileageSnapshot(userId: string, accountId: number, value: { date: string; amount: number }): Promise<void> {
     await requireMileageAccount(userId, accountId)
     await prisma.ledgerMileageSnapshot.upsert({
@@ -67,7 +48,7 @@ export async function saveMileageSnapshot(userId: string, accountId: number, val
 }
 
 /**
- * MEから読んだ値を、ETCマイレージを出す口座へ保存する。同じ日付に手入力があれば上書きしない。
+ * MEから読んだ値を、ETCマイレージを出す口座へ保存する。同じ日付に手入力があれば還元額は上書きせず、ポイント数だけを書く。
  * 画面の表示が変わる保存をしたら true
  */
 export async function saveMfMileage(userId: string, accountIds: readonly number[], value: MfMileage): Promise<boolean> {
@@ -86,12 +67,16 @@ export async function saveMfMileage(userId: string, accountIds: readonly number[
             // 読んだ後に手入力された行は書き換えない
             const { count } = await prisma.ledgerMileageSnapshot.updateMany({ where: { id: current.id, userId, source: "mf" }, data: { amount, points } })
             changed ||= count > 0
+        } else if (current.source === "manual" && points !== null && current.points !== points) {
+            // 手入力が持つのは還元額だけ。ポイント数は別の値なので、手入力の日でも取り込む（#2240）
+            const { count } = await prisma.ledgerMileageSnapshot.updateMany({ where: { id: current.id, userId, source: "manual" }, data: { points } })
+            changed ||= count > 0
         }
     }
     return changed
 }
 
-/** 還元の残高を削除する。消えた行が無ければ false */
+/** 還元額を削除する。消えた行が無ければ false */
 export async function deleteMileageSnapshot(userId: string, id: number): Promise<boolean> {
     const { count } = await prisma.ledgerMileageSnapshot.deleteMany({ where: { id, userId } })
     return count > 0
