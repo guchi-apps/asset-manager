@@ -33,6 +33,7 @@ import {
     activeAlias,
     buildTestRows,
     hasAliasName,
+    isOptionUsedBy,
     listSourceOptions,
     SOURCE_LABELS,
     toggleAliasName,
@@ -285,7 +286,8 @@ export function ValuationSettings() {
                 <ul className="mt-1.5 list-disc space-y-1 pl-4">
                     <li>名前を設定した投資資産だけを自動で取得します</li>
                     <li>口座の残高は「口座名」、証券口座の銘柄は「口座名/銘柄名」で書きます</li>
-                    <li>同じ銘柄を旧NISA・新NISAなどに分けているときは、両方に同じ名前を付けると、上から順に割り当てます（順は「並べ替え」で変えます）</li>
+                    <li>同じ銘柄が旧NISA・新NISAなどで複数行あるときは、「1行目」「2行目」の候補を選ぶと「口座名/銘柄名#1」の形で1行ずつ指定できます（番号は取得元の表示順です）</li>
+                    <li>同じ取得元の複数の資産に番号なしの同じ名前を付けると、上から順に割り当てます（順は「並べ替え」で変えます）</li>
                     <li>ME（マネーフォワード ME）は「金融機関/銘柄名」「金融機関/預金の名前」で書きます。金融機関名だけならその合計です</li>
                     <li>カードやローンの残高は、MEの有料会員のときだけ読めます</li>
                 </ul>
@@ -375,12 +377,12 @@ function ValuationRow({
         id: item.id,
         disabled: !sorting,
     })
-    const managed = new Set(classifyUnmatchedItems(options, (o) => o.name, ledgerAccounts).ledger.map((l) => l.item.name))
+    const managed = new Set(classifyUnmatchedItems(options, (o) => o.title, ledgerAccounts).ledger.map((l) => l.item.title))
     // 登録している項目を先頭に、家計簿の口座で管理しているものを後ろに
     const sorted = [...options].sort(
         (a, b) =>
             Number(hasAliasName(alias, b.name)) - Number(hasAliasName(alias, a.name)) ||
-            Number(managed.has(a.name)) - Number(managed.has(b.name))
+            Number(managed.has(a.title)) - Number(managed.has(b.title))
     )
     const press = (name: string) => {
         const next = toggleAliasName(alias, name)
@@ -462,17 +464,19 @@ function ValuationRow({
                                         const selected = hasAliasName(alias, option.name)
                                         const next = selected ? null : toggleAliasName(alias, option.name)
                                         const blocked = next && "error" in next ? next.error : null
-                                        const usedElsewhere = items.some((other) => other.id !== item.id && hasAliasName(other[aliasKey], option.name))
+                                        const usedElsewhere = items.some((other) => other.id !== item.id && isOptionUsedBy(other[aliasKey], option))
                                         const notes = [
                                             blocked,
+                                            option.row !== undefined ? `${option.row}行目（${option.rows}行中）` : null,
+                                            option.row === undefined && option.rows > 1 ? `全行の合計（${option.rows}行）` : null,
                                             usedElsewhere ? "他の資産で使用中" : null,
-                                            managed.has(option.name) ? "家計簿の口座で管理中" : null,
-                                            option.rows > 1 ? `${option.rows}行の合計` : null,
+                                            managed.has(option.title) ? "家計簿の口座で管理中" : null,
+                                            option.profit !== undefined ? `評価損益 ${option.profit > 0 ? "+" : ""}${formatYen(option.profit)}` : null,
                                         ].filter(Boolean)
                                         return (
                                             <OptionButton
                                                 key={option.name}
-                                                title={option.name}
+                                                title={option.title}
                                                 selected={selected}
                                                 disabled={blocked !== null}
                                                 note={notes.length > 0 ? notes.join("・") : null}

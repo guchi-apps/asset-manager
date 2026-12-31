@@ -3,7 +3,7 @@
  * **純粋関数だけを置く**（クライアントコンポーネントから読む）。
  */
 import type { ZaimSnapshot } from "./zaim-aide"
-import { accountHoldingName, splitAliases, toMatchKey, type ValuationSourceKey, type ZaimResolvedEntry, type ZaimResolveResult } from "./zaim-match"
+import { accountHoldingName, OCCURRENCE_PREFIX, splitAliases, toMatchKey, type ValuationSourceKey, type ZaimResolvedEntry, type ZaimResolveResult } from "./zaim-match"
 
 export interface TestViewItem {
     id: number
@@ -103,28 +103,80 @@ const ALIAS_SEPARATOR = /[,、|]/
 export interface SourceOption {
     /** 名前欄へ入れる表記 */
     name: string
+    /** 候補の見出し。行を指定する候補でも番号を付けない（末尾は省略表示で隠れるため、番号は注記で出す） */
+    title: string
     amount: number
-    /** 同じ名前の行が複数ある銘柄の行数。合計で出す */
+    /** 同じ名前の行数 */
     rows: number
+    /** 表示順の何行目か。1行だけの指定のときに持つ */
+    row?: number
+    /** 銘柄名。残高の候補には無い */
+    holdingName?: string
+    /** 評価損益（MEの銘柄の1行だけ） */
+    profit?: number
 }
 
-/** 取得できている項目。銘柄（`口座名/銘柄名`）の後に、口座の残高を並べる */
+/**
+ * 取得できている項目。銘柄（`口座名/銘柄名`）の後に、口座の残高を並べる。
+ * 同じ名前の行が複数ある銘柄は、合計のあとに1行ずつ（`口座名/銘柄名#N`）も並べる（#2185）。
+ */
 export function listSourceOptions(snapshot: Pick<ZaimSnapshot, "balances" | "holdings">): SourceOption[] {
-    const options = new Map<string, SourceOption>()
+    const groups = new Map<string, ZaimSnapshot["holdings"]>()
     for (const holding of snapshot.holdings) {
-        const name = accountHoldingName(holding)
-        const current = options.get(toMatchKey(name))
-        if (!current) options.set(toMatchKey(name), { name, amount: holding.amount, rows: 1 })
-        else {
-            current.amount += holding.amount
-            current.rows += 1
+        const key = toMatchKey(accountHoldingName(holding))
+        const group = groups.get(key)
+        if (group) group.push(holding)
+        else groups.set(key, [holding])
+    }
+
+    const options: SourceOption[] = []
+    for (const group of groups.values()) {
+        const [first] = group
+        const title = accountHoldingName(first)
+        const base = { title, holdingName: first.name, rows: group.length }
+        const profitOf = (profit: number | null | undefined) => (typeof profit === "number" ? { profit } : {})
+        if (group.length === 1) {
+            options.push({ ...base, name: title, amount: first.amount, ...profitOf(first.profit) })
+            continue
+        }
+        options.push({ ...base, name: title, amount: group.reduce((sum, holding) => sum + holding.amount, 0) })
+        for (const holding of group) {
+            options.push({
+                ...base,
+                name: `${title}${OCCURRENCE_PREFIX}${holding.occurrence}`,
+                amount: holding.amount,
+                row: holding.occurrence,
+                ...profitOf(holding.profit),
+            })
         }
     }
     for (const balance of snapshot.balances) {
         const key = toMatchKey(balance.name)
-        if (!options.has(key)) options.set(key, { name: balance.name, amount: balance.amount, rows: 1 })
+        if (!groups.has(key)) options.push({ name: balance.name, title: balance.name, amount: balance.amount, rows: 1 })
     }
-    return [...options.values()]
+    return options
+}
+
+/** `口座名/銘柄名#N` の行番号を除いた部分。行の指定でなければ null */
+function rowBaseKey(aliasKey: string): string | null {
+    const match = aliasKey.match(/^(.+\/.+)#\d+$/)
+    return match ? match[1] : null
+}
+
+/**
+ * ほかの資産の名前欄が、この候補と同じ行を使っているか。合計の指定と行の指定は同じ行を取り合う
+ * （行が使われた銘柄は合計の指定から外れる）ため、完全一致でなくても使用中にする。
+ */
+export function isOptionUsedBy(alias: string | null, option: SourceOption): boolean {
+    const titleKey = toMatchKey(option.title)
+    const nameKey = option.holdingName === undefined ? null : toMatchKey(option.holdingName)
+    return splitAliases(alias).some(
+        (part) =>
+            part === toMatchKey(option.name) ||
+            part === titleKey ||
+            part === nameKey ||
+            (option.row === undefined && rowBaseKey(part) === titleKey)
+    )
 }
 
 const aliasParts = (alias: string | null) => (alias ?? "").split(ALIAS_SEPARATOR).map((part) => part.trim()).filter(Boolean)
@@ -141,7 +193,13 @@ export function toggleAliasName(alias: string | null, name: string): { alias: st
     const rest = parts.filter((part) => toMatchKey(part) !== key)
     if (rest.length !== parts.length) return { alias: rest.join(",") || null }
     if (ALIAS_SEPARATOR.test(name)) return { error: "名前に区切り文字（, 、 |）を含むため登録できません" }
-    const next = [...parts, name].join(",")
+    // 同じ銘柄の合計と行は一緒に指定できない（行があると合計は反映されない）ので、入れ替える
+    const base = rowBaseKey(key)
+    const kept = parts.filter((part) => {
+        const partKey = toMatchKey(part)
+        return base === null ? rowBaseKey(partKey) !== key : partKey !== base
+    })
+    const next = [...kept, name].join(",")
     if ([...next].length > ALIAS_MAX_LENGTH) return { error: `名前欄の上限（${ALIAS_MAX_LENGTH}文字）を超えるため追加できません` }
     return { alias: next }
 }
