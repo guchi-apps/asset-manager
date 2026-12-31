@@ -51,10 +51,12 @@ export function splitPointAccounts<T extends { kind: string }>(accounts: T[]): {
 }
 
 /** ポイント区画の並べ替え対象になる項目（Zaim由来のポイント、または種類が「ポイント」の口座。#1579） */
-export type PointItemKey = `zaim:${string}` | `account:${number}`
+export type PointItemKey = `zaim:${string}` | `account:${number}` | `mileage-points:${number}`
 
 export const zaimPointKey = (name: string): PointItemKey => `zaim:${name}`
 export const accountPointKey = (id: number): PointItemKey => `account:${id}`
+/** ETCマイレージのポイント数のカード。還元額のカードは口座のキー（`accountPointKey`）を使い、保存済みの位置を保つ（#2240） */
+export const mileagePointsKey = (id: number): PointItemKey => `mileage-points:${id}`
 
 /**
  * 項目を保存済みの並び（`saved`）で並べる。並びに無い項目（新しく増えた・未保存）は元の順のまま末尾へ、
