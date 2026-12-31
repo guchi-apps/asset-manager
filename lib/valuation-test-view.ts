@@ -186,8 +186,29 @@ export function hasAliasName(alias: string | null, name: string): boolean {
     return splitAliases(alias).includes(toMatchKey(name))
 }
 
-/** 項目を押したときの名前欄。登録済みなら外し、無ければ足す。足せないときは理由を返す */
-export function toggleAliasName(alias: string | null, name: string): { alias: string | null } | { error: string } {
+/**
+ * 候補のボタンを押したときの名前欄。口座を指定して足すと、銘柄名だけの指定は何も反映しなくなるので外す（#2190）。
+ * 同じ名前の残高があるときは、その指定が残高へ反映されるので残す。
+ */
+export function toggleSourceOption(
+    alias: string | null,
+    option: SourceOption,
+    options: readonly SourceOption[]
+): ReturnType<typeof toggleAliasName> {
+    const nameKey = option.holdingName === undefined ? null : toMatchKey(option.holdingName)
+    const isBalanceName = options.some((other) => other.holdingName === undefined && toMatchKey(other.name) === nameKey)
+    return toggleAliasName(alias, option.name, isBalanceName ? undefined : option.holdingName)
+}
+
+/**
+ * 項目を押したときの名前欄。登録済みなら外し、無ければ足す。足せないときは理由を返す。
+ * `superseded` は、足すときに一緒に外す指定。
+ */
+export function toggleAliasName(
+    alias: string | null,
+    name: string,
+    superseded?: string
+): { alias: string | null } | { error: string } {
     const key = toMatchKey(name)
     const parts = aliasParts(alias)
     const rest = parts.filter((part) => toMatchKey(part) !== key)
@@ -195,8 +216,10 @@ export function toggleAliasName(alias: string | null, name: string): { alias: st
     if (ALIAS_SEPARATOR.test(name)) return { error: "名前に区切り文字（, 、 |）を含むため登録できません" }
     // 同じ銘柄の合計と行は一緒に指定できない（行があると合計は反映されない）ので、入れ替える
     const base = rowBaseKey(key)
+    const supersededKey = superseded === undefined ? null : toMatchKey(superseded)
     const kept = parts.filter((part) => {
         const partKey = toMatchKey(part)
+        if (partKey === supersededKey) return false
         return base === null ? rowBaseKey(partKey) !== key : partKey !== base
     })
     const next = [...kept, name].join(",")

@@ -36,7 +36,7 @@ import {
     isOptionUsedBy,
     listSourceOptions,
     SOURCE_LABELS,
-    toggleAliasName,
+    toggleSourceOption,
     type SourceOption,
     type TestViewSourceResult,
 } from "@/lib/valuation-test-view"
@@ -384,8 +384,8 @@ function ValuationRow({
             Number(hasAliasName(alias, b.name)) - Number(hasAliasName(alias, a.name)) ||
             Number(managed.has(a.title)) - Number(managed.has(b.title))
     )
-    const press = (name: string) => {
-        const next = toggleAliasName(alias, name)
+    const press = (option: (typeof options)[number]) => {
+        const next = toggleSourceOption(alias, option, options)
         if ("error" in next) toast.error(next.error)
         else onChange({ [aliasKey]: next.alias })
     }
@@ -462,7 +462,7 @@ function ValuationRow({
                                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                                     {sorted.map((option) => {
                                         const selected = hasAliasName(alias, option.name)
-                                        const next = selected ? null : toggleAliasName(alias, option.name)
+                                        const next = selected ? null : toggleSourceOption(alias, option, options)
                                         const blocked = next && "error" in next ? next.error : null
                                         const usedElsewhere = items.some((other) => other.id !== item.id && isOptionUsedBy(other[aliasKey], option))
                                         const notes = [
@@ -481,7 +481,7 @@ function ValuationRow({
                                                 disabled={blocked !== null}
                                                 note={notes.length > 0 ? notes.join("・") : null}
                                                 amount={formatYen(option.amount)}
-                                                onClick={() => press(option.name)}
+                                                onClick={() => press(option)}
                                             />
                                         )
                                     })}
