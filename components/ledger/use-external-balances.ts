@@ -17,6 +17,7 @@ export function useExternalBalances(accountKey: string, enabled = true) {
     const [balances, setBalances] = React.useState<Map<number, ExternalBalance>>(new Map())
     const [fetchedAt, setFetchedAt] = React.useState<string | null>(null)
     const [mf, setMf] = React.useState<MfReadStatus | null>(null)
+    const [unmatched, setUnmatched] = React.useState<Map<number, string>>(new Map())
     const [points, setPoints] = React.useState<ZaimPoint[]>([])
     const [pointSettings, setPointSettings] = React.useState<Record<string, PointSettingView>>({})
     // 設定を保存したあとに同じ読み込みをやり直すための番号（#1603）
@@ -44,6 +45,7 @@ export function useExternalBalances(accountKey: string, enabled = true) {
                 }
                 const next = result.data.balances.map((b) => [b.accountId, b] as const)
                 setMf(result.data.mf)
+                setUnmatched(new Map(result.data.unmatched.map((u) => [u.accountId, u.reason])))
                 if (result.data.zaimError !== null) {
                     // Zaimだけ読めなかったときは、読み込み済みのZaimの残高・ポイントを残す（#2159）
                     setError(result.data.zaimError)
@@ -67,5 +69,5 @@ export function useExternalBalances(accountKey: string, enabled = true) {
     }, [accountKey, enabled, reloadKey])
     const reload = React.useCallback(() => setReloadKey((k) => k + 1), [])
     const unread = unreadExternalSources({ error, zaimOnly, mf })
-    return { balances, fetchedAt, mf, points, pointSettings, reload, error, unread, loading: enabled && !settled }
+    return { balances, unmatched, fetchedAt, mf, points, pointSettings, reload, error, unread, loading: enabled && !settled }
 }

@@ -4,6 +4,21 @@ Zaimに加えて、AIDEが読むマネーフォワード ME（`GET /api/money/mf
 評価額の取得元（資産ごと。#2129）とは別の設定。
 Zaimを止めるまでの計画と条件は `docs/zaim-to-moneyforward.md`。
 
+## 口座ごとの明細・残高の取得元（#2193）
+
+口座の編集、またはデータ取得画面の「口座の対応」で、明細と残高を別々に「取らない・Zaim・ME」から選ぶ。
+
+- 明細: `LedgerAccount.importProvider`（`"none"` / `"mf"` / null=Zaim）。「取らない」は新しい明細を取り込まず、
+  `hasStatementFeed` を false にする（反映待ちにしない）。取り込み済みの取引はそのまま。Zaimの口座との振替はZaimの明細から入る
+- 残高: `LedgerAccount.balanceProvider`（`"none"` / `"zaim"` / `"mf"` / null）。null は明細の取得元に合わせ、明細が届かない口座は
+  取らない（`balanceSourceAt`）。指定した口座は明細が届かなくても残高を取る。「取らない」は古い残高の警告・残高合わせの対象外
+- 手で作る現金・ポイントの口座と、用途が「負債」の口座は、明細の取得元の既定が「取らない」（`defaultImportProvider`）。
+  取り込み元の口座名から「口座を作る」で作る口座は、その名前とつなぐ操作なので変えない
+- 残高を使えないカード・ローンと、取得元を指定した口座は、口座のカードに理由を出して家計簿の計算の残高を使う
+  （`explainUnmatchedBalances`）。MEが負債を返さない（`unavailable: ["liabilities"]`）ときもここに出す
+- 投資資産の評価額の取得元（`Category.valuationSource`）とは別の設定のまま
+- ポイントの口座は取得元を選べるが、MEのポイントはまだ読まない（#2195）
+
 ## 口座ごとの取り込み元と切り替え日
 
 - `LedgerAccount.importProvider`（`"mf"`。null は Zaim）と `importSwitchDate`。データ取得画面の「口座の対応」で選ぶ

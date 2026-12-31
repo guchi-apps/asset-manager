@@ -8,11 +8,35 @@ import { prisma } from "@/lib/prisma"
 import { describeZaimAideError, fetchZaimSnapshotFromAide, ZaimAideError, type ZaimPoint } from "@/lib/zaim-aide"
 import { hasAccountDetail, MF_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { fetchMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-sources/mf/balances"
-import { isMfAccountAt } from "@/lib/ledger-sources/routing"
+import { balanceSourceAt } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { loadUsesZaimForLedger } from "@/lib/zaim-usage"
-import { matchExternalBalances, type ExternalBalance } from "@/lib/ledger-external-balance"
+import {
+    explainUnmatchedBalances,
+    isDebtAccount,
+    matchExternalBalances,
+    takesExternalBalance,
+    type ExternalBalance,
+    type ExternalBalanceAccount,
+} from "@/lib/ledger-external-balance"
 import { fillMissingPoints, pointsToRecord, type PointSettingView } from "@/lib/ledger-points"
+
+export interface UnmatchedBalance {
+    accountId: number
+    reason: string
+}
+
+/** 理由を出すのは、カード・ローンと、残高の取得元を指定した口座（#2193） */
+function explains(account: { kind: string; purpose: string | null; balanceProvider?: string | null }): boolean {
+    return account.kind !== "SECURITIES" && (isDebtAccount(account) || account.balanceProvider != null)
+}
+
+function toUnmatched(accounts: readonly (ExternalBalanceAccount & { kind: string; purpose: string | null })[], reasons: ReadonlyMap<number, string>): UnmatchedBalance[] {
+    return accounts.flatMap((a) => {
+        const reason = reasons.get(a.id)
+        return reason && explains(a) ? [{ accountId: a.id, reason }] : []
+    })
+}
 
 /** MEの読み取りの状態（#2159）。`warning` は停止・遅れ・失敗の理由で、問題が無ければ null */
 export interface MfReadStatus {
@@ -29,6 +53,8 @@ export interface ExternalBalancesView {
     /** MEの残高を使う口座が無ければ null */
     mf: MfReadStatus | null
     balances: ExternalBalance[]
+    /** 残高を取るのに使えなかった口座と理由（#2193）。画面は家計簿の計算の残高を出す */
+    unmatched: UnmatchedBalance[]
     /** Zaimのポイント・マイル（#1533）。`includePoints` を付けなければ常に空 */
     points: ZaimPoint[]
     /** Zaim由来のポイントごとの設定（表示名・色・非表示。キーは `zaim:<ポイント名>`。#1603） */
@@ -44,27 +70,28 @@ export async function loadExternalBalances(userId: string, options: { includePoi
     const [accounts, mappings] = await Promise.all([
         prisma.ledgerAccount.findMany({
             where: { userId },
-            select: { id: true, name: true, hasStatementFeed: true, kind: true, purpose: true, importProvider: true, importSwitchDate: true },
+            select: { id: true, name: true, hasStatementFeed: true, kind: true, purpose: true, importProvider: true, importSwitchDate: true, balanceProvider: true },
         }),
         prisma.ledgerSourceAccountMapping.findMany({
             where: { userId, target: "ACCOUNT", accountId: { not: null } },
             select: { provider: true, externalName: true, accountId: true, retired: true },
         }),
     ])
-    // MEへ切り替え済みの口座はMEの残高を使う（#2130）
+    // 残高の取得元ごとに分ける。「取らない」の口座はどちらにも入れない（#2193）
     const today = getCalendarDayKey(new Date())
-    const zaimAccounts = accounts.filter((a) => !isMfAccountAt(a, today))
-    const mfAccounts = accounts.filter((a) => isMfAccountAt(a, today))
+    const zaimAccounts = accounts.filter((a) => balanceSourceAt(a, today) === ZAIM_PROVIDER)
+    const mfAccounts = accounts.filter((a) => balanceSourceAt(a, today) === MF_PROVIDER)
     const includePoints = options.includePoints === true
-    if (!includePoints && !accounts.some((a) => a.hasStatementFeed)) return { fetchedAt: null, zaimError: null, mf: null, balances: [], points: [], pointSettings: {} }
+    const none = { fetchedAt: null, zaimError: null, points: [], pointSettings: {} }
+    if (!includePoints && !accounts.some(takesExternalBalance)) return { ...none, mf: null, balances: [], unmatched: [] }
 
     // Zaimを読めなくてもMEの残高か理由を出せるよう、別々に読む（#2159。`loadMfBalances` は例外を投げない）
     const mfLoading = loadMfBalances(mfAccounts, mappings.filter((m) => m.provider === MF_PROVIDER))
     // 残高合わせはZaimの残高を使う口座があるときだけ、口座タブはZaimを使っていればポイントのためにも読む
-    const readZaim = (includePoints || zaimAccounts.some((a) => a.hasStatementFeed)) && (await loadUsesZaimForLedger(userId))
+    const readZaim = (includePoints || zaimAccounts.length > 0) && (await loadUsesZaimForLedger(userId))
     if (!readZaim) {
         const mf = await mfLoading
-        return { fetchedAt: null, zaimError: null, mf: mf.status, balances: [...mf.balances.values()], points: [], pointSettings: {} }
+        return { ...none, mf: mf.status, balances: [...mf.balances.values()], unmatched: mf.unmatched }
     }
     let snapshot
     try {
@@ -74,14 +101,15 @@ export async function loadExternalBalances(userId: string, options: { includePoi
         console.error("[ledger] Zaimの残高を読めませんでした", error)
         const mf = await mfLoading
         const zaimError = reason instanceof Error ? reason.message : "AIDEから読めませんでした"
-        return { fetchedAt: null, zaimError, mf: mf.status, balances: [...mf.balances.values()], points: [], pointSettings: {} }
+        return { ...none, zaimError, mf: mf.status, balances: [...mf.balances.values()], unmatched: mf.unmatched }
     }
-    const matched = zaimAccounts.some((a) => a.hasStatementFeed)
-        ? matchExternalBalances(zaimAccounts, mappings.filter((m) => m.provider === ZAIM_PROVIDER), snapshot.snapshot.balances)
-        : new Map<number, ExternalBalance>()
+    const zaimMappings = mappings.filter((m) => m.provider === ZAIM_PROVIDER)
+    const matched = matchExternalBalances(zaimAccounts, zaimMappings, snapshot.snapshot.balances)
+    const zaimUnmatched = toUnmatched(zaimAccounts, explainUnmatchedBalances(zaimAccounts, zaimMappings, snapshot.snapshot.balances))
     const mf = await mfLoading
     for (const [id, balance] of mf.balances) matched.set(id, balance)
-    if (!includePoints) return { fetchedAt: snapshot.fetchedAt, zaimError: null, mf: mf.status, balances: [...matched.values()], points: [], pointSettings: {} }
+    const unmatched = [...zaimUnmatched, ...mf.unmatched]
+    if (!includePoints) return { ...none, fetchedAt: snapshot.fetchedAt, mf: mf.status, balances: [...matched.values()], unmatched }
 
     // Zaimが返さなくなった（0ptで一覧から外れた）ポイントを0ptで残す。記録は残高が変わったときだけ書く（#1603）
     const settings = await prisma.ledgerPointSetting.findMany({
@@ -104,42 +132,49 @@ export async function loadExternalBalances(userId: string, options: { includePoi
         zaimError: null,
         mf: mf.status,
         balances: [...matched.values()],
+        unmatched,
         points,
         pointSettings: Object.fromEntries(settings.map((s) => [s.itemKey, { displayName: s.displayName, color: s.color, hidden: s.hidden }])),
     }
 }
 
 /**
- * MEへ切り替えた口座の残高。カード・負債の口座は負債、ほかは預金の合計を当てる。証券の口座は
+ * 残高の取得元がMEの口座の残高。カード・負債の口座は負債、ほかは預金の合計を当てる。証券の口座は
  * 預金だけでは中身と合わないので照合しない（内訳の行を対応付けた口座は、その行の残高を当てる。#2140）。
  * MEが読めなくても、Zaimの残高は出す（理由は `status.warning` に入れる）
  */
 async function loadMfBalances(
-    accounts: readonly { id: number; name: string; hasStatementFeed: boolean; kind: string; purpose: string | null }[],
+    accounts: readonly (ExternalBalanceAccount & { kind: string; purpose: string | null })[],
     mappings: readonly { externalName: string; accountId: number | null; retired: boolean }[]
-): Promise<{ balances: Map<number, ExternalBalance>; status: MfReadStatus | null }> {
+): Promise<{ balances: Map<number, ExternalBalance>; status: MfReadStatus | null; unmatched: UnmatchedBalance[] }> {
     const result = new Map<number, ExternalBalance>()
     const targets = accounts.filter(
-        (a) => a.hasStatementFeed && (a.kind !== "SECURITIES" || mappings.some((m) => m.accountId === a.id && hasAccountDetail(MF_PROVIDER, m.externalName)))
+        (a) => a.kind !== "SECURITIES" || mappings.some((m) => m.accountId === a.id && hasAccountDetail(MF_PROVIDER, m.externalName))
     )
-    if (targets.length === 0) return { balances: result, status: null }
+    if (targets.length === 0) return { balances: result, status: null, unmatched: [] }
     let balances
     try {
         balances = await fetchMfInstitutionBalances()
     } catch (error) {
         console.error("[ledger] MEの残高を読めませんでした", error)
         const reason = error instanceof ZaimAideError ? describeZaimAideError(error.reason) : "応答を読み取れませんでした"
-        return { balances: result, status: { fetchedAt: null, warning: `マネーフォワード MEの残高を読めませんでした：${reason}` } }
+        const failed = new Map(targets.map((a) => [a.id, "MEの残高を読めませんでした"]))
+        return { balances: result, status: { fetchedAt: null, warning: `マネーフォワード MEの残高を読めませんでした：${reason}` }, unmatched: toUnmatched(targets, failed) }
     }
-    const isDebt = (a: { kind: string; purpose: string | null }) => a.kind === "CARD" || a.purpose === "CREDIT_CARD" || a.purpose === "DEBT"
     const rowOnlyAccountIds = new Set(targets.filter((a) => a.kind === "SECURITIES").map((a) => a.id))
-    const deposits = pickMfBalanceSources(balances.deposits, balances.depositRows, mappings, { otherRows: balances.liabilityRows, rowOnlyAccountIds })
-    const liabilities = pickMfBalanceSources(balances.liabilities, balances.liabilityRows, mappings, { otherRows: balances.depositRows, rowOnlyAccountIds })
-    for (const [list, source] of [
-        [targets.filter((a) => !isDebt(a)), deposits],
-        [targets.filter(isDebt), liabilities],
+    const reasons = new Map<number, string>()
+    for (const [list, rows, totals, otherRows] of [
+        [targets.filter((a) => !isDebtAccount(a)), balances.depositRows, balances.deposits, balances.liabilityRows],
+        [targets.filter(isDebtAccount), balances.liabilityRows, balances.liabilities, balances.depositRows],
     ] as const) {
+        const source = pickMfBalanceSources(totals, rows, mappings, { otherRows, rowOnlyAccountIds })
         for (const [id, balance] of matchExternalBalances(list, mappings, source)) result.set(id, { ...balance, provider: MF_PROVIDER })
+        for (const [id, reason] of explainUnmatchedBalances(list, mappings, source, totals)) reasons.set(id, reason)
     }
-    return { balances: result, status: { fetchedAt: balances.fetchedAt, warning: balances.warning } }
+    if (balances.liabilitiesUnavailable) {
+        for (const a of targets.filter(isDebtAccount)) {
+            if (!result.has(a.id)) reasons.set(a.id, "MEの負債（カード・ローン）の残高を読めませんでした")
+        }
+    }
+    return { balances: result, status: { fetchedAt: balances.fetchedAt, warning: balances.warning }, unmatched: toUnmatched(targets, reasons) }
 }

@@ -26,7 +26,7 @@ import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
 import { mergeReadRows, type BalanceRecordInput, type BalanceRecordSource, type ReadBalances } from "@/lib/ledger-balance-record"
 import type { BalanceRecordPreview, BalanceRecordView } from "@/lib/ledger-balance-record-service"
 import { externalSourceLabel, externalSourceLabels, prefersBalanceRecord, unreadSourceLabel, type ExternalBalance } from "@/lib/ledger-external-balance"
-import { isMfAccountAt } from "@/lib/ledger-sources/routing"
+import { balanceSourceAt } from "@/lib/ledger-sources/routing"
 import type { EntryInput } from "@/lib/ledger-input"
 import type { LedgerAccountView } from "@/lib/ledger-service"
 import { findRepeatedRows, judgeStatementRows, MAX_STATEMENT_ENTRIES, mergeStatementRows, type CandidateRow } from "@/lib/ledger-statement-import"
@@ -164,8 +164,12 @@ export function BalanceRecordDialog({
     const isPicked = (group: Group, row: Row) => row.checked && row.balance !== "" && !isTooEarly(group, row)
     const picked = groups.flatMap((g) => g.rows.filter((r) => isPicked(g, r)).map((row) => ({ group: g, row })))
     const missingAccount = picked.some(({ group }) => group.accountId === null)
-    // Zaimの残高が出る可能性のある口座（明細が届く口座）を選んでいるか
-    const pickedFeed = picked.some(({ group }) => group.accountId !== null && accountById.get(group.accountId)?.hasStatementFeed)
+    // Zaim・MEの残高が出る可能性のある口座（残高の取得元がある口座）を選んでいるか
+    const sourceOf = (accountId: number | null) => {
+        const account = accountId === null ? undefined : accountById.get(accountId)
+        return account ? balanceSourceAt(account, today) : "none"
+    }
+    const pickedFeed = picked.some(({ group }) => sourceOf(group.accountId) !== "none")
     const zaimPending = pickedFeed && zaimSource.loading
     const holdSources = picked.flatMap(({ group }) => {
         const ext = group.accountId === null ? undefined : zaim.get(group.accountId)
@@ -174,8 +178,8 @@ export function BalanceRecordDialog({
     const needsHold = holdSources.length > 0
     // 読み込み中・失敗の文言に出す取り込み元。残高を読む前でも分かるよう、口座の設定から決める（#2130）
     const feedProviders = picked.flatMap(({ group }) => {
-        const account = group.accountId === null ? undefined : accountById.get(group.accountId)
-        return account?.hasStatementFeed ? [isMfAccountAt(account, today) ? "mf" : null] : []
+        const source = sourceOf(group.accountId)
+        return source === "none" ? [] : [source === "mf" ? "mf" : null]
     })
     const feedSources = externalSourceLabels(feedProviders)
     const unreadSources = unreadSourceLabel(feedProviders, zaimSource.unread)

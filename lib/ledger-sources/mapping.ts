@@ -17,6 +17,25 @@ export function isLedgerProvider(value: unknown): value is LedgerProvider {
     return typeof value === "string" && (LEDGER_PROVIDERS as readonly string[]).includes(value)
 }
 
+/** 明細・残高を取らない口座の指定（#2193） */
+export const NO_PROVIDER = "none"
+/** 口座ごとに選べる取得元（#2193） */
+export type SourceChoice = LedgerProvider | typeof NO_PROVIDER
+
+export function isSourceChoice(value: unknown): value is SourceChoice {
+    return value === NO_PROVIDER || isLedgerProvider(value)
+}
+
+export const SOURCE_CHOICE_LABELS: Record<SourceChoice, string> = { none: "取らない", zaim: "Zaim", mf: "マネーフォワード ME" }
+
+/**
+ * 手で作る口座の、明細の取得元の既定（#2193）。現金・ポイント・借金は外から取らない。
+ * null はZaim（列の既定と同じ）
+ */
+export function defaultImportProvider(kind: string, purpose: string | null): typeof NO_PROVIDER | null {
+    return kind === "CASH" || kind === "POINT" || purpose === "LIABILITY" ? NO_PROVIDER : null
+}
+
 /** 画面に出す取り込み元の名前 */
 export function providerLabel(provider: string | null | undefined): string {
     return provider === MF_PROVIDER ? "ME" : "Zaim"
