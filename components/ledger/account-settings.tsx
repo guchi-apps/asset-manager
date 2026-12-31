@@ -221,6 +221,12 @@ export function AccountSettings({
     const [mergeSource, setMergeSource] = React.useState<LedgerAccountView | null>(null)
     const [busyId, setBusyId] = React.useState<number | null>(null)
     const external = useExternalBalances(accounts.map((a) => `${a.id}:${a.hasStatementFeed}:${a.importProvider}:${a.importSwitchDate}:${a.balanceProvider}:${a.balance}`).join(","), !dialogOnly)
+    // ETCマイレージのカードはサーバーで描くので、MEの値を保存し直した回は画面を読み直す（#2230）
+    const { mileageUpdated } = external
+    React.useEffect(() => {
+        if (mileageUpdated) onChanged()
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- onChanged の作り直しで読み直しを繰り返さない
+    }, [mileageUpdated])
     const now = new Date()
     // 並び替えモード。保存の往復中も新しい順で見せるため、表示中の口座のID列を一時的に持つ
     const [sorting, setSorting] = React.useState(false)
