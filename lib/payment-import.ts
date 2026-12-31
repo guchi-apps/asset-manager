@@ -436,10 +436,17 @@ function isDifferentAmount(incoming: ComparedAmount, receipt: ExistingImport["re
 export const AMOUNT_DIFFERS_FROM_IMPORTED_REASON =
     "同じメールから取り込み済みの明細と金額が違います。二重でないか確認してください"
 
-/** 上の場合は、自動で確定・家計簿へ登録せず確認待ちにする（Issue #2182）。 */
+/**
+ * 上の場合は、自動で確定・家計簿へ登録せず確認待ちにする（Issue #2182）。
+ * もともと別の理由で確認待ちになる明細にも、二重の疑いを理由の先頭へ足して残す（Issue #2190）。
+ */
 export function holdForDuplicateCheck(decision: PaymentImportDecision, needsCheck: boolean): PaymentImportDecision {
-    if (!needsCheck || (decision.status !== "imported" && decision.status !== "confirmed")) return decision
-    return { ...decision, status: "pendingReview", reason: AMOUNT_DIFFERS_FROM_IMPORTED_REASON }
+    if (!needsCheck) return decision
+    if (decision.status === "imported" || decision.status === "confirmed") {
+        return { ...decision, status: "pendingReview", reason: AMOUNT_DIFFERS_FROM_IMPORTED_REASON }
+    }
+    const reason = [AMOUNT_DIFFERS_FROM_IMPORTED_REASON, decision.reason].filter(Boolean).join("。")
+    return { ...decision, reason }
 }
 
 /**

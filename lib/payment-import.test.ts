@@ -7,6 +7,7 @@ import {
     isApproximateAmount,
     isOrphanedImportRecord,
     ITEMS_TOTAL_MISMATCH_REASON,
+    REVIEW_REQUESTED_REASON,
     pickFuelRule,
     validatePaymentImportInput,
     registrationFailureReason,
@@ -400,6 +401,12 @@ describe("1通のメールの複数明細（Issue #2178）", () => {
             const held = holdForDuplicateCheck({ ...decision, status }, true)
             assert.equal(held.status, "pendingReview")
             assert.equal(held.reason, AMOUNT_DIFFERS_FROM_IMPORTED_REASON)
+        }
+        // 別の理由の確認待ちにも二重の疑いを残す。列は VarChar(191) なので収まることも確かめる
+        for (const reason of [ITEMS_TOTAL_MISMATCH_REASON, REVIEW_REQUESTED_REASON]) {
+            const held = holdForDuplicateCheck({ ...decision, status: "pendingReview", reason }, true)
+            assert.equal(held.reason, `${AMOUNT_DIFFERS_FROM_IMPORTED_REASON}。${reason}`)
+            assert.ok([...held.reason!].length <= 191)
         }
     })
 
