@@ -8,6 +8,7 @@ import { getCurrentUserId } from "@/lib/auth"
 import { canSetParent } from "@/lib/category-parent"
 import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 import { getFinancialSnapshot } from "@/lib/user-financial-snapshot"
+import { activeItemKeys, itemKey, valuationSource } from "@/lib/source-mapping"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 
 /**
@@ -650,26 +651,54 @@ export async function updateValuationSettingsAction(settings: {
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
 
-        const ids = settings.map((s) => s.id)
-        const owned = await prisma.category.findMany({ where: { id: { in: ids }, userId }, select: { id: true } })
-        if (owned.length !== ids.length) return { success: false, error: "カテゴリが見つかりません" }
-
-        await prisma.$transaction(
-            settings.map(s =>
-                prisma.category.update({
-                    where: { id: s.id },
-                    data: {
-                        valuationOrder: s.valuationOrder,
-                        isValuationTarget: s.isValuationTarget,
-                        valuationAlias: s.valuationAlias?.trim() || null,
-                        // 省略したときは変えない
-                        valuationSource: s.valuationSource,
-                        moneyForwardAlias:
-                            s.moneyForwardAlias === undefined ? undefined : s.moneyForwardAlias?.trim() || null,
-                    }
-                })
-            )
-        );
+        const error = await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`
+            const current = await tx.category.findMany({ where: { userId } })
+            const before = new Map(current.map((asset) => [asset.id, asset]))
+            const edits = new Map(settings.map((setting) => [setting.id, setting]))
+            if (edits.size !== settings.length || settings.some((setting) => !before.has(setting.id))) {
+                return "カテゴリが見つかりません"
+            }
+            const next = current.map((asset) => {
+                const edit = edits.get(asset.id)
+                if (!edit) return asset
+                return {
+                    ...asset,
+                    valuationOrder: edit.valuationOrder,
+                    isValuationTarget: edit.isValuationTarget,
+                    valuationSource: edit.valuationSource ?? asset.valuationSource,
+                    valuationAlias: edit.valuationAlias?.trim() || null,
+                    moneyForwardAlias: edit.moneyForwardAlias === undefined ? asset.moneyForwardAlias : edit.moneyForwardAlias?.trim() || null,
+                }
+            })
+            const ledgerMappings = await tx.ledgerSourceAccountMapping.findMany({
+                where: { userId, OR: [{ accountId: { not: null } }, { target: { in: ["INFO_SOURCE", "UNUSED"] } }] },
+            })
+            const ledgerKeys = new Set(ledgerMappings.map((row) => itemKey(valuationSource(row.provider), row.externalName)))
+            const owners = new Map<string, string[]>()
+            for (const asset of next) {
+                for (const key of new Set(activeItemKeys(asset))) {
+                    const names = owners.get(key) ?? []
+                    names.push(asset.name)
+                    owners.set(key, names)
+                }
+            }
+            for (const asset of next) {
+                const previous = new Set(activeItemKeys(before.get(asset.id)!))
+                for (const key of activeItemKeys(asset)) {
+                    if (previous.has(key)) continue
+                    if (ledgerKeys.has(key)) return `「${asset.name}」の取得項目は家計簿の口座または「使わない」に設定済みです。取得項目の一覧で行き先を変更してください。`
+                    const names = owners.get(key) ?? []
+                    if (names.length > 1) return `同じ取得項目が ${names.join("、")} に設定されています。行番号を指定するか、取得項目の一覧で行き先を変更してください。`
+                }
+            }
+            for (const asset of next.filter((asset) => edits.has(asset.id))) {
+                const { id, valuationOrder, isValuationTarget, valuationSource, valuationAlias, moneyForwardAlias } = asset
+                await tx.category.update({ where: { id }, data: { valuationOrder, isValuationTarget, valuationSource, valuationAlias, moneyForwardAlias } })
+            }
+            return null
+        })
+        if (error) return { success: false, error }
         revalidatePath("/");
         revalidatePath("/data-fetch");
         invalidateDashboard(userId);

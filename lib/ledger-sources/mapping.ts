@@ -85,7 +85,7 @@ export function findAccountMapping<T>(provider: string, name: string, byName: Re
     return byName.get(name) ?? (hasAccountDetail(provider, name) ? byName.get(baseAccountName(name)) : undefined)
 }
 
-export type AccountMappingTarget = "ACCOUNT" | "INFO_SOURCE"
+export type AccountMappingTarget = "ACCOUNT" | "INFO_SOURCE" | "UNUSED"
 
 /** 内訳の行が従う、連携先の名前の対応 */
 export interface FollowedMapping {
@@ -256,7 +256,7 @@ export function buildExternalAccountClassifier(
             const guess = guessAccount(name)
             return { target: guess.target, kind: guess.target === "ACCOUNT" ? guess.kind : null, mapped: false }
         }
-        if (row.target === "INFO_SOURCE") return { target: "INFO_SOURCE", kind: null, mapped: true }
+        if (row.target === "INFO_SOURCE" || row.target === "UNUSED") return { target: row.target, kind: null, mapped: true }
         return { target: "ACCOUNT", kind: row.accountKind, mapped: true }
     }
 }
