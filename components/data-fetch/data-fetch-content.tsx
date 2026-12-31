@@ -106,6 +106,12 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
                 if (data.zaimUsage.usedByAssets) await syncValuations(source)
                 // 取り込み開始日を決めるまで、Zaimの明細は取り込めない
                 if (data.zaimUsage.usedByLedger && ledger?.sync.startDate) await syncLedger(source)
+                // 評価額の対象も開始日も無いと何も実行されないので、次にすることを伝える（#2208）
+                else if (!data.zaimUsage.usedByAssets) {
+                    toast.warning("Zaimから取り込めるものがありません", {
+                        description: `家計簿の明細は「${DATA_FETCH_SECTIONS.sync}」で取り込み開始日を設定すると取り込めます。`,
+                    })
+                }
             } else {
                 if (moneyForward?.usedByAssets) await syncValuations(source)
                 if (moneyForward?.usedByLedger) await syncLedger(source)

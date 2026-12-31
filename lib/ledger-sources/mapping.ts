@@ -36,6 +36,14 @@ export function defaultImportProvider(kind: string, purpose: string | null): typ
     return kind === "CASH" || kind === "POINT" || purpose === "LIABILITY" ? NO_PROVIDER : null
 }
 
+/** 残高の取得元の選択肢で「指定せず、明細の取得元に合わせる」を表す値（保存するときは null。#2208） */
+export const FOLLOW_STATEMENT = "follow"
+
+/** 明細を取らなくする前の確認に出す、反映待ちの扱い（#2208） */
+export function pendingConfirmNote(count: number): string {
+    return `この口座の反映待ち${count}件は確定にします。まとめて反映待ちへは戻せません。`
+}
+
 /** 画面に出す取り込み元の名前 */
 export function providerLabel(provider: string | null | undefined): string {
     return provider === MF_PROVIDER ? "ME" : "Zaim"

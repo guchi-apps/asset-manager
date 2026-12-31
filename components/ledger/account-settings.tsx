@@ -86,10 +86,22 @@ import {
     prefersBalanceRecord,
 } from "@/lib/ledger-external-balance"
 import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import {
     defaultImportProvider,
+    FOLLOW_STATEMENT,
     isSourceChoice,
     MF_PROVIDER,
     NO_PROVIDER,
+    pendingConfirmNote,
     SOURCE_CHOICE_LABELS,
     ZAIM_PROVIDER,
     type SourceChoice,
@@ -1185,6 +1197,7 @@ function AccountFormDialog({
     const [pointBonusLag, setPointBonusLag] = React.useState(String(POINT_DEFAULT_BONUS_LAG_DAYS))
     const [mileageEnabled, setMileageEnabled] = React.useState(false)
     const [saving, setSaving] = React.useState(false)
+    const [confirmPending, setConfirmPending] = React.useState(false)
     const [suggesting, setSuggesting] = React.useState(false)
     const [suggestNote, setSuggestNote] = React.useState<string | null>(null)
 
@@ -1247,9 +1260,13 @@ function AccountFormDialog({
         statement ?? (defaultImportProvider(kind, isAccountPurpose(purpose) ? purpose : null) ?? ZAIM_PROVIDER)
     const feedShown = statementSource !== NO_PROVIDER && feed
     // 残高の指定が無ければ、明細が届く口座は明細の取得元、届かない口座は取らない（`balanceSourceAt` と同じ）
-    const balanceShown: SourceChoice =
-        balanceSource ??
-        (!feedShown ? NO_PROVIDER : statementSource === MF_PROVIDER && switchDate > getCalendarDayKey(new Date()) ? ZAIM_PROVIDER : statementSource)
+    const followedBalance: SourceChoice = !feedShown
+        ? NO_PROVIDER
+        : statementSource === MF_PROVIDER && switchDate > getCalendarDayKey(new Date())
+          ? ZAIM_PROVIDER
+          : statementSource
+
+    const pendingToConfirm = account && account.importProvider !== NO_PROVIDER && statementSource === NO_PROVIDER ? account.pendingCount : 0
 
     const changeStatement = (next: SourceChoice) => {
         // 明細を取らない口座は明細が届かない。取り始めるときは届く口座にする
@@ -1261,6 +1278,12 @@ function AccountFormDialog({
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault()
         if (purposeError) return
+        // 明細を取らなくすると反映待ちが確定になる。元に戻せないので、件数を示して確認してから保存する（#2208）
+        if (pendingToConfirm > 0) setConfirmPending(true)
+        else void save()
+    }
+
+    const save = async () => {
         const input = {
             name,
             shortName,
@@ -1415,8 +1438,8 @@ function AccountFormDialog({
                         onStatement={changeStatement}
                         switchDate={switchDate}
                         onSwitchDate={setSwitchDate}
-                        balance={balanceShown}
-                        following={balanceSource === null}
+                        balance={balanceSource}
+                        followedBalance={followedBalance}
                         onBalance={setBalanceSource}
                         leavingMf={account?.importProvider === MF_PROVIDER && statementSource !== MF_PROVIDER}
                         point={kind === "POINT"}
@@ -1521,6 +1544,20 @@ function AccountFormDialog({
                         </Button>
                     </DialogFooter>
                 </form>
+                <AlertDialog open={confirmPending} onOpenChange={setConfirmPending}>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>明細を取らないようにしますか</AlertDialogTitle>
+                            <AlertDialogDescription>{pendingConfirmNote(pendingToConfirm)}</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>やめる</AlertDialogCancel>
+                            <AlertDialogAction className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={() => void save()}>
+                                保存
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             </DialogContent>
         </Dialog>
     )
@@ -1533,7 +1570,7 @@ function AccountSourceFields({
     switchDate,
     onSwitchDate,
     balance,
-    following,
+    followedBalance,
     onBalance,
     leavingMf,
     point,
@@ -1542,10 +1579,10 @@ function AccountSourceFields({
     onStatement: (value: SourceChoice) => void
     switchDate: string
     onSwitchDate: (value: string) => void
-    balance: SourceChoice
-    /** 残高の取得元を指定しておらず、明細の取得元に合わせている */
-    following: boolean
-    onBalance: (value: SourceChoice) => void
+    /** null は指定せず、明細の取得元に合わせる */
+    balance: SourceChoice | null
+    followedBalance: SourceChoice
+    onBalance: (value: SourceChoice | null) => void
     leavingMf: boolean
     point: boolean
 }) {
@@ -1576,13 +1613,15 @@ function AccountSourceFields({
                         {point && "ポイントの口座は、取得元を選んでもMEのポイントはまだ読めません。"}
                     </HelpTip>
                 </div>
-                <Select value={balance} onValueChange={(v) => onBalance(v as SourceChoice)}>
+                <Select value={balance ?? FOLLOW_STATEMENT} onValueChange={(v) => onBalance(v === FOLLOW_STATEMENT ? null : (v as SourceChoice))}>
                     <SelectTrigger id="account-balance-source" className="w-full">
                         <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>{options}</SelectContent>
+                    <SelectContent>
+                        <SelectItem value={FOLLOW_STATEMENT}>明細に合わせる（{SOURCE_CHOICE_LABELS[followedBalance]}）</SelectItem>
+                        {options}
+                    </SelectContent>
                 </Select>
-                {following && <span className="text-xs text-muted-foreground">明細の取得元に合わせています</span>}
             </div>
             {statement === MF_PROVIDER && (
                 <div className="flex min-w-0 flex-col gap-1.5">
