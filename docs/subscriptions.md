@@ -240,11 +240,11 @@ frankfurter.app のレートを6時間キャッシュで引く。**取得でき�
 
 ```
 GET /api/subscriptions[?includeEnded=1]
-Authorization: Bearer $ZAIM_SYNC_SECRET
+Authorization: Bearer <readを通す共有トークンの値>
 ```
 
 - 認証・対象ユーザーの決め方は `/api/zaim/sync`・`/api/receipts/import` と同じ
-  （`ZAIM_SYNC_SECRET` と `ZAIM_SYNC_USER_EMAIL`）。AIDE側に新しい設定は要らない
+  （値は `docs/automation-auth.md`、対象は `ZAIM_SYNC_USER_EMAIL`）
 - 既定では解約済みを返さない。`includeEnded=1` で全件
 - 金額は「1回あたり（`amount` / `currency`）」と「月あたり（`monthlyAmount` / `monthlyAmountJpy`）」の
   両方を返す。月あたりだけだと3ヶ月ごと・毎年払いの請求額が分からず、1回あたりだけだと合計が出せない

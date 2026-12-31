@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto"
-import { getSharedToken, getSharedTokenOrEnv } from "./shared-token"
+import { getSharedToken } from "./shared-token"
 
 /**
  * cron・AIDEなどから呼ぶ自動実行用APIの `Authorization: Bearer` を検証する（Issue #578・#2151）。
@@ -38,22 +38,21 @@ export const SCOPED_AUTOMATION_TOKENS: ReadonlyArray<{ name: string; scopes: rea
 ]
 
 /**
- * 口ごとの判定。ルートはこちらを使い、`scope` に自分の操作を、`route` にログ用の名前を渡す。
+ * 口ごとの判定。ルートはこちらを使い、`scope` に自分の操作を渡す。
  *
- * 呼び出し元の切り替えが済むまでは、従来の `ASSET_MANAGER_ZAIM_SYNC_SECRET`（取れなければ
- * 環境変数 `ZAIM_SYNC_SECRET`）も全操作で受け付ける。従来の値で通ったときはログへ残すので、
- * これが出なくなったことを確かめてから受け付けを止める。
+ * 通るのは操作を許可した共有トークンだけ。例外はローカルの開発サーバー（`NODE_ENV=development`）で、
+ * 環境変数 `AUTOMATION_DEV_SECRET` の値を全操作で受け付ける。本番ビルドでは読まない。
  */
 export async function isAutomationAuthorizedShared(
     authorizationHeader: string | null,
-    scope: AutomationScope,
-    route: string
+    scope: AutomationScope
 ): Promise<boolean> {
     if (!authorizationHeader?.startsWith("Bearer ")) return false
 
-    const legacy = await getSharedTokenOrEnv("ASSET_MANAGER_ZAIM_SYNC_SECRET", process.env.ZAIM_SYNC_SECRET)
-    if (isAutomationAuthorized(authorizationHeader, legacy)) {
-        console.warn(`[automation-auth] 従来の値で認証しました: ${route}`)
+    if (
+        process.env.NODE_ENV === "development" &&
+        isAutomationAuthorized(authorizationHeader, process.env.AUTOMATION_DEV_SECRET)
+    ) {
         return true
     }
 

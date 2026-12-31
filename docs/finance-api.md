@@ -16,7 +16,7 @@ Issue #1960。モローのチャットから「口座の残高」「投資資産
 
 ## 認証
 
-`/api/subscriptions` と同じ。`Authorization: Bearer <ZAIM_SYNC_SECRET>`（共有トークン `ASSET_MANAGER_ZAIM_SYNC_SECRET` を優先）、
+`/api/subscriptions` と同じ。`Authorization: Bearer` に `read` を通す共有トークンを付ける。
 対象ユーザーは `ZAIM_SYNC_USER_EMAIL` の1人。実装は `lib/finance-api-auth.ts`。
 呼び出し元・操作ごとの値は `docs/automation-auth.md`。
 
@@ -56,12 +56,12 @@ Issue #1960。モローのチャットから「口座の残高」「投資資産
 
 ## ローカルでの確かめ方
 
-`.env.local` の `ZAIM_SYNC_SECRET`・`ZAIM_SYNC_USER_EMAIL` は空で、`scripts/with-local-env.sh` が読み込むため、
-`ZAIM_SYNC_SECRET=… npm run dev` のように前に付けても**空で上書きされる**。ラッパーの後ろで渡す。
+`.env.local` の `AUTOMATION_DEV_SECRET`・`ZAIM_SYNC_USER_EMAIL` は空で、`scripts/with-local-env.sh` が読み込むため、
+`AUTOMATION_DEV_SECRET=… npm run dev` のように前に付けても**空で上書きされる**。ラッパーの後ろで渡す。
 
 ```bash
 PATH=$PWD/node_modules/.bin:$PATH bash scripts/with-local-env.sh \
-  env ZAIM_SYNC_SECRET=<任意の値> ZAIM_SYNC_USER_EMAIL=<ローカルDBのユーザーのメール> bash scripts/next-dev.sh
+  env AUTOMATION_DEV_SECRET=<任意の値> ZAIM_SYNC_USER_EMAIL=<ローカルDBのユーザーのメール> bash scripts/next-dev.sh
 curl -H "Authorization: Bearer <任意の値>" http://localhost:<ポート>/api/finance/accounts
 ```
 

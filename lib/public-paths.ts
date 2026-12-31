@@ -22,7 +22,7 @@ const PUBLIC_PATHS = new Set([
     "/api/salaries/agent/commit",
     // AIDE がふるさと納税の寄付を登録するAPI（Issue #1877）。Bearer認証は route 側で行う。
     "/api/furusato/donations",
-    // cron等から呼ぶ同期API。セッションではなく ZAIM_SYNC_SECRET のBearer認証で保護する。
+    // cron等から呼ぶ同期API。セッションではなく自動実行用のBearer認証（lib/automation-auth.ts）で保護する。
     "/api/zaim/sync",
     // ChatGPT/AIDEから呼ぶ請求情報取込API。同じ自動実行用Bearer認証で保護する。
     "/api/receipts/import",

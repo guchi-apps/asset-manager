@@ -6,7 +6,7 @@ import { findZaimSyncUser } from "@/lib/zaim-sync"
 import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
 
 async function isAuthorized(request: NextRequest): Promise<boolean> {
-    return isAutomationAuthorizedShared(request.headers.get("authorization"), "write", "POST /api/subscriptions/[id]/prices")
+    return isAutomationAuthorizedShared(request.headers.get("authorization"), "write")
 }
 
 export async function POST(

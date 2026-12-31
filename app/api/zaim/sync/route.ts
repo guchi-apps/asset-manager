@@ -4,7 +4,7 @@ import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
 import { hasZaimValuationTargets } from "@/lib/zaim-usage"
 
 async function isAuthorized(request: NextRequest): Promise<boolean> {
-    return isAutomationAuthorizedShared(request.headers.get("authorization"), "write", "POST /api/zaim/sync")
+    return isAutomationAuthorizedShared(request.headers.get("authorization"), "write")
 }
 
 export async function POST(request: NextRequest) {

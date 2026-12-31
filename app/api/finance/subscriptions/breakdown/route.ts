@@ -12,7 +12,7 @@ const MAX_LIMIT = 50
  * 契約そのものの一覧は `/api/subscriptions`。詳細は `docs/finance-api.md`。
  */
 export async function GET(request: NextRequest) {
-    const auth = await authorizeFinanceApi(request.headers.get("authorization"), "GET /api/finance/subscriptions/breakdown")
+    const auth = await authorizeFinanceApi(request.headers.get("authorization"))
     if (auth.error) return auth.error
 
     const limitParam = request.nextUrl.searchParams.get("limit")
