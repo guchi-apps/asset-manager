@@ -232,6 +232,15 @@ describe("残高の読み取り（#2077）", () => {
         assert.deepEqual(readBalanceCsv(encode(csv)).entries.map((e) => e.change), [-300, 1000])
     })
 
+    it("「明細」を含んでいても、金額だと分かる見出しは金額の列にする（#2237）", () => {
+        for (const name of ["入出金明細金額", "入出金明細(円)"]) {
+            const read = readBalanceCsv(encode(`日付,${name},摘要,残高\n2026/12/01,-300,A,700\n`))
+            assert.deepEqual(read.entries.map((e) => [e.change, e.description]), [[-300, "A"]], name)
+        }
+        const read = readBalanceCsv(encode("日付,出金明細,出金明細金額,入金明細金額,残高\n2026/12/01,A,300,,700\n"))
+        assert.deepEqual(read.entries.map((e) => [e.change, e.description]), [[-300, "A"]])
+    })
+
     it("出金か入金の片方の列だけなら、その列の向きにする", () => {
         const change = (name: string) => readBalanceCsv(encode(`日付,${name},残高\n2026/12/01,300,700\n`)).entries[0].change
         assert.deepEqual([change("出金金額"), change("入金金額")], [-300, 300])
