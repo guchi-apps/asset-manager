@@ -215,6 +215,7 @@ export function DataFetchContent({ data }: { data: DataFetchPageData }) {
                         {(data.canUseZaim || zaimRun) && link("runs")}
                         {link("history", `直近${data.history.length}件`)}
                         {ledger && link("csv")}
+                        {ledger && link("export")}
                         {data.canUseZaim && link("guide")}
                     </ListGroup>
                 </div>
