@@ -1,6 +1,7 @@
 "use server"
 
 import { getCurrentUser } from "@/lib/auth"
+import { hasZaimValuationTargets, loadUsesZaimForLedger } from "@/lib/zaim-usage"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { prisma } from "@/lib/prisma"
 import { fetchZaimSnapshotFromAide, ZaimAideError, type ZaimSnapshot } from "@/lib/zaim-aide"
@@ -88,6 +89,8 @@ export interface DataFetchPageData {
     history: DataFetchRunView[]
     /** Zaim連携を見てよいユーザーか。取得元のデータの表示可否に使う */
     canUseZaim: boolean
+    /** Zaimから取り込む投資資産・口座があるか。無ければ取り込みボタンを押せない（#2192） */
+    zaimUsage: { usedByAssets: boolean; usedByLedger: boolean }
     /** 取得元（AIDE）の最新の中身。取れなかった場合は null と `sourceError` */
     source: ZaimSourceView | null
     sourceError: string | null
@@ -111,6 +114,7 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
             latestRuns: [],
             history: [],
             canUseZaim: false,
+            zaimUsage: { usedByAssets: false, usedByLedger: false },
             source: null,
             sourceError: null,
             moneyForward: null,
@@ -205,7 +209,11 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
         })
     }
 
-    return { valuation, moneyForward, ledger, latestRuns, history, canUseZaim, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
+    const zaimUsage = canUseZaim
+        ? { usedByAssets: await hasZaimValuationTargets(user.id), usedByLedger: await loadUsesZaimForLedger(user.id) }
+        : { usedByAssets: false, usedByLedger: false }
+
+    return { valuation, moneyForward, ledger, latestRuns, history, canUseZaim, zaimUsage, source, sourceError, recurringDeposits, recurringMonth, ledgerAccounts }
 }
 
 /** 投資資産の件数と、いま反映されず対応できる件数（連携トップの「対応が必要」に出す。#2171） */

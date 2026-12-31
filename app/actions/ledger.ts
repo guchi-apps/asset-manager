@@ -68,9 +68,10 @@ import { parseMileageSnapshotInput } from "@/lib/etc-mileage"
 import type { SpendPace } from "@/lib/ledger-pace"
 import { syncZaimLedger } from "@/lib/ledger-sources/zaim/fetch"
 import { syncMfLedger } from "@/lib/ledger-sources/mf/fetch"
-import { setAccountImportSource } from "@/lib/ledger-sources/import-source-service"
+import { setAccountBalanceSource, setAccountImportSource } from "@/lib/ledger-sources/import-source-service"
 import { describeLinkedReceiptSync, syncLinkedReceipts } from "@/lib/linked-receipt-sync"
 import { loadExternalBalances, type ExternalBalancesView } from "@/lib/ledger-external-balance-service"
+import { loadUsesZaimForLedger } from "@/lib/zaim-usage"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { parseReconcileMode, type ReconcileMode } from "@/lib/ledger-external-balance"
 import {
@@ -710,21 +711,22 @@ export async function getExternalBalancesAction(): Promise<
 export async function reconcileExternalBalancesAction(
     accountIds: number[],
     mode: ReconcileMode = "opening"
-): Promise<{ success: true; adjusted: number; skipped: number } | { success: false; error: string }> {
+): Promise<{ success: true; adjusted: number; skipped: number; zaimError: string | null } | { success: false; error: string }> {
     try {
         const user = await getCurrentUser()
         if (!user) return { success: false, error: "ログインが必要です" }
         if (!isZaimAllowedEmail(user.email)) return { success: false, error: "Zaimの残高は管理者のアカウントでのみ利用できます" }
         const wanted = new Set((Array.isArray(accountIds) ? accountIds : []).map(Number).filter(Number.isInteger))
         if (wanted.size === 0) return { success: false, error: "口座を選んでください" }
-        const { balances } = await loadExternalBalances(user.id)
+        const { balances, zaimError } = await loadExternalBalances(user.id)
         const targets = balances
             .filter((b) => wanted.has(b.accountId))
             .map((b) => ({ accountId: b.accountId, target: b.amount, zaimName: b.zaimName, provider: b.provider }))
-        if (targets.length === 0) return { success: false, error: "残高が見つかる口座がありません" }
+        // Zaimを読めなくてもMEの口座は合わせる。合わせられる口座が無ければZaimの失敗を理由にする（#2192）
+        if (targets.length === 0) return { success: false, error: zaimError ?? "残高が見つかる口座がありません" }
         const result = await reconcileAccountBalances(user.id, targets, getCalendarDayKey(new Date()), parseReconcileMode(mode))
         revalidatePath(LEDGER_PATH, "layout")
-        return { success: true, adjusted: result.adjusted.length, skipped: result.skipped.length }
+        return { success: true, adjusted: result.adjusted.length, skipped: result.skipped.length, zaimError }
     } catch (error) {
         console.error("[ledger:reconcileExternalBalances]", error)
         return { success: false, error: error instanceof Error ? error.message : "残高を合わせられませんでした" }
@@ -847,9 +849,13 @@ export async function setAccountMappingRetiredAction(provider: string, externalN
     return run("setAccountMappingRetired", (userId) => setAccountMappingRetired(userId, provider, externalName, retired === true))
 }
 
-/** 口座の取り込み元（Zaim / ME）と切り替え日を保存する（#2130） */
+/** 口座の明細の取得元（取らない / Zaim / ME）と切り替え日を保存する（#2130・#2193） */
 export async function setAccountImportSourceAction(accountId: number, provider: string, switchDate: string | null): Promise<LedgerActionResult> {
     return run("setAccountImportSource", (userId) => setAccountImportSource(userId, accountId, provider, switchDate))
+}
+
+export async function setAccountBalanceSourceAction(accountId: number, provider: string): Promise<LedgerActionResult> {
+    return run("setAccountBalanceSource", (userId) => setAccountBalanceSource(userId, accountId, provider))
 }
 
 export async function createAccountsForUnmappedAction(provider: string, names: string[]): Promise<LedgerActionResult> {
@@ -1157,13 +1163,15 @@ type LedgerSyncCoreResult =
     | { success: true; message: string; status: string; added: number; updated: number; fetchedAt: string | null }
     | { success: false; error: string }
 
-/** 「最初の取り込みをする」と「最新を取得」の共通の実体（Zaim → MEの順に両方を取り込む）。Zaimの明細を読むので、Zaim連携を許可した利用者だけが使える（`lib/zaim-access.ts`） */
+/** 「最初の取り込みをする」と「最新を取得」の共通の実体（Zaim → MEの順に両方を取り込む。Zaimを使う口座が無ければMEだけ。#2192）。Zaimの明細を読むので、Zaim連携を許可した利用者だけが使える（`lib/zaim-access.ts`） */
 async function runLedgerSyncCore(options: { includeMf: boolean } = { includeMf: true }): Promise<LedgerSyncCoreResult> {
     try {
         const user = await getCurrentUser()
         if (!user) return { success: false, error: "ログインが必要です" }
         if (!isZaimAllowedEmail(user.email)) return { success: false, error: "Zaimからの取り込みは管理者のアカウントでのみ利用できます" }
-        const result = await syncZaimLedger(user.id, { trigger: "MANUAL" })
+        const usesZaim = await loadUsesZaimForLedger(user.id)
+        if (!usesZaim && !options.includeMf) return { success: false, error: "Zaimから取り込む口座がありません" }
+        const result = usesZaim ? await syncZaimLedger(user.id, { trigger: "MANUAL" }) : null
         revalidatePath(LEDGER_PATH)
         revalidatePath(DATA_FETCH_PATH)
         revalidatePath(ZAIM_REVIEW_PATH)
@@ -1177,6 +1185,11 @@ async function runLedgerSyncCore(options: { includeMf: boolean } = { includeMf: 
             mfError = error instanceof Error ? error.message : "理由不明"
         }
         const mfMessage = mf ? ` / ME: ${mf.message}` : mfError ? ` / MEの取り込みに失敗しました（${mfError}）` : ""
+        if (!result) {
+            if (!mf) return { success: false, error: mfError ? `MEの取り込みに失敗しました（${mfError}）` : "取り込む口座がありません" }
+            if (mf.status === "FAILED") return { success: false, error: mf.message }
+            return { success: true, message: `ME: ${mf.message}`, status: mf.status, added: mf.added, updated: mf.updated, fetchedAt: null }
+        }
         if (result.status === "FAILED") return { success: false, error: `${result.message}${mfMessage}` }
         // 続けてスマートレシート・Amazonの明細を取り込む（#1005）。失敗しても家計簿の取り込みは成功のまま返す
         let linked: string

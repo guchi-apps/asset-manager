@@ -591,6 +591,15 @@ export function ReceiptEditor({ detail }: { detail: ReceiptDetail }) {
                 onDismiss={(receiptId, match) => void duplicates.dismiss(receiptId, match)}
             />
 
+            {detail.importReason && (
+                <Card className="border-amber-500/50">
+                    <CardHeader>
+                        <CardTitle className="text-base">確認待ちの理由</CardTitle>
+                        <CardDescription className="break-words">{detail.importReason}</CardDescription>
+                    </CardHeader>
+                </Card>
+            )}
+
             {detail.analysisError && (
                 <Card className="border-destructive/50">
                     <CardHeader>

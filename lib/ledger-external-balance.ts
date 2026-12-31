@@ -11,13 +11,31 @@
  * 既定では差を初期残高へ足す。今日の残高調整の取引として残すこともできる。
  */
 import { isExcludedFromReconcile } from "@/lib/ledger-account-holdings"
-import { MF_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, hasAccountDetail, MF_PROVIDER, NO_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 
 export interface ExternalBalanceAccount {
     id: number
     name: string
     hasStatementFeed: boolean
+    /** 残高の取得元の指定（#2193）。指定があれば、明細が届かない口座も対象にする */
+    balanceProvider?: string | null
+}
+
+/** 取得した残高を使う口座か（#2193）。「取らない」は使わない。指定が無ければ明細が届く口座だけ */
+export function takesExternalBalance(account: Pick<ExternalBalanceAccount, "hasStatementFeed" | "balanceProvider">): boolean {
+    if (account.balanceProvider === NO_PROVIDER) return false
+    return hasBalanceProvider(account) || account.hasStatementFeed
+}
+
+/** 残高の取得元にZaimかMEを指定した口座か */
+function hasBalanceProvider(account: { balanceProvider?: string | null }): boolean {
+    return account.balanceProvider === ZAIM_PROVIDER || account.balanceProvider === MF_PROVIDER
+}
+
+/** カード・ローンのように、残高がマイナス（負債）の側にある口座か */
+export function isDebtAccount(account: { kind: string; purpose: string | null }): boolean {
+    return account.kind === "CARD" || account.purpose === "CREDIT_CARD" || account.purpose === "LIABILITY"
 }
 
 export interface ExternalBalanceMapping {
@@ -48,7 +66,7 @@ export interface ExternalBalance {
 /**
  * 口座ごとにZaimの残高を1つ選ぶ。
  *
- * - 対象は明細が届く口座だけ（現金・PayPayは家計簿の計算を正とする）
+ * - 対象は `takesExternalBalance` の口座だけ（指定の無い現金・PayPayは家計簿の計算を正とする）
  * - 候補の名前は「口座名の対応」でその口座に対応付けたZaimの口座名と、口座そのものの名前
  * - 「旧口座」にした名前は候補から除く（口座そのものの名前と同じでも除く。#2104）
  * - 候補に当たる残高がちょうど1つのときだけ使う。2つ以上なら決められないので使わない
@@ -59,31 +77,117 @@ export function matchExternalBalances(
     mappings: readonly ExternalBalanceMapping[],
     balances: readonly ExternalBalanceSource[]
 ): Map<number, ExternalBalance> {
+    const hitsById = balanceCandidates(accounts, mappings, balances)
+    const claims = balanceClaims(hitsById)
+    const result = new Map<number, ExternalBalance>()
+    for (const [accountId, hits] of hitsById) {
+        const [source] = hits
+        if (hits.length !== 1 || (claims.get(source)?.length ?? 0) > 1) continue
+        result.set(accountId, { accountId, zaimName: source.name, amount: source.amount, lastUpdatedAt: source.lastUpdatedAt })
+    }
+    return result
+}
+
+/**
+ * 残高を使えなかった口座と、その理由（#2193）。`matchExternalBalances` と同じ入力を渡す。
+ * `totals` は内訳に分ける前の金融機関ごとの合計（MEだけ）で、合計しか無いカードの理由を分けるのに使う
+ */
+export function explainUnmatchedBalances(
+    accounts: readonly ExternalBalanceAccount[],
+    mappings: readonly ExternalBalanceMapping[],
+    balances: readonly ExternalBalanceSource[],
+    totals: readonly ExternalBalanceSource[] = []
+): Map<number, string> {
+    const hitsById = balanceCandidates(accounts, mappings, balances)
+    const claims = balanceClaims(hitsById)
+    const names = new Map(accounts.map((a) => [a.id, a.name]))
+    const totalNames = new Set(totals.map((t) => t.name.trim()))
+    const result = new Map<number, string>()
+    for (const [accountId, hits] of hitsById) {
+        if (hits.length > 1) {
+            result.set(accountId, `当てはまる残高が複数あり（${hits.map((h) => h.name).join("、")}）、どれか決められません`)
+            continue
+        }
+        if (hits.length === 1) {
+            const others = (claims.get(hits[0]) ?? []).filter((id) => id !== accountId)
+            if (others.length > 0) {
+                const list = others.map((id) => `「${names.get(id)}」`).join("")
+                result.set(accountId, `${list}と同じ残高（${hits[0].name}）に対応しているため、どの口座の残高か決められません`)
+            }
+            continue
+        }
+        const own = mappings.filter((m) => m.accountId === accountId && !m.retired)
+        const contractOnly = own.some(
+            (m) => hasAccountDetail(MF_PROVIDER, m.externalName) && totalNames.has(baseAccountName(m.externalName).trim())
+        )
+        // 合計はあるのに候補に無いのは、内訳を別の口座へ対応付けて合計を使わなくしたとき
+        const split = [names.get(accountId) ?? "", ...own.map((m) => m.externalName)].map((n) => n.trim()).find((n) => totalNames.has(n))
+        result.set(
+            accountId,
+            contractOnly
+                ? "契約全体の残高しか取れず、カード・口座ごとの残高がありません"
+                : split !== undefined
+                  ? `「${split}」の内訳を別の口座にも対応付けているため、合計の残高をどの口座のものか決められません`
+                  : "取得した残高に、この口座に当たる名前がありません"
+        )
+    }
+    return result
+}
+
+/** 対象の口座ごとの、名前が当たる残高 */
+function balanceCandidates(
+    accounts: readonly ExternalBalanceAccount[],
+    mappings: readonly ExternalBalanceMapping[],
+    balances: readonly ExternalBalanceSource[]
+): Map<number, ExternalBalanceSource[]> {
     const byName = new Map<string, ExternalBalanceSource[]>()
     for (const b of balances) {
         const key = b.name.trim()
         byName.set(key, [...(byName.get(key) ?? []), b])
     }
-
-    const picked = new Map<number, ExternalBalanceSource>()
+    const result = new Map<number, ExternalBalanceSource[]>()
     for (const account of accounts) {
-        if (!account.hasStatementFeed) continue
+        if (!takesExternalBalance(account)) continue
         const own = mappings.filter((m) => m.accountId === account.id)
         const names = new Set([account.name.trim(), ...own.map((m) => m.externalName.trim())])
         for (const m of own) if (m.retired) names.delete(m.externalName.trim())
-        const hits = [...names].flatMap((n) => byName.get(n) ?? [])
-        if (hits.length === 1) picked.set(account.id, hits[0])
-    }
-
-    const claims = new Map<ExternalBalanceSource, number>()
-    for (const source of picked.values()) claims.set(source, (claims.get(source) ?? 0) + 1)
-
-    const result = new Map<number, ExternalBalance>()
-    for (const [accountId, source] of picked) {
-        if ((claims.get(source) ?? 0) > 1) continue
-        result.set(accountId, { accountId, zaimName: source.name, amount: source.amount, lastUpdatedAt: source.lastUpdatedAt })
+        result.set(account.id, [...names].flatMap((n) => byName.get(n) ?? []))
     }
     return result
+}
+
+/** 1つだけ当たった残高を、どの口座が指しているか */
+function balanceClaims(hitsById: ReadonlyMap<number, ExternalBalanceSource[]>): Map<ExternalBalanceSource, number[]> {
+    const claims = new Map<ExternalBalanceSource, number[]>()
+    for (const [accountId, hits] of hitsById) {
+        if (hits.length === 1) claims.set(hits[0], [...(claims.get(hits[0]) ?? []), accountId])
+    }
+    return claims
+}
+
+/** 取得元から最後に取れた残高（#2194）。取得元を読めないときに値と時点を見せるためだけに使う */
+export interface SavedExternalBalance {
+    accountId: number
+    provider: string
+    amount: number
+    /** 値の時点（ISO8601）。取得元が金融機関から取った時刻、分からなければ読んだ時刻 */
+    asOf: string
+}
+
+/**
+ * 保存した残高のうち画面に出すもの（#2194）。今回読めた口座は今の値を使うので出さず、
+ * 残高を取らない口座（明細が届かない・「取らない」）も出さない。
+ */
+export function pickSavedBalances(
+    accounts: readonly (Pick<ExternalBalanceAccount, "hasStatementFeed" | "balanceProvider"> & { id: number })[],
+    live: readonly { accountId: number }[],
+    rows: readonly { accountId: number; provider: string; amount: number; sourceUpdatedAt: Date | null; fetchedAt: Date }[]
+): SavedExternalBalance[] {
+    const read = new Set(live.map((b) => b.accountId))
+    const feed = new Set(accounts.filter(takesExternalBalance).map((a) => a.id))
+    return rows
+        .filter((r) => feed.has(r.accountId) && !read.has(r.accountId))
+        .map((r) => ({ accountId: r.accountId, provider: r.provider, amount: r.amount, asOf: (r.sourceUpdatedAt ?? r.fetchedAt).toISOString() }))
 }
 
 /** 画面に出す残高の取り込み元の名前。MEへ切り替えた口座の残高だけ `provider` が "mf"（#2130） */
@@ -156,8 +260,11 @@ export function canRecordBalance(account: { kind: string; purpose: string | null
  * 「残高を直す」を、残高調整の取引ではなく記録（#2077）として残す口座か。明細が後から届く口座は、調整の取引を作ると
  * 届いた明細と二重になる。すでに記録のある口座も、記録の日までの調整は残高に効かないので記録にそろえる。
  */
-export function adjustsByRecord(account: { kind: string; purpose: string | null; hasStatementFeed: boolean }, hasRecords: boolean): boolean {
-    return canRecordBalance(account) && (account.hasStatementFeed || hasRecords)
+export function adjustsByRecord(
+    account: { kind: string; purpose: string | null; hasStatementFeed: boolean; balanceProvider?: string | null },
+    hasRecords: boolean
+): boolean {
+    return canRecordBalance(account) && (account.hasStatementFeed || hasBalanceProvider(account) || hasRecords)
 }
 
 /** これより古い取得時刻は、画面で目立たせる */

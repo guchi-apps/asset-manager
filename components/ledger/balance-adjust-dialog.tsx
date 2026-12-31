@@ -14,7 +14,7 @@ import { setAccountBalanceAction } from "@/app/actions/ledger"
 import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
 import { adjustsByRecord, externalSourceLabel, unreadSourceLabel } from "@/lib/ledger-external-balance"
-import { isMfAccountAt } from "@/lib/ledger-sources/routing"
+import { balanceSourceAt } from "@/lib/ledger-sources/routing"
 import { isPointAccount, pointBalanceOf } from "@/lib/ledger-points"
 import type { LedgerAccountView } from "@/lib/ledger-service"
 import { HelpTip } from "@/components/ui/help-tip"
@@ -52,12 +52,13 @@ export function BalanceAdjustDialog({
     const zaim = account ? zaimBalances.get(account.id) : undefined
     const [holdZaim, setHoldZaim] = React.useState(true)
     // 残高を読む前から名前を出せるよう、口座の取り込み元の設定から決める（MEへ切り替えた口座はMEの残高。#2130）
-    const provider = account && isMfAccountAt(account, today) ? "mf" : null
+    const balanceSource = account ? balanceSourceAt(account, today) : "none"
+    const provider = balanceSource === "mf" ? "mf" : null
     const source = externalSourceLabel(provider)
     const unreadSource = unreadSourceLabel([provider], unread)
     const canHold = byRecord && zaim !== undefined && zaim.lastUpdatedAt === null
     // Zaimの残高が出る可能性のある口座は、読み終えるまで保存させない（「Zaimが更新されるまで使う」が付かないため）
-    const zaimPending = byRecord && !!account?.hasStatementFeed && zaimLoading
+    const zaimPending = byRecord && balanceSource !== "none" && zaimLoading
 
     // 開くたびに口座・日付・残高を初期化する
     React.useEffect(() => {
@@ -144,7 +145,7 @@ export function BalanceAdjustDialog({
                     <p role="status" className="text-xs text-muted-foreground empty:hidden">
                         {zaimPending
                             ? `${source}の残高を確認しています…`
-                            : byRecord && account?.hasStatementFeed && unreadSource
+                            : byRecord && balanceSource !== "none" && unreadSource
                               ? `${source}の残高を読めなかったため、「${source}が更新されるまで使う」は選べません`
                               : null}
                     </p>

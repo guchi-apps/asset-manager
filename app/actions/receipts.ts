@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { buildMorrowMailUrl } from "@/lib/morrow-link"
+import { PAYMENT_IMPORT_SOURCES } from "@/lib/payment-import"
 import type { StoreContactInput } from "@/lib/receipt-store-contact"
 import {
     confirmReceipt,
@@ -380,6 +381,8 @@ export interface ReceiptDetail {
      * 円の金額がある・外貨建てでない・レートが取れないときは null。
      */
     yenConversion: ReceiptYenConversion | null
+    /** 外部からの取り込みを確認待ちにした理由（Issue #2190）。確認待ちでない・理由が無いときは null。 */
+    importReason: string | null
 }
 
 /**
@@ -414,13 +417,13 @@ export async function getReceiptDetailAction(
         const selectedCategoryIds = receipt.items
             .map((item) => item.ledgerCategoryId)
             .filter((id): id is number => id !== null)
-        const [categoryCatalog, yenConversion, mailImport] = await Promise.all([
+        const [categoryCatalog, yenConversion, paymentImport] = await Promise.all([
             loadReceiptCategoryCatalog(auth.userId, selectedCategoryIds),
             suggestYenConversion(receipt),
-            receipt.source === "GMAIL"
+            receipt.source === "GMAIL" || receipt.source === "EXTERNAL_APP"
                 ? prisma.externalPaymentImport.findFirst({
-                      where: { userId: auth.userId, source: "gmail", receiptId: receipt.id },
-                      select: { externalId: true },
+                      where: { userId: auth.userId, source: { in: [...PAYMENT_IMPORT_SOURCES] }, receiptId: receipt.id },
+                      select: { source: true, externalId: true, skipReason: true },
                   })
                 : Promise.resolve(null),
         ])
@@ -450,7 +453,8 @@ export async function getReceiptDetailAction(
                 replacedAt: receipt.replacedAt?.toISOString() ?? null,
                 sourceExcludedAt: receipt.sourceExcludedAt?.toISOString() ?? null,
                 zaimRegisterError: receipt.zaimRegisterError,
-                morrowMailUrl: buildMorrowMailUrl(mailImport?.externalId),
+                morrowMailUrl: buildMorrowMailUrl(paymentImport?.source === "gmail" ? paymentImport.externalId : undefined),
+                importReason: receipt.status === "REVIEW_REQUIRED" ? (paymentImport?.skipReason ?? null) : null,
                 items: receipt.items.map((item) => ({
                     id: item.id,
                     rawName: item.rawName,

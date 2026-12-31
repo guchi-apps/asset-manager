@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { accountRowTab, matchingAccountIds, type MatchableAccount } from "./data-fetch-mapping-view"
-import { isOptionUsedBy, listSourceOptions, toggleAliasName } from "./valuation-test-view"
+import { isOptionUsedBy, listSourceOptions, toggleAliasName, toggleSourceOption } from "./valuation-test-view"
 
 const ids = new Set([1])
 const row = { target: null, accountId: null, entryCount: 0 }
@@ -73,4 +73,11 @@ test("合計の指定と行の指定は、互いに使用中として扱う", ()
     assert.equal(isOptionUsedBy("証券A/投信X#1", first), true)
     assert.equal(isOptionUsedBy("証券A/投信X#1", second), false)
     assert.equal(isOptionUsedBy(null, total), false)
+})
+
+test("口座を指定して足すと、銘柄名だけの指定は外す。同じ名前の残高があるときは残す（#2190）", () => {
+    const option = { name: "証券A/投信X#1", title: "証券A/投信X", holdingName: "投信X", amount: 100, rows: 2, row: 1 }
+    assert.deepEqual(toggleSourceOption("投信X,銀行B", option, [option]), { alias: "銀行B,証券A/投信X#1" })
+    const balance = { name: "投信X", title: "投信X", amount: 1, rows: 1 }
+    assert.deepEqual(toggleSourceOption("投信X", option, [option, balance]), { alias: "投信X,証券A/投信X#1" })
 })

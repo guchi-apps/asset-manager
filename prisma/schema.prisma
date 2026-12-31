@@ -95,6 +95,7 @@ model User {
   ledgerCardWithdrawalConfirmations LedgerCardWithdrawalConfirmation[]
   ledgerRewardSnapshots        LedgerRewardSnapshot[]
   ledgerBalanceRecords         LedgerBalanceRecord[]
+  fetchedBalances LedgerFetchedBalance[]
   ledgerMileageSnapshots       LedgerMileageSnapshot[]
   creditCards                  CreditCard[]
   /// ライフプラン（生涯収支計画。Issue #1758）。生年・退職年齢は上の birthYear / retirementAge を使う
@@ -1437,10 +1438,12 @@ model LedgerAccount {
   pointZaimUnlinkedAt DateTime?
   /// ETCマイレージの使用分・残高を出す口座か（ETC利用照会の口座。種類が「その他」の口座だけが true にできる）
   mileageEnabled   Boolean           @default(false)
-  /// 明細の取り込み元（"mf" = マネーフォワード ME。null は Zaim。Issue #2130）。口座ごとに1つ
+  /// 明細の取り込み元（"mf" = マネーフォワード ME、"none" = 取らない。null は Zaim。Issue #2130・#2193）。口座ごとに1つ
   importProvider   String?           @db.VarChar(32)
   /// 取り込み元を切り替える日（JSTの `YYYY-MM-DD`）。この日以降の明細を `importProvider` から取り込む
   importSwitchDate String?           @db.VarChar(10)
+  /// 残高の取得元（"none" / "zaim" / "mf"。Issue #2193）。null は明細の取得元に合わせる（明細が届かない口座は取らない）
+  balanceProvider  String?           @db.VarChar(32)
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1453,6 +1456,7 @@ model LedgerAccount {
   rewardSnapshots  LedgerRewardSnapshot[]
   mileageSnapshots LedgerMileageSnapshot[]
   balanceRecords   LedgerBalanceRecord[]
+  fetchedBalances LedgerFetchedBalance[]
   creditCards      CreditCard[]
 
   @@unique([userId, name])
@@ -1554,6 +1558,29 @@ model LedgerBalanceRecord {
 
   @@unique([accountId, date])
   @@index([userId, accountId])
+}
+
+/// 取得元（Zaim・ME）から最後に取れた口座の残高（Issue #2194）。口座ごとに1行で、取れるたびに置き換える。
+/// 取得元を読めないときに値と時点を見せるためだけのもので、残高の計算の起点にはしない（起点は `LedgerBalanceRecord`）
+model LedgerFetchedBalance {
+  id              Int           @id @default(autoincrement())
+  userId          String
+  accountId       Int           @unique
+  /// 取得元（"zaim" / "mf"）
+  provider        String        @db.VarChar(16)
+  /// 取得元での口座名・金融機関名
+  sourceName      String        @db.VarChar(191)
+  /// 残高（円。未払いのカードなどは負）
+  amount          Int
+  /// 取得元が金融機関から残高を取った時刻。分からなければ null
+  sourceUpdatedAt DateTime?
+  /// AIDEが取得元を読んだ時刻（分からなければ保存した時刻）
+  fetchedAt       DateTime
+  updatedAt       DateTime      @updatedAt
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account         LedgerAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 /// 口座タブの「ポイント」区画の並び順（Issue #1579）。Zaim由来のポイントは口座ではないため `LedgerAccount.order` に置けず、

@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag, LEDGER_ETAG_CLEARED } from "@/lib/ledger-sources/etag"
+import { defaultImportProvider, NO_PROVIDER } from "@/lib/ledger-sources/mapping"
 import type { CreditCardView } from "@/lib/credit-card"
 import { toCreditCardView } from "@/lib/credit-card-service"
 import { investmentPurposeError, type AccountPurpose } from "@/lib/account-purpose"
@@ -96,6 +97,8 @@ export interface LedgerAccountView {
     hasStatementFeed: boolean
     /** 明細の取り込み元（"mf"。null は Zaim）と切り替え日（#2130） */
     importProvider: string | null
+    /** 残高の取得元。null は明細の取得元に合わせる（#2193） */
+    balanceProvider: string | null
     importSwitchDate: string | null
     /** 口座タブのグループ名（#1035）。null は未分類 */
     groupName: string | null
@@ -427,6 +430,7 @@ function toAccountView(
         purpose: a.purpose,
         hasStatementFeed: a.hasStatementFeed,
         importProvider: a.importProvider,
+        balanceProvider: a.balanceProvider,
         importSwitchDate: a.importSwitchDate,
         groupName: a.groupName,
         openingBalance: a.openingBalance,
@@ -1476,14 +1480,20 @@ export async function createAccount(userId: string, input: ParsedAccount): Promi
     if (duplicate) throw new Error("同じ名前の口座があります")
     const last = await prisma.ledgerAccount.findFirst({ where: { userId }, orderBy: { order: "desc" }, select: { order: true } })
     await prisma.$transaction(async (tx) => {
-        const created = await tx.ledgerAccount.create({ data: { userId, ...data, order: (last?.order ?? -1) + 1 } })
+        // 取得元の指定が無ければ、現金・ポイント・借金は明細を取らない（#2193）
+        const importProvider = data.importProvider === undefined ? defaultImportProvider(data.kind, data.purpose) : data.importProvider
+        const hasStatementFeed = importProvider === NO_PROVIDER ? false : data.hasStatementFeed
+        const created = await tx.ledgerAccount.create({ data: { userId, ...data, importProvider, hasStatementFeed, order: (last?.order ?? -1) + 1 } })
         await linkAssetCategories(tx, userId, created.id, assetCategoryIds)
     })
 }
 
 export async function updateAccount(userId: string, accountId: number, input: ParsedAccount): Promise<void> {
     const { assetCategoryIds, ...data } = input
-    const current = await prisma.ledgerAccount.findFirst({ where: { id: accountId, userId }, select: { purpose: true } })
+    const current = await prisma.ledgerAccount.findFirst({
+        where: { id: accountId, userId },
+        select: { purpose: true, importProvider: true, importSwitchDate: true },
+    })
     if (!current) throw new Error("口座が見つかりません")
     // 投資として数えるのは投資資産と連携した口座だけ（#1030）。既に投資の口座は用途を変えるまでそのまま
     const purposeError = investmentPurposeError(data.purpose, assetCategoryIds.length, current.purpose)
@@ -1496,6 +1506,11 @@ export async function updateAccount(userId: string, accountId: number, input: Pa
         const updated = await tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: isCard ? data : { ...data, ...CLEAR_WITHDRAWAL } })
         if (updated.count === 0) throw new Error("口座が見つかりません")
         await linkAssetCategories(tx, userId, accountId, assetCategoryIds)
+        // 取り込む明細が変わるので、次の定期実行が304で見送らないようにする
+        const sourceChanged =
+            data.importProvider !== undefined &&
+            (data.importProvider !== current.importProvider || data.importSwitchDate !== current.importSwitchDate)
+        if (sourceChanged) await invalidateLedgerSourceEtag(userId, tx)
     })
 }
 
@@ -1673,6 +1688,7 @@ async function deleteAccountLocked(userId: string, accountId: number): Promise<v
             await tx.ledgerPointEarning.deleteMany({ where: { userId, accountId } })
             // 残高の記録（#2077）も消す
             await tx.ledgerBalanceRecord.deleteMany({ where: { userId, accountId } })
+            await tx.ledgerFetchedBalance.deleteMany({ where: { userId, accountId } })
             // クレジットカードの紐付けは外す（カード自体は残る。外部キーを張っていないため。#1586）
             await tx.creditCard.updateMany({ where: { userId, accountId }, data: { accountId: null } })
             // 口座を消す前に、この口座を指す取引が1件も残っていないことを確かめる（残っていたら全体を取り消す）
@@ -1847,6 +1863,8 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
                 SELECT COUNT(*) AS remaining FROM LedgerEntry WHERE userId = ${userId} AND (fromAccountId = ${sourceId} OR toAccountId = ${sourceId}
                     OR EXISTS (SELECT 1 FROM LedgerPayment p WHERE p.entryId = LedgerEntry.id AND p.accountId = ${sourceId}))`
             if (Number(remaining) > 0) throw new Error("結合元を指す取引が残っているため結合を取り消しました。もう一度お試しください")
+            // 結合元の取得した残高（#2194）は消す。結合先のぶんは次の取得で置き換わる
+            await tx.ledgerFetchedBalance.deleteMany({ where: { userId, accountId: sourceId } })
             await tx.ledgerAccount.deleteMany({ where: { id: sourceId, userId } })
             return toMergeImpact(source, target, plan)
         },
@@ -2170,6 +2188,7 @@ export async function deleteAllLedgerData(userId: string): Promise<void> {
         // 自己参照（引き落とし先）を先に外してから、口座を1文で全部消す（#1141）
         prisma.ledgerAccount.updateMany({ where: { userId, withdrawalAccountId: { not: null } }, data: CLEAR_WITHDRAWAL }),
         prisma.ledgerBalanceRecord.deleteMany({ where: { userId } }),
+        prisma.ledgerFetchedBalance.deleteMany({ where: { userId } }),
         prisma.ledgerAccount.deleteMany({ where: { userId } }),
         prisma.ledgerSourceAccountMapping.deleteMany({ where: { userId } }),
         prisma.ledgerSourceCategoryMapping.deleteMany({ where: { userId } }),

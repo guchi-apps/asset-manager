@@ -186,3 +186,15 @@ test("残高の応答から、読んだ時刻と停止・遅れの理由を取�
     assert.match(parseMfInstitutionBalances({ fetchedAt, stopped: { since: fetchedAt, reason: "ログイン切れ" } }).warning ?? "", /停止しています（ログイン切れ）/)
     assert.match(parseMfInstitutionBalances({ empty: true, stale: true }).warning ?? "", /まだありません/)
 })
+
+test("「取らない」の口座の新しい明細は取り込まず、Zaimの口座との振替は取り込む（#2193）", () => {
+    const accounts = new Map([
+        [1, { id: 1, importProvider: "none", importSwitchDate: null }],
+        [2, { id: 2, importProvider: null, importSwitchDate: null }],
+    ])
+    const accountIdOf = (name: string) => (name === "架空の財布" ? 1 : name === "架空銀行" ? 2 : null)
+    const date = "2027-02-01"
+    assert.equal(acceptsRecord("zaim", { kind: "EXPENSE", date, fromName: "架空の財布", toName: null }, accountIdOf, accounts), false)
+    assert.equal(acceptsRecord("zaim", { kind: "TRANSFER", date, fromName: "架空銀行", toName: "架空の財布" }, accountIdOf, accounts), true)
+    assert.equal(acceptsRecord("zaim", { kind: "EXPENSE", date, fromName: "未対応の名前", toName: null }, accountIdOf, accounts), true)
+})

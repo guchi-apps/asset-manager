@@ -2,6 +2,7 @@
  * 家計簿の画面入力の検証（Issue #815）。DBに触らない純粋な関数だけを置く。
  * カテゴリの種別（支出・収入）と取引の種別の一致など、DBを見ないと分からない検証は `lib/ledger-service.ts` で行う。
  */
+import { isSourceChoice, MF_PROVIDER, NO_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { normalizeCounterparty } from "@/lib/ledger-advances"
 import { isRefundAmount } from "@/lib/ledger-refund"
 import { SPREAD_INTERVAL_MAX, SPREAD_MONTHS_MAX, SPREAD_SPAN_MAX, isSpreadSpanValid, normalizeSpreadMonths } from "@/lib/ledger-spread"
@@ -478,6 +479,11 @@ export interface AccountInput {
     kind?: unknown
     purpose?: unknown
     hasStatementFeed?: unknown
+    /** 明細の取得元（"none" / "zaim" / "mf"）。未指定なら変えない（#2193） */
+    importProvider?: unknown
+    importSwitchDate?: unknown
+    /** 残高の取得元（"none" / "zaim" / "mf"）。null は明細の取得元に合わせる。未指定なら変えない */
+    balanceProvider?: unknown
     openingBalance?: unknown
     openingDate?: unknown
     assetCategoryIds?: unknown
@@ -506,6 +512,11 @@ export interface ParsedAccount {
     /** 口座の用途（#965）。null は未設定（資産カテゴリの種別から決める） */
     purpose: AccountPurpose | null
     hasStatementFeed: boolean
+    /** 明細の取得元（列の値。null はZaim）。入力に無ければ持たない（#2193） */
+    importProvider?: string | null
+    importSwitchDate?: string | null
+    /** 残高の取得元。null は明細の取得元に合わせる。入力に無ければ持たない */
+    balanceProvider?: string | null
     openingBalance: number
     openingDate: string | null
     /** 中身として結び付ける資産カテゴリ（#970）。重複なし */
@@ -563,6 +574,23 @@ export function parseDayOfMonth(value: unknown): number | null | undefined {
     return Number.isInteger(n) && n >= 1 && n <= 31 ? n : undefined
 }
 
+function parseAccountSources(input: AccountInput): ParseResult<Pick<ParsedAccount, "importProvider" | "importSwitchDate" | "balanceProvider">> {
+    const value: Pick<ParsedAccount, "importProvider" | "importSwitchDate" | "balanceProvider"> = {}
+    if (input.importProvider !== undefined) {
+        if (!isSourceChoice(input.importProvider)) return { ok: false, error: "明細の取得元が正しくありません" }
+        const mf = input.importProvider === MF_PROVIDER
+        if (mf && !isValidIsoDate(input.importSwitchDate)) return { ok: false, error: "切り替え日を入力してください" }
+        value.importProvider = input.importProvider === ZAIM_PROVIDER ? null : input.importProvider
+        value.importSwitchDate = mf ? (input.importSwitchDate as string) : null
+    }
+    if (input.balanceProvider !== undefined) {
+        const own = input.balanceProvider === "" ? null : input.balanceProvider
+        if (own !== null && !isSourceChoice(own)) return { ok: false, error: "残高の取得元が正しくありません" }
+        value.balanceProvider = own
+    }
+    return { ok: true, value }
+}
+
 export function parseAccountInput(input: AccountInput): ParseResult<ParsedAccount> {
     const name = optionalText(input.name, NAME_MAX)
     if (!name) return { ok: false, error: "口座名を入力してください" }
@@ -604,6 +632,8 @@ export function parseAccountInput(input: AccountInput): ParseResult<ParsedAccoun
         : { rewardEnabled: false, rewardStartMonth: null, rewardStartDay: REWARD_DEFAULT_START_DAY, rewardTarget: REWARD_DEFAULT_TARGET, rewardBenefit: null }
     const point = parsePointAccrual(input)
     if (!point.ok) return point
+    const sources = parseAccountSources(input)
+    if (!sources.ok) return sources
     return {
         ok: true,
         value: {
@@ -615,7 +645,9 @@ export function parseAccountInput(input: AccountInput): ParseResult<ParsedAccoun
             color: normalizeAccountColor(input.color),
             kind: input.kind as LedgerAccountKindValue,
             purpose: isAccountPurpose(input.purpose) ? input.purpose : null,
-            hasStatementFeed: input.hasStatementFeed === true,
+            // 明細を取らない口座は明細が届かない
+            hasStatementFeed: input.hasStatementFeed === true && input.importProvider !== NO_PROVIDER,
+            ...sources.value,
             openingBalance,
             openingDate,
             assetCategoryIds: parseIdList(input.assetCategoryIds),

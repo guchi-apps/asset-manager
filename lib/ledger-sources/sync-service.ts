@@ -15,7 +15,7 @@ import type { DataFetchTriggerKey } from "@/lib/data-fetch-view"
 import { loadMappingResolver } from "@/lib/ledger-sources/mapping-service"
 import { decideCrossSource } from "@/lib/ledger-sources/cross-source"
 import { loadCrossSourceCandidates, mergeStatementIntoEntry, releaseDuplicates, type IncomingStatement } from "@/lib/ledger-sources/duplicate-service"
-import { MF_PROVIDER, providerLabel } from "@/lib/ledger-sources/mapping"
+import { MF_PROVIDER, NO_PROVIDER, providerLabel } from "@/lib/ledger-sources/mapping"
 import { acceptsRecord, earliestMfSwitchDate, usesCrossSource, type AccountImportSetting } from "@/lib/ledger-sources/routing"
 import { decideStatement, findStatementMatches } from "@/lib/ledger-receipt-service"
 import type { SourceRecordInput, SourceSnapshot } from "@/lib/ledger-sources/types"
@@ -353,6 +353,7 @@ export async function syncSourceSnapshotLocked(
     const accounts = new Map<number, AccountImportSetting>(accountRows.map((a) => [a.id, a]))
     const mfSince = earliestMfSwitchDate(accountRows)
     const crossSource = usesCrossSource(accountRows, mfRecord !== null)
+    const routes = crossSource || accountRows.some((a) => a.importProvider === NO_PROVIDER)
     // MEは口座の切り替え日が取り込み開始日になる
     const startDate = provider === MF_PROVIDER ? mfSince : (user?.ledgerSourceStartDate ?? null)
     if (!startDate) {
@@ -376,10 +377,10 @@ export async function syncSourceSnapshotLocked(
     })
     const existingById = new Map(existingRows.map((row) => [row.externalId, row]))
     if (provider === MF_PROVIDER) await rekeyRoundedIds(userId, snapshot.records, existingById, existingRows)
-    // 口座の取り込み元がもう一方の新しい明細は扱わない（記録済みの明細は今までどおり。#2130）
+    // 口座の取り込み元がもう一方・「取らない」の新しい明細は扱わない（記録済みの明細は今までどおり。#2130）
     const accountIdOf = (name: string) => resolver.account(name).accountId
     const incomingRecords = snapshot.records.filter((r) => {
-        if (existingById.has(r.externalId) || !crossSource || acceptsRecord(provider, r, accountIdOf, accounts)) return true
+        if (existingById.has(r.externalId) || !routes || acceptsRecord(provider, r, accountIdOf, accounts)) return true
         counts.otherSource += 1
         return false
     })

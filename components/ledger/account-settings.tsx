@@ -86,6 +86,16 @@ import {
     prefersBalanceRecord,
 } from "@/lib/ledger-external-balance"
 import {
+    defaultImportProvider,
+    isSourceChoice,
+    MF_PROVIDER,
+    NO_PROVIDER,
+    SOURCE_CHOICE_LABELS,
+    ZAIM_PROVIDER,
+    type SourceChoice,
+} from "@/lib/ledger-sources/mapping"
+import { getCalendarDayKey } from "@/lib/valuation-day"
+import {
     accountPointKey,
     formatLedgerPointBalance,
     formatPointAmount,
@@ -196,7 +206,7 @@ export function AccountSettings({
     const [recordOpen, setRecordOpen] = React.useState(false)
     const [mergeSource, setMergeSource] = React.useState<LedgerAccountView | null>(null)
     const [busyId, setBusyId] = React.useState<number | null>(null)
-    const external = useExternalBalances(accounts.map((a) => `${a.id}:${a.hasStatementFeed}:${a.balance}`).join(","), !dialogOnly)
+    const external = useExternalBalances(accounts.map((a) => `${a.id}:${a.hasStatementFeed}:${a.importProvider}:${a.importSwitchDate}:${a.balanceProvider}:${a.balance}`).join(","), !dialogOnly)
     const now = new Date()
     // 並び替えモード。保存の往復中も新しい順で見せるため、表示中の口座のID列を一時的に持つ
     const [sorting, setSorting] = React.useState(false)
@@ -469,10 +479,14 @@ export function AccountSettings({
         // 残高の記録（#2077）から計算した残高を出しているか。Zaimの残高を出している間は、古い記録があっても出さない
         const recordedOn = !ext && canRecordBalance(account) ? account.latestRecord?.date : undefined
         const diff = ext ? ext.amount - account.balance : 0
+        // 取得元を読めなかった口座の、最後に取れた残高（#2194）。参考として並べるだけで、上の金額・合計には使わない
+        const last = external.balances.has(account.id) ? undefined : external.saved.get(account.id)
         const valuation = valuationOf(account)
         const balance = valuation.shown
         // 証券・投資の口座は「Zaimの残高に合わせる」の対象外なので、家計簿の計算との差も出さない（#970）
         const excluded = isExcludedFromReconcile(account)
+        // 残高を取りに行ったが使えなかった理由（#2193）。このときは家計簿の計算の残高を出している
+        const unmatchedReason = ext || valuation.investment ? undefined : external.unmatched.get(account.id)
         const body = (
             <>
                 <span className="flex min-w-0 items-center gap-1.5">
@@ -515,6 +529,23 @@ export function AccountSettings({
                 {ext && !valuation.investment && isExternalBalanceStale(ext.lastUpdatedAt, now) && (
                     <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
                         {externalSourceLabel(ext.provider)}の残高が古い{ext.lastUpdatedAt ? `（${formatFetchedAt(ext.lastUpdatedAt)}）` : ""}
+                    </span>
+                )}
+                {unmatchedReason && (
+                    <span className="text-xs break-words text-amber-700 dark:text-amber-400">
+                        {unmatchedReason}。明細から計算した残高を出しています
+                    </span>
+                )}
+                {last && !valuation.investment && (
+                    <span className="text-xs text-muted-foreground">
+                        {externalSourceLabel(last.provider)}の前回の残高{" "}
+                        <span className="tabular-nums">{formatYen(last.amount)}</span>（{formatFetchedAt(last.asOf)} 時点）
+                        {!excluded && last.amount !== account.balance && (
+                            <>
+                                {" "}
+                                差 <span className="tabular-nums">{formatYen(last.amount - account.balance)}</span>
+                            </>
+                        )}
                     </span>
                 )}
                 {recordedOn && <span className="text-xs text-muted-foreground">{formatMonthDay(recordedOn)}に記録</span>}
@@ -638,7 +669,7 @@ export function AccountSettings({
                                 )}
                                 {staleSources.has("ME") && external.mf?.fetchedAt && (
                                     <span className="block text-xs">
-                                        アプリがMEを読んだ時刻: {formatFetchedAt(external.mf.fetchedAt)}。MEに新しい残高が出ているなら、次の読み取り（毎日8:10・20:10ごろ）で反映されます
+                                        アプリがMEを読んだ時刻: {formatFetchedAt(external.mf.fetchedAt)}。MEに新しい残高が出ているなら、次の読み取り（毎日10:10・22:10ごろ）で反映されます
                                     </span>
                                 )}
                             </span>
@@ -1134,6 +1165,11 @@ function AccountFormDialog({
     const [kind, setKind] = React.useState<LedgerAccountKindValue>("CASH")
     const [purpose, setPurpose] = React.useState<string>(NONE)
     const [feed, setFeed] = React.useState(false)
+    // 明細の取得元（#2193）。新規作成で null の間は、種類と用途から決まる既定を出す
+    const [statement, setStatement] = React.useState<SourceChoice | null>(null)
+    const [switchDate, setSwitchDate] = React.useState("")
+    // 残高の取得元。null は明細の取得元に合わせる
+    const [balanceSource, setBalanceSource] = React.useState<SourceChoice | null>(null)
     const [openingBalance, setOpeningBalance] = React.useState("0")
     const [openingDate, setOpeningDate] = React.useState(defaultOpeningDate)
     const [assetCategoryIds, setAssetCategoryIds] = React.useState<number[]>([])
@@ -1160,6 +1196,9 @@ function AccountFormDialog({
         setKind(account?.kind ?? "CASH")
         setPurpose(account ? (account.purpose ?? NONE) : suggestPurposeForKind("CASH"))
         setFeed(account?.hasStatementFeed ?? false)
+        setStatement(account ? (isSourceChoice(account.importProvider) ? account.importProvider : ZAIM_PROVIDER) : null)
+        setSwitchDate(account?.importSwitchDate ?? getCalendarDayKey(new Date()))
+        setBalanceSource(isSourceChoice(account?.balanceProvider) ? account.balanceProvider : null)
         setOpeningBalance(String(account?.openingBalance ?? 0))
         setOpeningDate(account?.openingDate ?? defaultOpeningDate)
         setAssetCategoryIds(account?.assetCategoryIds ?? [])
@@ -1204,6 +1243,21 @@ function AccountFormDialog({
     // 投資として数えるのは投資資産と連携した口座だけ（#1030）。中身を外して投資のままにしたときなどに出す
     const purposeError = investmentPurposeError(isAccountPurpose(purpose) ? purpose : null, assetCategoryIds.length, account?.purpose)
 
+    const statementSource: SourceChoice =
+        statement ?? (defaultImportProvider(kind, isAccountPurpose(purpose) ? purpose : null) ?? ZAIM_PROVIDER)
+    const feedShown = statementSource !== NO_PROVIDER && feed
+    // 残高の指定が無ければ、明細が届く口座は明細の取得元、届かない口座は取らない（`balanceSourceAt` と同じ）
+    const balanceShown: SourceChoice =
+        balanceSource ??
+        (!feedShown ? NO_PROVIDER : statementSource === MF_PROVIDER && switchDate > getCalendarDayKey(new Date()) ? ZAIM_PROVIDER : statementSource)
+
+    const changeStatement = (next: SourceChoice) => {
+        // 明細を取らない口座は明細が届かない。取り始めるときは届く口座にする
+        if (next === NO_PROVIDER) setFeed(false)
+        else if (statementSource === NO_PROVIDER) setFeed(true)
+        setStatement(next)
+    }
+
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault()
         if (purposeError) return
@@ -1213,7 +1267,10 @@ function AccountFormDialog({
             color: color ?? "",
             kind,
             purpose: isAccountPurpose(purpose) ? purpose : null,
-            hasStatementFeed: feed,
+            hasStatementFeed: feedShown,
+            importProvider: statementSource,
+            importSwitchDate: statementSource === MF_PROVIDER ? switchDate : null,
+            balanceProvider: balanceSource,
             openingBalance,
             openingDate,
             assetCategoryIds,
@@ -1329,16 +1386,17 @@ function AccountFormDialog({
                         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-labelledby="account-sync-label">
                             {([true, false] as const).map((auto) => {
                                 const text = ACCOUNT_SYNC_LABELS[auto ? "auto" : "manual"]
-                                const selected = feed === auto
+                                const selected = feedShown === auto
                                 return (
                                     <button
                                         key={String(auto)}
                                         type="button"
                                         role="radio"
                                         aria-checked={selected}
+                                        disabled={auto && statementSource === NO_PROVIDER}
                                         onClick={() => setFeed(auto)}
                                         className={cn(
-                                            "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent",
+                                            "flex min-w-0 flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50",
                                             selected && "border-foreground ring-1 ring-foreground"
                                         )}
                                     >
@@ -1352,6 +1410,17 @@ function AccountFormDialog({
                             })}
                         </div>
                     </div>
+                    <AccountSourceFields
+                        statement={statementSource}
+                        onStatement={changeStatement}
+                        switchDate={switchDate}
+                        onSwitchDate={setSwitchDate}
+                        balance={balanceShown}
+                        following={balanceSource === null}
+                        onBalance={setBalanceSource}
+                        leavingMf={account?.importProvider === MF_PROVIDER && statementSource !== MF_PROVIDER}
+                        point={kind === "POINT"}
+                    />
                     {kind === "CARD" && (
                         <CardRewardFields
                             enabled={rewardEnabled}
@@ -1454,6 +1523,79 @@ function AccountFormDialog({
                 </form>
             </DialogContent>
         </Dialog>
+    )
+}
+
+/** 明細と残高の取得元（#2193）。口座の保存でまとめて反映する */
+function AccountSourceFields({
+    statement,
+    onStatement,
+    switchDate,
+    onSwitchDate,
+    balance,
+    following,
+    onBalance,
+    leavingMf,
+    point,
+}: {
+    statement: SourceChoice
+    onStatement: (value: SourceChoice) => void
+    switchDate: string
+    onSwitchDate: (value: string) => void
+    balance: SourceChoice
+    /** 残高の取得元を指定しておらず、明細の取得元に合わせている */
+    following: boolean
+    onBalance: (value: SourceChoice) => void
+    leavingMf: boolean
+    point: boolean
+}) {
+    const options = [NO_PROVIDER, ZAIM_PROVIDER, MF_PROVIDER].map((value) => (
+        <SelectItem key={value} value={value}>
+            {SOURCE_CHOICE_LABELS[value as SourceChoice]}
+        </SelectItem>
+    ))
+    return (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex items-center gap-1.5">
+                    <Label htmlFor="account-statement-source">明細の取得元</Label>
+                    <HelpTip>「取らない」にすると、この口座の新しい明細は取り込みません。取り込み済みの取引は残ります。</HelpTip>
+                </div>
+                <Select value={statement} onValueChange={(v) => onStatement(v as SourceChoice)}>
+                    <SelectTrigger id="account-statement-source" className="w-full">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>{options}</SelectContent>
+                </Select>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex items-center gap-1.5">
+                    <Label htmlFor="account-balance-source">残高の取得元</Label>
+                    <HelpTip>
+                        「取らない」の口座は、手入力の残高と取引だけで残高が決まります。
+                        {point && "ポイントの口座は、取得元を選んでもMEのポイントはまだ読めません。"}
+                    </HelpTip>
+                </div>
+                <Select value={balance} onValueChange={(v) => onBalance(v as SourceChoice)}>
+                    <SelectTrigger id="account-balance-source" className="w-full">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>{options}</SelectContent>
+                </Select>
+                {following && <span className="text-xs text-muted-foreground">明細の取得元に合わせています</span>}
+            </div>
+            {statement === MF_PROVIDER && (
+                <div className="flex min-w-0 flex-col gap-1.5">
+                    <Label htmlFor="account-switch-date">MEへの切り替え日</Label>
+                    <DateField id="account-switch-date" value={switchDate} onChange={onSwitchDate} />
+                </div>
+            )}
+            {leavingMf && (
+                <p className="text-xs text-amber-700 sm:col-span-2 dark:text-amber-400">
+                    MEで取り込んだ取引は残ります。Zaimに戻すと、同じ期間の明細が確認待ちや二重になることがあります。
+                </p>
+            )}
+        </div>
     )
 }
 

@@ -35,7 +35,7 @@ describe("ETagを破棄する書き込み口", () => {
         ["lib/ledger-sources/mapping-service.ts", "invalidateLedgerSourceEtag(userId)", 3],
         ["lib/ledger-category-import-service.ts", "invalidateLedgerSourceEtag(userId, tx)", 1],
         ["lib/ledger-sources/csv-service.ts", "invalidateLedgerSourceEtag(userId)", 2],
-        ["lib/ledger-service.ts", "invalidateLedgerSourceEtag(userId, tx)", 2],
+        ["lib/ledger-service.ts", "invalidateLedgerSourceEtag(userId, tx)", 3],
         ["lib/ledger-service.ts", "data: LEDGER_ETAG_CLEARED", 3],
     ]
     for (const [file, needle, count] of sites) {

@@ -1,7 +1,7 @@
-/** 口座ごとの取り込み元と切り替え日の保存、ME側の口座名の候補（Issue #2130） */
+/** 口座ごとの明細・残高の取得元と切り替え日の保存、ME側の口座名の候補（Issue #2130） */
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
-import { baseAccountName, isLedgerProvider, MF_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
+import { baseAccountName, isSourceChoice, MF_PROVIDER, NO_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
 import { AIDE_MF_TRANSACTIONS_PATH } from "@/lib/ledger-sources/mf/fetch"
 import { accountNamesOf } from "@/lib/ledger-sources/routing"
 import { parseMfTransactions } from "@/lib/ledger-sources/mf/adapter"
@@ -11,16 +11,26 @@ import { MONEYFORWARD_SUMMARY_PATH } from "@/lib/moneyforward-aide"
 import { requestAideJson } from "@/lib/zaim-aide"
 
 export async function setAccountImportSource(userId: string, accountId: number, provider: string, switchDate: string | null): Promise<void> {
-    if (!isLedgerProvider(provider)) throw new Error("取り込み元が不正です")
+    if (!isSourceChoice(provider)) throw new Error("取り込み元が不正です")
     const mf = provider === MF_PROVIDER
     if (mf && !/^\d{4}-\d{2}-\d{2}$/.test(switchDate ?? "")) throw new Error("切り替え日を入力してください")
-    const result = await prisma.ledgerAccount.updateMany({
+    const current = await prisma.ledgerAccount.findFirst({ where: { id: accountId, userId }, select: { importProvider: true } })
+    if (!current) throw new Error("口座が見つかりません")
+    // 明細を取らない口座は明細が届かない（反映待ちにしない）。取り始める口座は届く口座に戻す（#2193）
+    const feed = provider === NO_PROVIDER ? { hasStatementFeed: false } : current.importProvider === NO_PROVIDER ? { hasStatementFeed: true } : {}
+    await prisma.ledgerAccount.updateMany({
         where: { id: accountId, userId },
-        data: { importProvider: mf ? MF_PROVIDER : null, importSwitchDate: mf ? switchDate : null },
+        data: { importProvider: mf ? MF_PROVIDER : provider === NO_PROVIDER ? NO_PROVIDER : null, importSwitchDate: mf ? switchDate : null, ...feed },
     })
-    if (result.count === 0) throw new Error("口座が見つかりません")
     // 取り込む明細が変わるので、次の定期実行が304で見送らないようにする
     await invalidateLedgerSourceEtag(userId)
+}
+
+/** 残高の取得元を保存する（#2193） */
+export async function setAccountBalanceSource(userId: string, accountId: number, provider: string): Promise<void> {
+    if (!isSourceChoice(provider)) throw new Error("取得元が不正です")
+    const result = await prisma.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: { balanceProvider: provider } })
+    if (result.count === 0) throw new Error("口座が見つかりません")
 }
 
 export interface MfAccountNames {
