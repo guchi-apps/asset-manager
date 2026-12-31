@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { parseAccountInput } from "@/lib/ledger-input"
-import { computeMileageProgress, parseMileageSnapshotInput, type MileageEntry } from "@/lib/etc-mileage"
+import { computeMileageProgress, parseMfMileage, parseMileageSnapshotInput, type MileageEntry } from "@/lib/etc-mileage"
 
 const ETC = 7
 const toll = (date: string, amount: number): MileageEntry => ({ kind: "EXPENSE", status: "CONFIRMED", date, amount, fromAccountId: ETC, toAccountId: null })
@@ -51,7 +51,7 @@ describe("computeMileageProgress（ETCマイレージのポイント使用分）
         ]
         const p = computeMileageProgress(ETC, entries, "2026-11-23", [{ id: 1, date: "2026-10-31", amount: 7060 }])
         assert.equal(p.used, 1500)
-        assert.deepEqual(p.base, { date: "2026-10-31", amount: 7060, usedAfter: 500 })
+        assert.deepEqual(p.base, { date: "2026-10-31", amount: 7060, usedAfter: 500, source: "manual" })
         assert.equal(p.estimated, 6560)
     })
 
@@ -95,5 +95,29 @@ describe("口座の設定（mileageEnabled）", () => {
         assert.equal(on("OTHER"), true)
         assert.equal(on("BANK"), false)
         assert.equal(on("CARD"), false)
+    })
+})
+
+describe("parseMfMileage（MEの還元額・ポイント数）", () => {
+    const row = (name: string, amount: number, lastUpdatedAt: string | null = "2026-11-20T23:30:00+09:00") => ({ name: `ETCマイレージ／${name}`, amount, lastUpdatedAt })
+
+    it("還元額とポイント数を読み、日付はMEが値を取った日（JST）にする", () => {
+        const rows = [row("ETCマイレージポイント(NEXCO)", 1200), row("ETCマイレージポイント(本四)", 30), row("ETCマイレージ還元額", 5000)]
+        assert.deepEqual(parseMfMileage(rows, "2026-11-23"), { date: "2026-11-20", amount: 5000, points: 1230 })
+    })
+
+    it("取得日が分からない・還元額の行が無いときは取り込まない", () => {
+        assert.equal(parseMfMileage([row("ETCマイレージ還元額", 5000, null)], "2026-11-23"), null)
+        assert.equal(parseMfMileage([row("ETCマイレージポイント(NEXCO)", 1200)], "2026-11-23"), null)
+    })
+
+    it("ポイント数は、ポイント数を持つ最新の値を出す（後の手入力があっても残る）", () => {
+        const p = computeMileageProgress(ETC, [], "2026-11-23", [
+            { id: 1, date: "2026-11-20", amount: 5000, points: 1230, source: "mf" },
+            { id: 2, date: "2026-11-22", amount: 4000, points: null, source: "manual" },
+        ])
+        assert.equal(p.estimated, 4000)
+        assert.equal(p.base?.source, "manual")
+        assert.deepEqual(p.points, { date: "2026-11-20", value: 1230 })
     })
 })

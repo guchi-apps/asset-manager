@@ -5,12 +5,18 @@
  *   カードからこの口座への振替は、ポイントを使った後の請求額。差額（出金 − 入金）が、ポイントで払った分（円分）
  * - 区間ごとの振替は、請求が確定するまで何日も遅れて届く。最新の入金より後の出金は、まだ請求されていないだけかもしれないので、
  *   差額は最新の入金の日付までで数える（`cutoff`）
- * - 還元の残高（ETCマイレージサービスの「還元額」）は家計簿のデータに無いので、見た値を日付つきで手入力する（`LedgerMileageSnapshot`）。
- *   推定残高 ＝ 直近の入力値 − その日より後に使った分。その後に増えた還元（まとめて行われる）は入っていないので、次の入力で直す
+ * - 還元の残高（ETCマイレージサービスの「還元額」）は家計簿のデータに無いので、MEから取り込むか、見た値を日付つきで手入力する
+ *   （`LedgerMileageSnapshot`）。推定残高 ＝ 直近の入力値 − その日より後に使った分。その後に増えた還元（まとめて行われる）は入っていないので、次の入力で直す
  *
  * 持ち方と画面は `docs/etc-mileage.md`。
  */
+import type { ExternalBalanceSource } from "@/lib/ledger-external-balance"
 import { paidByAccount, type PaymentPart } from "@/lib/ledger-payments"
+import { baseAccountName, composeAccountName } from "@/lib/ledger-sources/mapping"
+import { getCalendarDayKey } from "@/lib/valuation-day"
+
+/** MEの金融機関名。この連携先のポイント・マイルの行から読む */
+const MF_MILEAGE_ACCOUNT = "ETCマイレージ"
 
 export interface MileageEntry {
     kind: string
@@ -22,12 +28,18 @@ export interface MileageEntry {
     payments?: readonly PaymentPart[] | null
 }
 
-/** 手入力した還元の残高（円分） */
+/** `manual`（手入力）か `mf`（MEから取り込み） */
+export type MileageSource = "manual" | "mf"
+
+/** ある日の還元の残高（円分） */
 export interface MileageSnapshot {
     id: number
     /** その値がいつ時点の残高か（JSTの `YYYY-MM-DD`） */
     date: string
     amount: number
+    source?: MileageSource
+    /** マイレージのポイント数（pt）。MEから取り込んだ値だけが持つ */
+    points?: number | null
 }
 
 export interface MileageProgress {
@@ -37,11 +49,13 @@ export interface MileageProgress {
     cutoff: string | null
     /** 請求がまだ来ていない（`cutoff` より後の）利用の合計（円）。使用分には入れない */
     unbilled: number
-    /** 基準にした還元の残高の入力。未入力なら null */
-    base: { date: string; amount: number; usedAfter: number } | null
+    /** 基準にした還元の残高。まだ無ければ null */
+    base: { date: string; amount: number; usedAfter: number; source: MileageSource } | null
     /** 推定の還元残高（円分）。入力値 − その日より後に使った分。入力が無ければ null */
     estimated: number | null
-    /** これまでの入力（新しい日付から） */
+    /** ポイント数を持つ最新の日の値（pt）。まだ無ければ null */
+    points: { date: string; value: number } | null
+    /** これまでの値（新しい日付から） */
     snapshots: MileageSnapshot[]
 }
 
@@ -86,14 +100,46 @@ export function computeMileageProgress(
 
     const picked = pickMileageBase(snapshots, today)
     const usedAfter = picked ? Math.max(0, totalDiff - diffUpTo(picked.date)) : 0
+    const withPoints = pickMileageBase(snapshots.filter((s) => s.points != null), today)
     const views = [...snapshots].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1))
     return {
         used: Math.max(0, totalDiff),
         cutoff,
         unbilled,
-        base: picked ? { date: picked.date, amount: picked.amount, usedAfter } : null,
+        base: picked ? { date: picked.date, amount: picked.amount, usedAfter, source: picked.source ?? "manual" } : null,
+        points: withPoints ? { date: withPoints.date, value: withPoints.points! } : null,
         estimated: picked ? Math.max(0, picked.amount - usedAfter) : null,
         snapshots: views,
+    }
+}
+
+/** MEから取り込む1日ぶんの値 */
+export interface MfMileage {
+    date: string
+    amount: number
+    points: number | null
+}
+
+/**
+ * MEのポイント・マイルの行（`金融機関／名称`）から、ETCマイレージの還元額とポイント数を読む。
+ * 日付は読んだ日ではなく、MEが金融機関から値を取った日（`lastUpdatedAt`）。読んだ日にすると、MEの更新が
+ * 止まっている間の利用が引かれず、新しい手入力も古い値に負ける。還元額の行か、その日付が無ければ null
+ */
+export function parseMfMileage(rows: readonly ExternalBalanceSource[], today: string): MfMileage | null {
+    const mine = rows.filter((r) => baseAccountName(r.name) === MF_MILEAGE_ACCOUNT)
+    // 還元額は「ETCマイレージ還元額」、ポイントは道路会社ごとの「ETCマイレージポイント(…)」
+    const prefix = composeAccountName(MF_MILEAGE_ACCOUNT, MF_MILEAGE_ACCOUNT)
+    const credit = mine.find((r) => r.name === `${prefix}還元額`)
+    if (!credit?.lastUpdatedAt || credit.amount < 0) return null
+    const updatedAt = new Date(credit.lastUpdatedAt)
+    if (Number.isNaN(updatedAt.getTime())) return null
+    const date = getCalendarDayKey(updatedAt)
+    if (date > today) return null
+    const pointRows = mine.filter((r) => r.name.startsWith(`${prefix}ポイント`))
+    return {
+        date,
+        amount: Math.round(credit.amount),
+        points: pointRows.length === 0 ? null : Math.round(pointRows.reduce((sum, r) => sum + r.amount, 0)),
     }
 }
 

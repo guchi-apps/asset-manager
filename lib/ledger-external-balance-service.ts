@@ -8,7 +8,9 @@
 import { prisma } from "@/lib/prisma"
 import { describeZaimAideError, fetchZaimSnapshotFromAide, ZaimAideError, type ZaimPoint } from "@/lib/zaim-aide"
 import { hasAccountDetail, MF_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
-import { fetchMfInstitutionBalances, pickMfBalanceSources, withoutPointMappings } from "@/lib/ledger-sources/mf/balances"
+import { fetchMfInstitutionBalances, pickMfBalanceSources, withoutPointMappings, type MfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
+import { parseMfMileage } from "@/lib/etc-mileage"
+import { saveMfMileage } from "@/lib/ledger-mileage-service"
 import { balanceSourceAt, type AccountBalanceSetting } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { loadUsesZaimForLedger } from "@/lib/zaim-usage"
@@ -64,6 +66,8 @@ export interface ExternalBalancesView {
     points: ZaimPoint[]
     /** Zaim由来のポイントごとの設定（表示名・色・非表示。キーは `zaim:<ポイント名>`。#1603） */
     pointSettings: Record<string, PointSettingView>
+    /** ETCマイレージの値をMEから保存し直した（#2230）。画面はサーバーで描いた値を読み直す */
+    mileageUpdated: boolean
 }
 
 /**
@@ -76,20 +80,41 @@ export async function loadExternalBalances(userId: string, options: { includePoi
     const [accounts, mappings] = await Promise.all([
         prisma.ledgerAccount.findMany({
             where: { userId },
-            select: { id: true, name: true, hasStatementFeed: true, kind: true, purpose: true, importProvider: true, importSwitchDate: true, balanceProvider: true },
+            select: { id: true, name: true, hasStatementFeed: true, kind: true, purpose: true, importProvider: true, importSwitchDate: true, balanceProvider: true, mileageEnabled: true },
         }),
         prisma.ledgerSourceAccountMapping.findMany({
             where: { userId, target: "ACCOUNT", accountId: { not: null } },
             select: { provider: true, externalName: true, accountId: true, retired: true },
         }),
     ])
-    const view = await readExternalBalances(userId, accounts, mappings, options.includePoints === true)
+    // 残高の照合とETCマイレージで、AIDEを読むのは1回にする
+    let mfRequest: Promise<MfInstitutionBalances> | null = null
+    const readMf = () => (mfRequest ??= fetchMfInstitutionBalances())
+    const [view, mileageUpdated] = await Promise.all([
+        readExternalBalances(userId, accounts, mappings, options.includePoints === true, readMf),
+        syncMfMileage(userId, accounts.filter((a) => a.mileageEnabled).map((a) => a.id), readMf),
+    ])
     await saveFetchedBalances(userId, view)
-    return { ...view, saved: await loadSavedBalances(userId, accounts, view.balances) }
+    return { ...view, mileageUpdated, saved: await loadSavedBalances(userId, accounts, view.balances) }
+}
+
+/**
+ * ETCマイレージを出す口座があれば、残高の照合対象が無くてもMEを読んで還元額・ポイント数を保存する（#2230）。
+ * 読めない・保存できないときは前の値を残し、ほかの残高の表示は止めない
+ */
+async function syncMfMileage(userId: string, accountIds: number[], readMf: () => Promise<MfInstitutionBalances>): Promise<boolean> {
+    if (accountIds.length === 0) return false
+    try {
+        const value = parseMfMileage((await readMf()).pointRows, getCalendarDayKey(new Date()))
+        return value ? await saveMfMileage(userId, accountIds, value) : false
+    } catch (error) {
+        console.error("[ledger] ETCマイレージの値をMEから取り込めませんでした", error)
+        return false
+    }
 }
 
 /** 保存に失敗しても、読めた残高は画面に出す */
-async function saveFetchedBalances(userId: string, view: Omit<ExternalBalancesView, "saved">): Promise<void> {
+async function saveFetchedBalances(userId: string, view: Omit<ExternalBalancesView, "saved" | "mileageUpdated">): Promise<void> {
     for (const balance of view.balances) {
         const provider = balance.provider ?? ZAIM_PROVIDER
         const fetchedAt = (provider === MF_PROVIDER ? view.mf?.fetchedAt : view.fetchedAt) ?? null
@@ -137,8 +162,9 @@ async function readExternalBalances(
     userId: string,
     accounts: readonly (ExternalBalanceAccount & { kind: string; purpose: string | null; importProvider: string | null; importSwitchDate: string | null })[],
     mappings: { provider: string; externalName: string; accountId: number | null; retired: boolean }[],
-    includePoints: boolean
-): Promise<Omit<ExternalBalancesView, "saved">> {
+    includePoints: boolean,
+    readMf: () => Promise<MfInstitutionBalances>
+): Promise<Omit<ExternalBalancesView, "saved" | "mileageUpdated">> {
     // 残高の取得元ごとに分ける。「取らない」の口座はどちらにも入れない（#2193）
     const today = getCalendarDayKey(new Date())
     const zaimAccounts = accounts.filter((a) => balanceSourceAt(a, today) === ZAIM_PROVIDER)
@@ -155,7 +181,7 @@ async function readExternalBalances(
     if (!includePoints && !accounts.some(takesExternalBalance)) return { ...none, mf: null, balances: [], unmatched: [] }
 
     // Zaimを読めなくてもMEの残高か理由を出せるよう、別々に読む（#2159。`loadMfBalances` は例外を投げない）
-    const mfLoading = loadMfBalances(mfAccounts, mappings.filter((m) => m.provider === MF_PROVIDER), new Set(accounts.filter((a) => a.kind === "POINT").map((a) => a.id)))
+    const mfLoading = loadMfBalances(mfAccounts, mappings.filter((m) => m.provider === MF_PROVIDER), new Set(accounts.filter((a) => a.kind === "POINT").map((a) => a.id)), readMf)
     // 残高合わせはZaimの残高を使う口座があるときだけ、口座タブはZaimを使っていて、口座へ移していないポイントがあればそのためにも読む
     const wantsPoints = includePoints && !(settings.length > 0 && settings.every(isMigratedPoint))
     const readZaim = (wantsPoints || zaimAccounts.length > 0) && (await loadUsesZaimForLedger(userId))
@@ -216,7 +242,8 @@ async function readExternalBalances(
 async function loadMfBalances(
     accounts: readonly (ExternalBalanceAccount & { kind: string; purpose: string | null })[],
     allMappings: readonly { externalName: string; accountId: number | null; retired: boolean }[],
-    pointAccountIds: ReadonlySet<number>
+    pointAccountIds: ReadonlySet<number>,
+    readMf: () => Promise<MfInstitutionBalances>
 ): Promise<{ balances: Map<number, ExternalBalance>; status: MfReadStatus | null; unmatched: UnmatchedBalance[] }> {
     const result = new Map<number, ExternalBalance>()
     const targets = accounts.filter(
@@ -225,7 +252,7 @@ async function loadMfBalances(
     if (targets.length === 0) return { balances: result, status: null, unmatched: [] }
     let balances
     try {
-        balances = await fetchMfInstitutionBalances()
+        balances = await readMf()
     } catch (error) {
         console.error("[ledger] MEの残高を読めませんでした", error)
         const reason = error instanceof ZaimAideError ? describeZaimAideError(error.reason) : "応答を読み取れませんでした"

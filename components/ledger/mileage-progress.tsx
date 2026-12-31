@@ -23,6 +23,8 @@ function formatMonthDay(date: string): string {
     return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`
 }
 
+const SOURCE_LABELS = { manual: "手入力", mf: "ME" } as const
+
 function formatPoints(value: number): string {
     return `${value.toLocaleString("ja-JP")}円分`
 }
@@ -42,6 +44,7 @@ export function MileagePointCard({ accountId, mileage, handle }: { accountId: nu
             <span className="py-1 text-center text-lg font-semibold tabular-nums">
                 {mileage.estimated != null ? `${mileage.estimated.toLocaleString("ja-JP")}円` : "未入力"}
             </span>
+            {mileage.points && <span className="text-center text-xs text-muted-foreground tabular-nums">{mileage.points.value.toLocaleString("ja-JP")} pt</span>}
         </Link>
     )
 }
@@ -61,16 +64,22 @@ export function MileageCard({ accountId, mileage }: { accountId: number; mileage
                     <dt className="text-xs text-muted-foreground">ポイントで払った分（累計）</dt>
                     <dd className="text-xl font-semibold tabular-nums">{formatPoints(mileage.used)}</dd>
                 </div>
+                {mileage.points && (
+                    <div className="flex min-w-0 flex-col">
+                        <dt className="text-xs text-muted-foreground">ポイント（{formatMonthDay(mileage.points.date)}時点）</dt>
+                        <dd className="text-xl font-semibold tabular-nums">{mileage.points.value.toLocaleString("ja-JP")} pt</dd>
+                    </div>
+                )}
             </dl>
             <p className="text-xs text-muted-foreground">
                 {mileage.base ? (
                     <>
-                        {formatMonthDay(mileage.base.date)}時点の残高 <span className="text-foreground tabular-nums">{formatPoints(mileage.base.amount)}</span> − それ以降に使った分{" "}
+                        {formatMonthDay(mileage.base.date)}時点の残高（{SOURCE_LABELS[mileage.base.source]}） <span className="text-foreground tabular-nums">{formatPoints(mileage.base.amount)}</span> − それ以降に使った分{" "}
                         <span className="text-foreground tabular-nums">{formatPoints(mileage.base.usedAfter)}</span>
                         （その後に増えた還元は入っていません）
                     </>
                 ) : (
-                    "ETCマイレージサービスで見た還元の残高を入れると、以降の使用分を引いて残高を推定します"
+                    "MEから取り込むか、ETCマイレージサービスで見た還元の残高を入れると、以降の使用分を引いて残高を推定します"
                 )}
             </p>
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -152,7 +161,7 @@ function MileageSnapshotDialog({
                     <DialogHeader>
                         <DialogTitle>還元の残高を入力</DialogTitle>
                         <DialogDescription>
-                            ETCマイレージサービスの「還元額」の残高と、その日付を入れます。同じ日付で入れ直すと上書きします。
+                            ETCマイレージサービスの「還元額」の残高と、その日付を入れます。同じ日付では、手入力がMEの値より優先されます。
                         </DialogDescription>
                     </DialogHeader>
                     <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
@@ -175,12 +184,13 @@ function MileageSnapshotDialog({
                     </form>
                     {snapshots.length > 0 && (
                         <div className="flex flex-col gap-1 border-t pt-3">
-                            <span className="text-xs text-muted-foreground">これまでの入力</span>
+                            <span className="text-xs text-muted-foreground">これまでの値</span>
                             <ul className="flex flex-col">
                                 {snapshots.map((s) => (
                                     <li key={s.id} className="flex items-center justify-between gap-2 border-b border-dashed py-1.5 text-sm last:border-b-0">
                                         <span className="tabular-nums">
                                             {formatDate(s.date)}　{formatPoints(s.amount)}
+                                            <span className="ml-2 text-xs text-muted-foreground">{SOURCE_LABELS[s.source ?? "manual"]}</span>
                                         </span>
                                         <Button type="button" variant="ghost" size="icon" className="size-7" aria-label={`${formatDate(s.date)}の値を削除`} onClick={() => setDeleting(s)}>
                                             <Trash2 />

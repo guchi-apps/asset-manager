@@ -26,6 +26,8 @@ export function useExternalBalances(accountKey: string, enabled = true) {
     const [error, setError] = React.useState<string | null>(null)
     // `error` がZaimだけの失敗か（MEの口座に「読めなかった」を出さないため。#2167）
     const [zaimOnly, setZaimOnly] = React.useState(false)
+    // 今回の読み込みでETCマイレージの値が新しくなった（#2230）
+    const [mileageUpdated, setMileageUpdated] = React.useState(false)
     // 読み込みが終わった（成功・失敗）か。終わる前に保存すると「Zaimが更新されるまで使う」が付かない（#2082）
     const [settled, setSettled] = React.useState(false)
     React.useEffect(() => {
@@ -35,6 +37,7 @@ export function useExternalBalances(accountKey: string, enabled = true) {
         setSettled(false)
         setError(null)
         setZaimOnly(false)
+        setMileageUpdated(false)
         getExternalBalancesAction()
             .then((result) => {
                 if (cancelled) return
@@ -46,6 +49,7 @@ export function useExternalBalances(accountKey: string, enabled = true) {
                 }
                 const next = result.data.balances.map((b) => [b.accountId, b] as const)
                 setMf(result.data.mf)
+                setMileageUpdated(result.data.mileageUpdated)
                 setUnmatched(new Map(result.data.unmatched.map((u) => [u.accountId, u.reason])))
                 setSaved(new Map(result.data.saved.map((b) => [b.accountId, b])))
                 // Zaimを読めないときのポイントは最後に見た残高で届く。読み込み済みの値があればそちらを残し、口座へ移したものは消す（#2195）
@@ -72,5 +76,5 @@ export function useExternalBalances(accountKey: string, enabled = true) {
     }, [accountKey, enabled, reloadKey])
     const reload = React.useCallback(() => setReloadKey((k) => k + 1), [])
     const unread = unreadExternalSources({ error, zaimOnly, mf })
-    return { balances, unmatched, saved, fetchedAt, mf, points, pointSettings, reload, error, unread, loading: enabled && !settled }
+    return { balances, unmatched, saved, fetchedAt, mf, mileageUpdated, points, pointSettings, reload, error, unread, loading: enabled && !settled }
 }

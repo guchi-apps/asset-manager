@@ -1514,7 +1514,7 @@ model CreditCard {
   @@index([accountId])
 }
 
-/// ETCマイレージサービスで見た還元の残高（円分）。その日時点の値として手入力する
+/// ETCマイレージの還元の残高（円分）。その日時点の値として手入力するか、MEから取り込む（#2230）
 model LedgerMileageSnapshot {
   id        Int           @id @default(autoincrement())
   userId    String
@@ -1523,6 +1523,10 @@ model LedgerMileageSnapshot {
   date      String        @db.VarChar(10)
   /// その日の還元の残高（円分。0以上）
   amount    Int
+  /// その日のマイレージのポイント数（pt）。MEから取り込んだ行だけが持つ
+  points    Int?
+  /// `manual`（手入力）か `mf`（MEから取り込み）。同じ日は手入力を優先する
+  source    String        @default("manual") @db.VarChar(16)
   createdAt DateTime      @default(now())
   updatedAt DateTime      @updatedAt
   user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
