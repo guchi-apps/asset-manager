@@ -7,7 +7,7 @@
  */
 import { prisma } from "@/lib/prisma"
 import { loadExternalBalances } from "@/lib/ledger-external-balance-service"
-import { accountPointKey, DEFAULT_ZAIM_POINT_COLOR, movePointOrder, resolvePointUnit, uniquePointAccountName, zaimPointKey } from "@/lib/ledger-points"
+import { accountPointKey, DEFAULT_ZAIM_POINT_COLOR, mileagePointsKey, movePointOrder, resolvePointUnit, uniquePointAccountName, zaimPointKey } from "@/lib/ledger-points"
 import { NO_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 
@@ -87,7 +87,7 @@ export async function migrateZaimPoints(userId: string, items: readonly PointMig
         const shown = accounts.filter((a) => !a.hidden)
         const currentItems = [
             ...points.map((p) => zaimPointKey(p.name)),
-            ...shown.filter((a) => a.mileageEnabled).map((a) => accountPointKey(a.id)),
+            ...shown.filter((a) => a.mileageEnabled).flatMap((a) => [accountPointKey(a.id), mileagePointsKey(a.id)]),
             ...shown.filter((a) => a.kind === "POINT").map((a) => accountPointKey(a.id)),
         ]
         const next = movePointOrder(currentItems, orderRows.map((r) => r.itemKey), moved)

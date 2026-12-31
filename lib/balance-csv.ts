@@ -20,7 +20,15 @@ const HEADER_PATTERNS = {
 } as const
 
 /** 入出金の言葉を含んでいても、金額ではない列の見出し（残高・日付・区分・内容・相手先など） */
-const NOT_AMOUNT_HEADER = /残高|日|区分|内容|摘要|明細|先|番号|ID/i
+const NOT_AMOUNT_HEADER = /残高|日|区分|内容|摘要|先|番号|ID/i
+
+/** 金額の列だと見出しで分かる言葉。「入出金明細金額」のように「明細」を含んでいても金額の列にする */
+const AMOUNT_HEADER = /金額|額|円/
+
+/** 「明細」を含む見出しは、金額だと分かるものだけを金額の列の候補にする */
+function isAmountCandidate(header: string): boolean {
+    return !NOT_AMOUNT_HEADER.test(header) && (!header.includes("明細") || AMOUNT_HEADER.test(header))
+}
 
 /** 摘要から、明細の行が何の動きかを推定する。当てはまらなければ入出金の向きだけで収入か支出 */
 export function statementNature(description: string, change: number): StatementNature {
@@ -54,7 +62,7 @@ function yenCell(row: readonly string[], index: number): number | null {
  * - 出金か入金の片方の列だけ: その列の向き（出金はマイナス）
  */
 function changeReader(header: readonly string[]): (cells: readonly string[]) => number | null {
-    const find = (matches: (c: string) => boolean) => header.findIndex((c) => !NOT_AMOUNT_HEADER.test(c) && matches(c))
+    const find = (matches: (c: string) => boolean) => header.findIndex((c) => isAmountCandidate(c) && matches(c))
     const { out: outPattern, in: inPattern, signed: signedPattern } = HEADER_PATTERNS
     const out = find((c) => !signedPattern.test(c) && outPattern.test(c))
     const received = find((c) => !signedPattern.test(c) && inPattern.test(c))
@@ -91,7 +99,7 @@ export function readBalanceCsv(bytes: Uint8Array): BalanceCsvResult {
     const column = {
         date: find(HEADER_PATTERNS.date),
         balance: find(HEADER_PATTERNS.balance),
-        description: header.findIndex((c) => HEADER_PATTERNS.description.test(c) && !HEADER_PATTERNS.date.test(c)),
+        description: header.findIndex((c) => HEADER_PATTERNS.description.test(c) && !HEADER_PATTERNS.date.test(c) && !AMOUNT_HEADER.test(c)),
     }
     const readChange = changeReader(header)
     const entries: ReadStatementRow[] = []

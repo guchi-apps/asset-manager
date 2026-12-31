@@ -536,7 +536,7 @@ export async function deleteRewardSnapshotAction(id: number): Promise<LedgerActi
     })
 }
 
-/** ETCマイレージサービスで見た還元の残高（円分）を記録する */
+/** ETCマイレージサービスで見た還元額（円分）を記録する */
 export async function saveMileageSnapshotAction(accountId: number, input: { date: string; amount: string }): Promise<LedgerActionResult> {
     return run("saveMileageSnapshot", async (userId) => {
         const value = unwrap(parseMileageSnapshotInput(input, getCalendarDayKey(new Date())))

@@ -5,12 +5,12 @@ import { hasZaimValuationTargets, loadUsesZaimForLedger } from "@/lib/zaim-usage
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { prisma } from "@/lib/prisma"
 import { fetchZaimSnapshotFromAide, ZaimAideError, type ZaimSnapshot } from "@/lib/zaim-aide"
-import { accountHoldingName, holdingRowName, resolveEntriesForSource, type ValuationSourceKey } from "@/lib/zaim-match"
-import { buildTestRows, listSourceOptions } from "@/lib/valuation-test-view"
+import { resolveEntriesForSource, type ValuationSourceKey } from "@/lib/zaim-match"
+import { buildTestRows } from "@/lib/valuation-test-view"
 import { pickMfBalanceSources, withoutPointMappings, type MfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
 import { describeMoneyForwardHealth, fetchMoneyForwardSnapshotFromAide } from "@/lib/moneyforward-aide"
 import { hasMoneyForwardTargets } from "@/lib/zaim-sync"
-import { describeZaimFreshness, isStaleForDay, type ZaimFreshness } from "@/lib/zaim-freshness"
+import { describeZaimFreshness, type ZaimFreshness } from "@/lib/zaim-freshness"
 import {
     getDataFetchRunDetail,
     getDataFetchRunHistory,
@@ -36,9 +36,9 @@ import type { MappingOverview } from "@/lib/ledger-sources/mapping-service"
 import { baseAccountName, dropCoveredBaseRows, MF_PROVIDER, pickBalanceOnlyAccountNames, ZAIM_PROVIDER, markFollowingRows, hasAccountDetail, looseAccountKey } from "@/lib/ledger-sources/mapping"
 import { earliestMfSwitchDate } from "@/lib/ledger-sources/routing"
 import { loadMfAccountNames, type MfAccountNames } from "@/lib/ledger-sources/import-source-service"
-import { aliasField, itemKey } from "@/lib/source-mapping"
+import { aliasField } from "@/lib/source-mapping"
 import { splitAliases } from "@/lib/zaim-match"
-import { buildSourceMappingItems, type SourceMappingItem } from "@/lib/data-fetch-mapping-view"
+import { buildSourceMappingItems, buildSourceOptions, type SourceMappingItem } from "@/lib/data-fetch-mapping-view"
 import type { LedgerSyncStatusView } from "@/lib/ledger-sources/review-service"
 
 /**
@@ -226,23 +226,8 @@ export async function getDataFetchPageData(includeSourceMappings = false): Promi
             const options = (["ZAIM", "MONEYFORWARD"] as const).flatMap((source) => {
                 const fetched = source === "ZAIM" ? zaimSnapshot : snapshot
                 if (!fetched) return []
-                const timestamps = new Map(fetched.balances.map((balance) => [balance.name, balance.lastUpdatedAt]))
-                for (const holding of fetched.holdings) {
-                    timestamps.set(holdingRowName(holding), holding.lastUpdatedAt)
-                    const name = accountHoldingName(holding)
-                    const previous = timestamps.get(name) ?? null
-                    timestamps.set(name, !previous || (holding.lastUpdatedAt && holding.lastUpdatedAt < previous) ? holding.lastUpdatedAt : previous)
-                }
-                const configured = new Set(summary.targets.flatMap((asset) => splitAliases(asset[aliasField(source)]).map((name) => itemKey(source, name))))
-                const indexed = fetched.holdings.filter((holding) => holding.occurrenceCount === 1 && configured.has(itemKey(source, holdingRowName(holding))))
-                    .map((holding) => ({ name: holdingRowName(holding), holdingName: holding.name }))
-                return [...listSourceOptions(fetched), ...indexed].map((option) => {
-                    const updated = timestamps.get(option.name) ?? null
-                    return {
-                        source, name: option.name, holding: option.holdingName !== undefined, updated,
-                        stale: isStaleForDay(updated, day),
-                    }
-                })
+                const aliases = summary.targets.flatMap((asset) => splitAliases(asset[aliasField(source)]))
+                return buildSourceOptions(source, fetched, aliases, day)
             })
             sourceMappings = buildSourceMappingItems(ledger?.mapping.accounts ?? [], options, summary.targets, summary.matches, day, latestRuns, balanceRecords)
         }
