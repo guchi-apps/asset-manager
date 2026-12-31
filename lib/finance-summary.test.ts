@@ -81,7 +81,7 @@ test("口座: ポイント口座は円の口座と合計に入れず、付与済
     const result = buildAccountsSummary(rows)
     assert.deepEqual(result.accounts.map((a) => a.id), [1])
     assert.deepEqual(result.byPurpose, [{ purpose: "LIVING", label: "生活資金", count: 1, totalJpy: 1_000 }])
-    assert.deepEqual(result.pointAccounts, [{ id: 2, name: "ポイントA", groupName: null, points: 345 }])
+    assert.deepEqual(result.pointAccounts, [{ id: 2, name: "ポイントA", groupName: null, points: 345, unit: "point" }])
     assert.deepEqual(buildAccountsSummary(rows, "LIVING").pointAccounts, [])
 })
 

@@ -65,7 +65,7 @@ import { planSplitAttach, resolveReceiptSplit, splitTargetKind, type ReceiptSpli
 import { buildSplitMark, buildSplitRestore, isUntouchedSplit, pickRestoreRecord, planSplitRestore, readSplitRestore } from "@/lib/receipt-split-restore"
 import { indexVerdicts, judgeStoreMatch, storeAgreement, storeKey, type StorePairVerdict } from "@/lib/card-store-match"
 import { candidateReviewOf, summarizeCandidateCategory, toCandidateLines, type CandidateLine, type CandidateReview } from "@/lib/ledger-candidate-detail"
-import { loadRemovedPointBaseAdjustments, loadZaimLinkedAccountIds, movePointEarnings,savePointEarnings } from "@/lib/ledger-point-service"
+import { loadRemovedPointBaseAdjustments, loadFeedSyncedAccountIds, movePointEarnings,savePointEarnings } from "@/lib/ledger-point-service"
 import type { ParsedPointEarning } from "@/lib/ledger-input"
 import { clearRefundLinks, moveRefundLinks } from "@/lib/ledger-refund-service"
 import { autoLinkSubscriptionForEntry } from "@/lib/ledger-subscription-service"
@@ -931,7 +931,7 @@ export async function loadReceiptLedgerAccounts(userId: string) {
 
 /** 登録の画面に出す、選べる口座と、今付いている取引 */
 export async function loadReceiptLedgerState(userId: string, receiptId: number) {
-    const [accounts, pointRows, zaimLinked, receipt] = await Promise.all([
+    const [accounts, pointRows, feedSynced, receipt] = await Promise.all([
         loadReceiptLedgerAccounts(userId),
         // 「ポイント還元」欄（#1933）。非表示でも自動計算の口座は出すので、支払い口座の一覧とは別に読む
         prisma.ledgerAccount.findMany({
@@ -939,7 +939,7 @@ export async function loadReceiptLedgerState(userId: string, receiptId: number) 
             orderBy: [{ order: "asc" }, { id: "asc" }],
             select: { id: true, name: true, kind: true, hidden: true, pointSourceAccountId: true, pointRateBp: true, pointBonusLagDays: true },
         }),
-        loadZaimLinkedAccountIds(userId),
+        loadFeedSyncedAccountIds(userId),
         prisma.receiptImport.findFirst({
             where: { id: receiptId, userId },
             select: { ledgerEntryId: true, ledgerAccountId: true },
@@ -951,8 +951,8 @@ export async function loadReceiptLedgerState(userId: string, receiptId: number) 
               select: { id: true, date: true, amount: true, status: true, origin: true, fromAccountId: true },
           })
         : null
-    // Zaimと対応付けた口座も選べる（#1971）。入れたポイントは残高に足さないので、画面で断り書きを出す
-    const pointAccounts = pointRows.map((a) => ({ ...a, zaimLinked: zaimLinked.has(a.id) }))
+    // 明細が同期で入る口座も選べる（#1971）。入れたポイントは残高に足さないので、画面で断り書きを出す
+    const pointAccounts = pointRows.map((a) => ({ ...a, feedSynced: feedSynced.has(a.id) }))
     return { accounts, pointAccounts, entry, ledgerAccountId: receipt?.ledgerAccountId ?? null }
 }
 

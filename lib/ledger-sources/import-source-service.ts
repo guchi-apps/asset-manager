@@ -1,5 +1,6 @@
 /** 口座ごとの明細・残高の取得元と切り替え日の保存、ME側の口座名の候補（Issue #2130） */
 import { prisma } from "@/lib/prisma"
+import { keepPointBaseOnUnsync } from "@/lib/ledger-point-service"
 import { confirmPendingEntries } from "@/lib/ledger-pending-confirm"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
 import { baseAccountName, isSourceChoice, MF_PROVIDER, NO_PROVIDER, normalizeExternalName } from "@/lib/ledger-sources/mapping"
@@ -20,10 +21,11 @@ export async function setAccountImportSource(userId: string, accountId: number, 
     // 明細を取らない口座は明細が届かない（反映待ちにしない）。取り始める口座は届く口座に戻す（#2193）
     const feed = provider === NO_PROVIDER ? { hasStatementFeed: false } : current.importProvider === NO_PROVIDER ? { hasStatementFeed: true } : {}
     await prisma.$transaction(async (tx) => {
-        await tx.ledgerAccount.updateMany({
+        const save = () => tx.ledgerAccount.updateMany({
             where: { id: accountId, userId },
             data: { importProvider: mf ? MF_PROVIDER : provider === NO_PROVIDER ? NO_PROVIDER : null, importSwitchDate: mf ? switchDate : null, ...feed },
         })
+        await keepPointBaseOnUnsync(tx, userId, accountId, save)
         if (provider === NO_PROVIDER && current.importProvider !== NO_PROVIDER) await confirmPendingEntries(tx, userId, accountId)
     })
     // 取り込む明細が変わるので、次の定期実行が304で見送らないようにする
@@ -42,6 +44,8 @@ export interface MfAccountNames {
     counts: Map<string, number>
     /** 残高の内訳の行（`金融機関／名称`）と残高（#2140） */
     balanceRows: Map<string, number>
+    /** ポイント・マイルの行（`金融機関／名称`）と数量（#2195） */
+    pointRows: Map<string, number>
     /** 連携先の名前と、MEが金融機関から最後に取得した時刻（#2155） */
     updatedAt: Map<string, string | null>
     /** 金融機関ごとの合計と内訳の残高（預金と負債は別。#2171）。残高を読めなければ null */
@@ -55,6 +59,7 @@ export interface MfAccountNames {
 export async function loadMfAccountNames(): Promise<MfAccountNames> {
     const names = new Map<string, number>()
     const balanceRows = new Map<string, number>()
+    const pointRows = new Map<string, number>()
     let updatedAt = new Map<string, string | null>()
     let institutions: MfInstitutionBalances | null = null
     const [transactions, summary] = await Promise.allSettled([requestAideJson(AIDE_MF_TRANSACTIONS_PATH), requestAideJson(MONEYFORWARD_SUMMARY_PATH)])
@@ -82,7 +87,8 @@ export async function loadMfAccountNames(): Promise<MfAccountNames> {
         institutions = parsed
         // 行が1つだけの金融機関も出す。明細の内訳と残高の名称が違うカードは、この行を対応付ける（#2146）
         for (const row of [...parsed.depositRows, ...parsed.liabilityRows]) balanceRows.set(row.name, row.amount)
+        for (const row of parsed.pointRows) pointRows.set(row.name, row.amount)
     }
     if (transactions.status === "rejected" && summary.status === "rejected") throw transactions.reason
-    return { counts: names, balanceRows, updatedAt, institutions }
+    return { counts: names, balanceRows, pointRows, updatedAt, institutions }
 }

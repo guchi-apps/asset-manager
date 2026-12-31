@@ -39,6 +39,8 @@ export interface FinanceAccountInput {
     holdings: AccountHoldings | null
     /** 自動計算で付与済みになったポイント。ポイント口座だけが持つ（`loadPointAccruals`） */
     pointAccrual: { granted: number } | null
+    /** ポイントの単位。null は pt */
+    pointUnit?: string | null
 }
 
 export interface FinanceAccount {
@@ -62,6 +64,8 @@ export interface FinancePointAccount {
     groupName: string | null
     /** ポイント残高（pt）。円ではないので、金額の合計には足さない */
     points: number
+    /** 数量の単位（#2195） */
+    unit: "point" | "mile"
 }
 
 export interface FinanceAccountsSummary {
@@ -98,7 +102,7 @@ export function buildAccountsSummary(rows: readonly FinanceAccountInput[], filte
         .filter((a) => !filter || a.purpose === filter)
     const pointAccounts = filter
         ? []
-        : point.map((r) => ({ id: r.id, name: r.shortName ?? r.name, groupName: r.groupName, points: pointBalanceOf(r) }))
+        : point.map((r) => ({ id: r.id, name: r.shortName ?? r.name, groupName: r.groupName, points: pointBalanceOf(r), unit: r.pointUnit === "mile" ? ("mile" as const) : ("point" as const) }))
 
     const byPurpose = new Map<AccountPurpose, { count: number; totalJpy: number }>()
     for (const a of accounts) {

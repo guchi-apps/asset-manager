@@ -12,6 +12,7 @@ import { revalidateUserDashboard } from "@/lib/dashboard-cache"
 
 import { getCurrentUser, getCurrentUserId } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
+import { migrateZaimPoints } from "@/lib/ledger-point-migration"
 import { isLockConflictError, LOCK_CONFLICT_MESSAGE } from "@/lib/db-lock-conflict"
 import { mergePlaceRows, type PlaceSuggestion } from "@/lib/ledger-place-suggestions"
 import { prisma } from "@/lib/prisma"
@@ -786,6 +787,19 @@ export async function reorderLedgerCategoriesAction(
 /** 「ポイント」区画の並びを保存する（Zaim由来のポイントも含む。#1579） */
 export async function saveLedgerPointOrderAction(itemKeys: string[]): Promise<LedgerActionResult> {
     return run("saveLedgerPointOrder", (userId) => saveLedgerPointOrder(userId, Array.isArray(itemKeys) ? itemKeys.map(String) : []))
+}
+
+/** Zaimのポイント・マイルを家計簿のポイントの口座へ移す（#2195）。Zaimのポイントを見せる経路と同じく管理者のみ */
+export async function migrateZaimPointsAction(items: { name: string; accountId: number | null }[]): Promise<LedgerActionResult> {
+    const user = await getCurrentUser()
+    if (!user || !isZaimAllowedEmail(user.email)) return { success: false, error: "Zaimのポイントは管理者のアカウントでのみ移せます" }
+    const parsed = (Array.isArray(items) ? items : []).map((i) => ({
+        name: String(i?.name ?? ""),
+        accountId: i?.accountId == null ? null : Number(i.accountId),
+    }))
+    return run("migrateZaimPoints", async (userId) => {
+        await migrateZaimPoints(userId, parsed)
+    })
 }
 
 /** Zaim由来のポイントの表示名・色・非表示を保存する（#1603）。Zaimのポイントを見せる経路と同じく管理者のみ */

@@ -5,7 +5,8 @@
 
 /** 取り込み元から取得した残高1つ。MEは預金と負債を分けて持つ（同じ金融機関名が両方に出るため） */
 export interface RowBalance {
-    kind: "any" | "deposit" | "liability"
+    /** `point` はポイント・マイルの数量（円ではない。#2195） */
+    kind: "any" | "deposit" | "liability" | "point"
     amount: number
 }
 
@@ -47,6 +48,7 @@ export function matchingAccountIds(balances: readonly RowBalance[], accounts: re
         const debt = isDebtAccount(account)
         const hit = balances.some((b) => {
             if (b.amount === 0) return false
+            if (b.kind === "point") return account.kind === "POINT" && b.amount === account.balance
             if (b.kind === "any") return b.amount === account.balance
             // MEの負債は符号を持たない形で届いても比べられるようにする
             if (b.kind === "liability") return debt && account.balance <= 0 && Math.abs(b.amount) === -account.balance
