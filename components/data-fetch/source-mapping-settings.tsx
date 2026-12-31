@@ -2,10 +2,15 @@
 
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
+import { ChevronDown } from "lucide-react"
 import { toast } from "sonner"
 import { saveSourceMapping } from "@/app/actions/source-mapping"
 import type { DataFetchPageData } from "@/app/actions/data-fetch"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { formatSignedYen, formatYen } from "@/components/ledger/format"
+import { formatLedgerPointBalance } from "@/lib/ledger-points"
+import { cn } from "@/lib/utils"
 import type { SourceMappingItem } from "@/lib/data-fetch-mapping-view"
 import { prefersBalanceRecord } from "@/lib/ledger-external-balance"
 import { guessAccount } from "@/lib/ledger-sources/mapping"
@@ -28,13 +33,8 @@ function describe(item: SourceMappingItem, accounts: LedgerAccountView[], day: s
     const conflict = item.assets.length > 1 || (item.assets.length > 0 && (!!account || unused))
     const provider = ledgerProvider(item.source)
     const details = !!(item.account?.entryCount || item.account?.sourceCount)
-    const balance = !!(item.account?.balances?.length || item.account?.balanceOnly || (item.option && !item.option.holding))
+    const balance = !!(item.account?.balances?.length || item.account?.balanceOnly || (item.option && item.option.amountKind !== "valuation"))
     const updated = item.option?.updated ?? item.account?.sourceUpdatedAt?.at ?? null
-    const outputs = [
-        details ? "明細" : null,
-        balance ? "残高" : null,
-        item.option?.holding ? "評価額" : null,
-    ].filter(Boolean).join("・")
     const stale = item.option?.stale || (item.account?.sourceUpdatedAt?.days ?? 0) >= 3
 
     const held: string[] = []
@@ -59,7 +59,36 @@ function describe(item: SourceMappingItem, accounts: LedgerAccountView[], day: s
         ...item.assets.map((asset) => `投資資産 · ${asset.name}`),
         ...(unused ? [mapping?.target === "INFO_SOURCE" ? "情報源 · 家計簿の取引にしない" : "使わない"] : []),
     ]
-    return { account, unused, conflict, destinations, held, outputs, stale, updated }
+    return { account, unused, conflict, destinations, held, stale, updated }
+}
+
+const balanceLabels = { deposit: "残高（預金）", liability: "残高（負債）", any: "残高", point: "残高" }
+
+/** 取得元から受け取っている数値（#2239）。口座の残高がある項目は、一覧の金額を重ねて出さない */
+function values(item: SourceMappingItem, pointUnit: string | null) {
+    const rows: { label: string; value: string }[] = []
+    const { account, option } = item
+    if (account?.balances?.length) {
+        for (const balance of account.balances) {
+            rows.push({
+                label: balanceLabels[balance.kind],
+                value: balance.kind === "point" ? formatLedgerPointBalance(balance.amount, pointUnit) : formatYen(balance.amount),
+            })
+        }
+    } else if (option) {
+        const label = option.amountKind === "balance" ? "残高" : option.amountKind === "mixed" ? "合計（預金・評価額）"
+            : option.crossAccount ? "評価額（全口座の合計）" : "評価額"
+        rows.push({ label, value: formatYen(option.amount) })
+        if (option.profit !== undefined) rows.push({ label: "評価損益", value: formatSignedYen(option.profit) })
+    } else if (account?.balanceOnly && account.balanceAmount !== null) {
+        rows.push({ label: "残高", value: formatYen(account.balanceAmount) })
+    }
+    // 2つの件数は母数が違う（直近の取得分と、取り込み済みの累計）ので別々に出す
+    if (account && (account.entryCount > 0 || (account.sourceCount ?? 0) > 0)) {
+        if (account.sourceCount !== undefined) rows.push({ label: "取得元の明細（直近の取得分）", value: `${account.sourceCount.toLocaleString("ja-JP")}件` })
+        rows.push({ label: "取り込み済み（累計）", value: `${account.entryCount.toLocaleString("ja-JP")}件` })
+    }
+    return rows
 }
 
 export function SourceMappingSettings({ data }: { data: DataFetchPageData }) {
@@ -68,6 +97,7 @@ export function SourceMappingSettings({ data }: { data: DataFetchPageData }) {
     const [filter, setFilter] = useState("all")
     const [editing, setEditing] = useState<string | null>(null)
     const [assetSettings, setAssetSettings] = useState(false)
+    const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set())
     const accounts = data.ledger?.accounts ?? []
     const day = getCalendarDayKey(new Date())
     const groups = new Map<string, SourceMappingItem[]>()
@@ -104,22 +134,60 @@ export function SourceMappingSettings({ data }: { data: DataFetchPageData }) {
                 </label>
             </div>
             {groups.size === 0 && <p className="py-4 text-sm text-muted-foreground">該当する取得項目はありません。</p>}
-            {[...groups].map(([key, items]) => (
-                <section key={key} className="overflow-hidden rounded-xl border bg-card">
-                    <h2 className="bg-muted px-4 py-2 text-sm font-semibold wrap-anywhere">
-                        {sourceLabels[items[0].source]}{items[0].source === "MONEYFORWARD" && ` · ${items[0].group}`}
-                    </h2>
-                    <div className="divide-y">
-                        {items.map((item) => {
-                            const view = describe(item, accounts, day)
-                            return (
+            {[...groups].map(([key, items]) => {
+                const views = items.map((item) => describe(item, accounts, day))
+                const needsReview = items.some((item, index) => views[index].conflict || views[index].stale || item.assets.some((asset) => asset.reason))
+                const unassigned = views.some((view) => view.destinations.length === 0)
+                const counted = items.some((item) => (item.account?.entryCount ?? 0) > 0 || (item.account?.sourceCount ?? 0) > 0)
+                const entries = items.reduce((sum, item) => sum + (item.account?.entryCount ?? 0), 0)
+                const open = openGroups.has(key)
+                return (
+                    <Collapsible key={key} open={open} className="overflow-hidden rounded-xl border bg-card" onOpenChange={(next) => {
+                        setOpenGroups((current) => {
+                            const opened = new Set(current)
+                            if (next) opened.add(key)
+                            else opened.delete(key)
+                            return opened
+                        })
+                        // 閉じると中の編集欄も消えるので、編集中の状態も解く
+                        if (!next && items.some((item) => item.key === editing)) setEditing(null)
+                    }}>
+                        <h2>
+                            <CollapsibleTrigger className="flex w-full items-center gap-2 px-4 py-3 text-left">
+                                <span className="min-w-0 flex-1 wrap-anywhere">
+                                    <span className="block text-sm font-semibold">{sourceLabels[items[0].source]} · {items[0].group}</span>
+                                    <span className="block text-xs text-muted-foreground">
+                                        {items.length}項目{counted && ` · 取り込み済み 累計${entries.toLocaleString("ja-JP")}件`}
+                                    </span>
+                                </span>
+                                {needsReview && <span className="shrink-0 rounded-full border border-amber-600 px-2 text-xs text-amber-700 dark:text-amber-400">要確認</span>}
+                                {unassigned && <span className="shrink-0 rounded-full border px-2 text-xs text-muted-foreground">未設定</span>}
+                                <ChevronDown className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden />
+                            </CollapsibleTrigger>
+                        </h2>
+                        <CollapsibleContent className="divide-y border-t">
+                            {items.map((item, index) => {
+                                const view = views[index]
+                                const amounts = values(item, view.account?.pointUnit ?? null)
+                                return (
                                 <div key={item.key} className="p-4">
                                     <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
                                         <div className="min-w-0 space-y-1 wrap-anywhere">
                                             <p className="text-xs font-medium text-muted-foreground">取れているもの</p>
                                             <p className="text-sm font-semibold">{item.name}</p>
                                             {item.aliasName && item.aliasName !== item.name && <p className="text-xs">{item.aliasName}</p>}
-                                            <p className="text-sm">{view.outputs || (data.source || data.moneyForward ? "取得を確認できません" : "取得状況が不明")}</p>
+                                            {amounts.length > 0 ? (
+                                                <dl className="space-y-1 rounded-lg bg-muted px-3 py-2">
+                                                    {amounts.map((row) => (
+                                                        <div key={row.label} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                                                            <dt className="text-xs text-muted-foreground">{row.label}</dt>
+                                                            <dd className="ml-auto text-base font-semibold tabular-nums">{row.value}</dd>
+                                                        </div>
+                                                    ))}
+                                                </dl>
+                                            ) : (
+                                                <p className="text-sm">{data.source || data.moneyForward ? "取得を確認できません" : "取得状況が不明"}</p>
+                                            )}
                                             <p className="text-xs text-muted-foreground">
                                                 {view.updated ? `最終更新 ${getCalendarDayKey(new Date(view.updated))}` : "最終更新日不明"}
                                                 {view.stale && " · 更新が必要"}
@@ -151,11 +219,12 @@ export function SourceMappingSettings({ data }: { data: DataFetchPageData }) {
                                         <AccountMappingControls account={view.account} row={item.account} accounts={accounts} onChanged={() => router.refresh()} />
                                     )}
                                 </div>
-                            )
-                        })}
-                    </div>
-                </section>
-            ))}
+                                )
+                            })}
+                        </CollapsibleContent>
+                    </Collapsible>
+                )
+            })}
             {data.canUseZaim && (
                 <section className="rounded-xl border p-3">
                     <Button variant="ghost" disabled={editing !== null} aria-expanded={assetSettings} onClick={() => setAssetSettings(!assetSettings)}>

@@ -123,7 +123,7 @@ export function parseMoneyForwardSummary(payload: unknown): MoneyForwardSnapshot
     }
 
     const deposits = mergeSameName(toRows(summary.balances))
-    const rows = [...deposits, ...toRows(summary.holdings)]
+    const rows = [...deposits.map((row) => ({ ...row, cash: true })), ...toRows(summary.holdings)]
 
     return {
         snapshot: {
