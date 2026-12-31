@@ -3,6 +3,7 @@
  *
  * AIDEのキャッシュ（`/api/money/summary`）を読むだけで、Zaimへは取りに行かない・書き込まない。
  * 画面を開いたあとに別に呼ぶので、AIDEが遅くても家計簿の表示は待たせない。
+ * 読めた残高は保存し、読めなかった口座には最後に保存した残高を `saved` で返す（#2194）。
  */
 import { prisma } from "@/lib/prisma"
 import { describeZaimAideError, fetchZaimSnapshotFromAide, ZaimAideError, type ZaimPoint } from "@/lib/zaim-aide"
@@ -11,7 +12,7 @@ import { fetchMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-s
 import { isMfAccountAt } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { loadUsesZaimForLedger } from "@/lib/zaim-usage"
-import { matchExternalBalances, type ExternalBalance } from "@/lib/ledger-external-balance"
+import { matchExternalBalances, pickSavedBalances, type ExternalBalance, type SavedExternalBalance } from "@/lib/ledger-external-balance"
 import { fillMissingPoints, pointsToRecord, type PointSettingView } from "@/lib/ledger-points"
 
 /** MEの読み取りの状態（#2159）。`warning` は停止・遅れ・失敗の理由で、問題が無ければ null */
@@ -29,6 +30,8 @@ export interface ExternalBalancesView {
     /** MEの残高を使う口座が無ければ null */
     mf: MfReadStatus | null
     balances: ExternalBalance[]
+    /** 今回読めなかった口座の、最後に保存した残高（#2194）。`balances` と違い、口座の残高としては扱わない */
+    saved: SavedExternalBalance[]
     /** Zaimのポイント・マイル（#1533）。`includePoints` を付けなければ常に空 */
     points: ZaimPoint[]
     /** Zaim由来のポイントごとの設定（表示名・色・非表示。キーは `zaim:<ポイント名>`。#1603） */
@@ -51,11 +54,66 @@ export async function loadExternalBalances(userId: string, options: { includePoi
             select: { provider: true, externalName: true, accountId: true, retired: true },
         }),
     ])
+    const view = await readExternalBalances(userId, accounts, mappings, options.includePoints === true)
+    await saveFetchedBalances(userId, view)
+    return { ...view, saved: await loadSavedBalances(userId, accounts, view.balances) }
+}
+
+/** 保存に失敗しても、読めた残高は画面に出す */
+async function saveFetchedBalances(userId: string, view: Omit<ExternalBalancesView, "saved">): Promise<void> {
+    for (const balance of view.balances) {
+        const provider = balance.provider ?? ZAIM_PROVIDER
+        const fetchedAt = (provider === MF_PROVIDER ? view.mf?.fetchedAt : view.fetchedAt) ?? null
+        const data = {
+            userId,
+            provider,
+            sourceName: balance.zaimName,
+            amount: Math.round(balance.amount),
+            sourceUpdatedAt: parseTime(balance.lastUpdatedAt),
+            fetchedAt: parseTime(fetchedAt) ?? new Date(),
+        }
+        try {
+            await prisma.ledgerFetchedBalance.upsert({
+                where: { accountId: balance.accountId },
+                create: { accountId: balance.accountId, ...data },
+                update: data,
+            })
+        } catch (error) {
+            console.error("[ledger] 取得した残高を保存できませんでした", error)
+        }
+    }
+}
+
+function parseTime(value: string | null): Date | null {
+    if (!value) return null
+    const time = new Date(value)
+    return Number.isNaN(time.getTime()) ? null : time
+}
+
+async function loadSavedBalances(
+    userId: string,
+    accounts: readonly { id: number; hasStatementFeed: boolean }[],
+    live: readonly ExternalBalance[]
+): Promise<SavedExternalBalance[]> {
+    try {
+        const rows = await prisma.ledgerFetchedBalance.findMany({ where: { userId } })
+        return pickSavedBalances(accounts, live, rows)
+    } catch (error) {
+        console.error("[ledger] 保存した残高を読めませんでした", error)
+        return []
+    }
+}
+
+async function readExternalBalances(
+    userId: string,
+    accounts: { id: number; name: string; hasStatementFeed: boolean; kind: string; purpose: string | null; importProvider: string | null; importSwitchDate: string | null }[],
+    mappings: { provider: string; externalName: string; accountId: number | null; retired: boolean }[],
+    includePoints: boolean
+): Promise<Omit<ExternalBalancesView, "saved">> {
     // MEへ切り替え済みの口座はMEの残高を使う（#2130）
     const today = getCalendarDayKey(new Date())
     const zaimAccounts = accounts.filter((a) => !isMfAccountAt(a, today))
     const mfAccounts = accounts.filter((a) => isMfAccountAt(a, today))
-    const includePoints = options.includePoints === true
     if (!includePoints && !accounts.some((a) => a.hasStatementFeed)) return { fetchedAt: null, zaimError: null, mf: null, balances: [], points: [], pointSettings: {} }
 
     // Zaimを読めなくてもMEの残高か理由を出せるよう、別々に読む（#2159。`loadMfBalances` は例外を投げない）

@@ -3,7 +3,7 @@
 import * as React from "react"
 
 import { getExternalBalancesAction } from "@/app/actions/ledger"
-import { unreadExternalSources, type ExternalBalance } from "@/lib/ledger-external-balance"
+import { unreadExternalSources, type ExternalBalance, type SavedExternalBalance } from "@/lib/ledger-external-balance"
 import type { MfReadStatus } from "@/lib/ledger-external-balance-service"
 import { MF_PROVIDER } from "@/lib/ledger-sources/mapping"
 import type { PointSettingView } from "@/lib/ledger-points"
@@ -15,6 +15,7 @@ import type { ZaimPoint } from "@/lib/zaim-aide"
  */
 export function useExternalBalances(accountKey: string, enabled = true) {
     const [balances, setBalances] = React.useState<Map<number, ExternalBalance>>(new Map())
+    const [saved, setSaved] = React.useState<Map<number, SavedExternalBalance>>(new Map())
     const [fetchedAt, setFetchedAt] = React.useState<string | null>(null)
     const [mf, setMf] = React.useState<MfReadStatus | null>(null)
     const [points, setPoints] = React.useState<ZaimPoint[]>([])
@@ -44,6 +45,7 @@ export function useExternalBalances(accountKey: string, enabled = true) {
                 }
                 const next = result.data.balances.map((b) => [b.accountId, b] as const)
                 setMf(result.data.mf)
+                setSaved(new Map(result.data.saved.map((b) => [b.accountId, b])))
                 if (result.data.zaimError !== null) {
                     // Zaimだけ読めなかったときは、読み込み済みのZaimの残高・ポイントを残す（#2159）
                     setError(result.data.zaimError)
@@ -67,5 +69,5 @@ export function useExternalBalances(accountKey: string, enabled = true) {
     }, [accountKey, enabled, reloadKey])
     const reload = React.useCallback(() => setReloadKey((k) => k + 1), [])
     const unread = unreadExternalSources({ error, zaimOnly, mf })
-    return { balances, fetchedAt, mf, points, pointSettings, reload, error, unread, loading: enabled && !settled }
+    return { balances, saved, fetchedAt, mf, points, pointSettings, reload, error, unread, loading: enabled && !settled }
 }

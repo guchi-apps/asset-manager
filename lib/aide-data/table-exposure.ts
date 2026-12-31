@@ -71,6 +71,7 @@ export const TABLE_EXPOSURE: Record<string, TableExposure> = {
     LedgerCardWithdrawalConfirmation: { hidden: "カードの引き落としはAIDEの専用のAPIで扱う" },
     LedgerRewardSnapshot: { hidden: "カードの特典の利用額。資産の集計に含まれない" },
     LedgerBalanceRecord: { hidden: "口座の残高の記録。残高の計算の途中の値で、残高そのものは残高のAPIで返す" },
+    LedgerFetchedBalance: { hidden: "取得元から最後に取れた残高の控え。取得元を読めないときの画面表示だけに使い、残高そのものは残高のAPIで返す" },
     LedgerMileageSnapshot: { hidden: "ETCマイレージの還元残高。資産の集計に含まれない" },
     CreditCard: { hidden: "カード番号の一部を持つ。AIDEの専用のAPIで扱う" },
 

@@ -469,6 +469,8 @@ export function AccountSettings({
         // 残高の記録（#2077）から計算した残高を出しているか。Zaimの残高を出している間は、古い記録があっても出さない
         const recordedOn = !ext && canRecordBalance(account) ? account.latestRecord?.date : undefined
         const diff = ext ? ext.amount - account.balance : 0
+        // 取得元を読めなかった口座の、最後に取れた残高（#2194）。参考として並べるだけで、上の金額・合計には使わない
+        const last = external.balances.has(account.id) ? undefined : external.saved.get(account.id)
         const valuation = valuationOf(account)
         const balance = valuation.shown
         // 証券・投資の口座は「Zaimの残高に合わせる」の対象外なので、家計簿の計算との差も出さない（#970）
@@ -515,6 +517,18 @@ export function AccountSettings({
                 {ext && !valuation.investment && isExternalBalanceStale(ext.lastUpdatedAt, now) && (
                     <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
                         {externalSourceLabel(ext.provider)}の残高が古い{ext.lastUpdatedAt ? `（${formatFetchedAt(ext.lastUpdatedAt)}）` : ""}
+                    </span>
+                )}
+                {last && !valuation.investment && (
+                    <span className="text-xs text-muted-foreground">
+                        {externalSourceLabel(last.provider)}の前回の残高{" "}
+                        <span className="tabular-nums">{formatYen(last.amount)}</span>（{formatFetchedAt(last.asOf)} 時点）
+                        {!excluded && last.amount !== account.balance && (
+                            <>
+                                {" "}
+                                差 <span className="tabular-nums">{formatYen(last.amount - account.balance)}</span>
+                            </>
+                        )}
                     </span>
                 )}
                 {recordedOn && <span className="text-xs text-muted-foreground">{formatMonthDay(recordedOn)}に記録</span>}
