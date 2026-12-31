@@ -1445,10 +1445,12 @@ Zaimに残らない**。任意の`usage`に使用量を入れて送ると、品�
 | `lineKey` あり | 同じ `lineKey` がある | `duplicate` |
 | `lineKey` あり | 違う `lineKey` だけ | 別のレシートとして取り込む（同額の2件も `lineKey` が違えば2件） |
 | `lineKey` あり | `lineKey` の無い記録があり、金額が同じ | `duplicate` |
-| `lineKey` あり | `lineKey` の無い記録があり、金額が違う | 取り込む |
+| `lineKey` あり | `lineKey` の無い記録があり、金額が違う | 取り込むが、家計簿へは登録せず `pendingReview`（#2182） |
 
 - 金額は、どちらかが外貨建てなら `originalAmount`＋`originalCurrency`、そうでなければ `ReceiptImport.totalAmount` で比べる。
   片方にしか外貨の情報が無い・`receiptId` が null・金額が無いなど**比べられないときは `duplicate`**
+- 比べる `totalAmount` は画面で直せる今の値で、取り込み時点の金額は残していない。取り込み後に金額を直した明細の再送は
+  「金額が違う」になるため、`lineKey` の無い記録がある明細は自動で登録せず、人が二重でないかを確かめる（#2182）
 - `lineKey` の無い記録と同じ金額の明細が2件（`…:1`・`…:2`）あるときは、どちらも `duplicate`（どちらが取り込み済みか分からないため）
 - 削除済みのレシートを指す記録は、`lineKey` の有無によらず数えない（下記 #1440）
 - 同じ `lineKey` の取り込みが同時に来ても、一意制約で片方が `duplicate` になる。`lineKey` ありと無しが同時に来た場合は

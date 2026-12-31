@@ -12,6 +12,8 @@ import {
     registrationFailureReason,
     finishPaymentImport,
     judgeExistingImports,
+    holdForDuplicateCheck,
+    AMOUNT_DIFFERS_FROM_IMPORTED_REASON,
     type ExistingImport,
 } from "@/lib/payment-import"
 import { describeConversion, formatRate, needsYenConversion } from "@/lib/foreign-amount"
@@ -385,6 +387,20 @@ describe("1通のメールの複数明細（Issue #2178）", () => {
         const rows = [row(1, "", yen(590))]
         assert.equal(judge({ lineKey: "JPY:590:1" }, rows).duplicate?.receiptId, 10)
         assert.equal(judge({ lineKey: "JPY:980:1", amount: 980 }, rows).duplicate, null)
+    })
+
+    it("lineKey の無い記録と金額が違う明細は、自動で登録せず確認待ちにする（#2182）", () => {
+        const legacy = [row(1, "", yen(600))]
+        assert.equal(judge({ lineKey: "JPY:590:1" }, legacy).needsCheck, true)
+        assert.equal(judge({ lineKey: "JPY:590:2" }, [row(1, "JPY:590:1", yen(590))]).needsCheck, false)
+        assert.equal(judge({ lineKey: "k" }, [row(1, "", null)]).needsCheck, false)
+        const decision = { status: "imported" as const, ledgerCategoryId: 1, categoryName: "通信", genreName: null }
+        assert.equal(holdForDuplicateCheck(decision, false).status, "imported")
+        for (const status of ["imported", "confirmed"] as const) {
+            const held = holdForDuplicateCheck({ ...decision, status }, true)
+            assert.equal(held.status, "pendingReview")
+            assert.equal(held.reason, AMOUNT_DIFFERS_FROM_IMPORTED_REASON)
+        }
     })
 
     it("外貨建ては元の金額と通貨で比べる", () => {
