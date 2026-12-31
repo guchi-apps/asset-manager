@@ -677,10 +677,11 @@ export async function readBalanceCsvAction(formData: FormData): Promise<{ succes
         const userId = await getCurrentUserId()
         if (!userId) return { success: false, error: "ログインが必要です" }
         const { bytes, fileName } = await readCsvFile(formData)
-        const { rows, skipped } = readBalanceCsv(bytes)
+        const { rows, entries, skipped } = readBalanceCsv(bytes)
         const today = getCalendarDayKey(new Date())
         const usable = rows.filter((r) => r.date <= today)
-        return { success: true, data: { groups: [{ accountId: null, label: fileName, rows: usable }], skipped: skipped + rows.length - usable.length } }
+        const group = { accountId: null, label: fileName, rows: usable, entries: entries.filter((e) => e.date <= today) }
+        return { success: true, data: { groups: [group], skipped: skipped + rows.length - usable.length } }
     } catch (error) {
         console.error("[ledger:readBalanceCsv]", error)
         return { success: false, error: error instanceof Error ? error.message : "CSVを読めませんでした" }
