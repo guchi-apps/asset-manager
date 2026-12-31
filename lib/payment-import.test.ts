@@ -11,6 +11,8 @@ import {
     validatePaymentImportInput,
     registrationFailureReason,
     finishPaymentImport,
+    judgeExistingImports,
+    type ExistingImport,
 } from "@/lib/payment-import"
 import { describeConversion, formatRate, needsYenConversion } from "@/lib/foreign-amount"
 
@@ -345,5 +347,71 @@ describe("finishPaymentImport", () => {
             registerImportedReceipt,
         })
         assert.deepEqual(result, { status: "imported", receiptId: 1, zaimMoneyId: null, ledgerEntryId: 5 })
+    })
+})
+
+describe("1通のメールの複数明細（Issue #2178）", () => {
+    const base = { source: "gmail", gmailMessageId: "m-multi", date: "2026-08-30", amount: 590, place: "店", name: "商品" }
+    const yen = (totalAmount: number | null) => ({ totalAmount, originalAmount: null, originalCurrency: null })
+    const usd = (originalAmount: number) => ({ totalAmount: 1500, originalAmount, originalCurrency: "USD" })
+    const row = (id: number, lineKey: string, receipt: ExistingImport["receipt"], receiptId: number | null = id * 10): ExistingImport =>
+        ({ id, lineKey, receiptId, receipt })
+    const judge = (extra: Record<string, unknown>, rows: ExistingImport[]) =>
+        judgeExistingImports(validatePaymentImportInput({ ...base, ...extra }), rows)
+
+    it("lineKey は任意で、形が違えば弾く", () => {
+        assert.equal(validatePaymentImportInput(base).lineKey, "")
+        assert.equal(validatePaymentImportInput({ ...base, lineKey: null }).lineKey, "")
+        assert.equal(validatePaymentImportInput({ ...base, lineKey: "USD:9.99:1" }).lineKey, "USD:9.99:1")
+        for (const lineKey of ["", " JPY:590:1", "JPY/590", "x".repeat(65), 1]) {
+            assert.throws(() => validatePaymentImportInput({ ...base, lineKey }))
+        }
+    })
+
+    it("lineKey が違えば別の明細（金額が違う2件・同じ2件）、同じ lineKey は重複", () => {
+        const rows = [row(1, "JPY:590:1", yen(590))]
+        assert.equal(judge({ lineKey: "JPY:980:1", amount: 980 }, rows).duplicate, null)
+        assert.equal(judge({ lineKey: "JPY:590:2" }, rows).duplicate, null)
+        assert.equal(judge({ lineKey: "JPY:590:1" }, rows).duplicate?.receiptId, 10)
+    })
+
+    it("lineKey なしの再送は、同じメールの記録が1件でもあれば重複", () => {
+        assert.equal(judge({}, [row(1, "JPY:980:1", yen(980))]).duplicate?.receiptId, 10)
+        assert.equal(judge({ amount: 1200 }, [row(1, "JPY:980:1", yen(980)), row(2, "", yen(590))]).duplicate?.receiptId, 20)
+        assert.equal(judge({}, []).duplicate, null)
+    })
+
+    it("lineKey の無い既存の行とは金額で比べる", () => {
+        const rows = [row(1, "", yen(590))]
+        assert.equal(judge({ lineKey: "JPY:590:1" }, rows).duplicate?.receiptId, 10)
+        assert.equal(judge({ lineKey: "JPY:980:1", amount: 980 }, rows).duplicate, null)
+    })
+
+    it("外貨建ては元の金額と通貨で比べる", () => {
+        const rows = [row(1, "", usd(9.99))]
+        const send = (originalAmount: number, originalCurrency: string) =>
+            judge({ lineKey: "k", originalAmount, originalCurrency }, rows).duplicate
+        assert.notEqual(send(9.99, "usd"), null)
+        assert.equal(send(4.99, "USD"), null)
+        assert.equal(send(9.99, "EUR"), null)
+    })
+
+    it("比べられないときは重複に倒す", () => {
+        const dup = (extra: Record<string, unknown>, existing: ExistingImport) =>
+            assert.notEqual(judge({ lineKey: "k", ...extra }, [existing]).duplicate, null)
+        dup({}, row(1, "", null, null))
+        dup({}, row(1, "", yen(null)))
+        dup({}, row(1, "", usd(9.99)))
+        dup({ originalAmount: 9.99, originalCurrency: "USD" }, row(1, "", yen(590)))
+        dup({ originalCurrency: "USD" }, row(1, "", usd(9.99)))
+        dup({ amount: null, review: true }, row(1, "", yen(590)))
+    })
+
+    it("削除済みのレシートを指す記録は数えず、消す対象にする", () => {
+        for (const lineKey of ["", "k"]) {
+            const result = judge({ lineKey: "k" }, [row(1, lineKey, null)])
+            assert.equal(result.duplicate, null)
+            assert.deepEqual(result.orphans.map((r) => r.id), [1])
+        }
     })
 })

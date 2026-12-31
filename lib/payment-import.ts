@@ -30,6 +30,11 @@ export interface PaymentImportInput {
      * ここへ正規化して入れる。それ以外のsourceは送信元が渡した `externalId` をそのまま使う。
      */
     externalId: string
+    /**
+     * 1通のメールに支払明細が複数あるときの明細の区別（Issue #2178）。形だけ検証し、中身は解釈しない。
+     * 省略・null は空文字（明細を区別しない取り込み）になる。
+     */
+    lineKey?: string | null
     threadId?: string | null
     /**
      * 購入日時。`YYYY-MM-DD`、または時刻まで分かっているなら `YYYY-MM-DDTHH:mm[:ss]`（Issue #323）。
@@ -97,6 +102,8 @@ export interface PaymentImportDecision {
     categoryName: string | null
     genreName: string | null
 }
+
+const LINE_KEY_PATTERN = /^[A-Za-z0-9:._-]{1,64}$/
 
 /** `items` の件数の上限。レシート1枚の明細として現実的な範囲に収める。 */
 const MAX_ITEMS = 100
@@ -187,6 +194,11 @@ export function validatePaymentImportInput(input: unknown): PaymentImportInput {
         throw new Error("review は true / false で指定してください")
     }
     const review = value.review === true
+    if (value.lineKey !== undefined && value.lineKey !== null) {
+        if (typeof value.lineKey !== "string" || !LINE_KEY_PATTERN.test(value.lineKey)) {
+            throw new Error("lineKey は半角英数字と : . _ - の64文字以内で指定してください")
+        }
+    }
 
     let items: PaymentImportItem[] | null = null
     if (value.items !== undefined && value.items !== null) {
@@ -271,6 +283,7 @@ export function validatePaymentImportInput(input: unknown): PaymentImportInput {
     return {
         source,
         externalId: (value[externalIdField] as string).trim(),
+        lineKey: typeof value.lineKey === "string" ? value.lineKey : "",
         threadId: typeof value.threadId === "string" ? value.threadId.trim() || null : null,
         date: (value.date as string).trim(),
         amount: typeof value.amount === "number" ? value.amount : items ? sumItemAmounts(items) : null,
@@ -383,6 +396,85 @@ export function isOrphanedImportRecord(receiptId: number | null, receiptExists: 
     return receiptId !== null && !receiptExists
 }
 
+/** 同じ取り込み元・同じ `externalId` で既にある二重取り込み防止の記録と、指しているレシートの金額。 */
+export interface ExistingImport {
+    id: number
+    lineKey: string
+    receiptId: number | null
+    /** `receiptId` のレシート。削除済み・`receiptId` が null なら null。 */
+    receipt: { totalAmount: number | null; originalAmount: number | null; originalCurrency: string | null } | null
+}
+
+type ComparedAmount = Pick<PaymentImportInput, "amount" | "originalAmount" | "originalCurrency">
+
+function foreignCurrency(currency: string | null | undefined): string | null {
+    return currency && currency !== "JPY" ? currency : null
+}
+
+/**
+ * 金額が違うと言い切れるか（Issue #2178）。どちらかが外貨建てなら元の金額と通貨、そうでなければ円の合計で比べる。
+ * 片方にしか外貨の情報が無い・金額が無いなど比べられないときは false（重複に倒し、二重の支出を作らない）。
+ */
+function isDifferentAmount(incoming: ComparedAmount, receipt: ExistingImport["receipt"]): boolean {
+    if (!receipt) return false
+    const incomingCurrency = foreignCurrency(incoming.originalCurrency)
+    const currency = foreignCurrency(receipt.originalCurrency)
+    if (incomingCurrency || currency) {
+        if (!incomingCurrency || !currency) return false
+        if (incoming.originalAmount == null || receipt.originalAmount == null) return false
+        // 列は小数4桁（Decimal(18, 4)）なので、その桁に丸めて比べる
+        return incomingCurrency !== currency || incoming.originalAmount.toFixed(4) !== receipt.originalAmount.toFixed(4)
+    }
+    if (incoming.amount == null || receipt.totalAmount == null) return false
+    return incoming.amount !== receipt.totalAmount
+}
+
+/**
+ * 既にある記録から、重複かどうかを決める（Issue #2178）。
+ * `lineKey` の無い取り込みは、同じメールの記録が1件でもあれば重複。`lineKey` のある取り込みは、同じ `lineKey` の記録か、
+ * 金額が違うと言えない `lineKey` の無い記録があれば重複。削除済みのレシートを指す記録は数えず、`orphans` で返す（#1440）。
+ */
+export function judgeExistingImports(
+    input: ComparedAmount & Pick<PaymentImportInput, "lineKey">,
+    existing: readonly ExistingImport[]
+): { duplicate: ExistingImport | null; orphans: ExistingImport[] } {
+    const orphans = existing.filter((row) => isOrphanedImportRecord(row.receiptId, row.receipt !== null))
+    const live = existing.filter((row) => !orphans.includes(row))
+    const lineKey = input.lineKey ?? ""
+    const duplicate = lineKey
+        ? (live.find((row) => row.lineKey === lineKey)
+            ?? live.find((row) => row.lineKey === "" && !isDifferentAmount(input, row.receipt)))
+        // 返すレシートは lineKey の無い記録を優先し、次にレシートのある記録にする
+        : (live.find((row) => row.lineKey === "") ?? live.find((row) => row.receiptId !== null) ?? live[0])
+    return { duplicate: duplicate ?? null, orphans }
+}
+
+async function loadExistingImports(userId: string, input: PaymentImportInput): Promise<ExistingImport[]> {
+    const rows = await prisma.externalPaymentImport.findMany({
+        where: { userId, source: input.source, externalId: input.externalId },
+        select: { id: true, lineKey: true, receiptId: true },
+        orderBy: { id: "asc" },
+    })
+    const receiptIds = rows.map((row) => row.receiptId).filter((id): id is number => id !== null)
+    const receipts = receiptIds.length
+        ? await prisma.receiptImport.findMany({
+              where: { userId, id: { in: receiptIds } },
+              select: { id: true, totalAmount: true, originalAmount: true, originalCurrency: true },
+          })
+        : []
+    const byId = new Map(
+        receipts.map((r) => [
+            r.id,
+            {
+                totalAmount: r.totalAmount,
+                originalAmount: r.originalAmount === null ? null : Number(r.originalAmount),
+                originalCurrency: r.originalCurrency,
+            },
+        ])
+    )
+    return rows.map((row) => ({ ...row, receipt: row.receiptId === null ? null : (byId.get(row.receiptId) ?? null) }))
+}
+
 /**
  * 家計簿への登録に失敗した理由として返す文言。業務上の理由は素の `Error` で投げているのでそのまま返し、
  * Prisma などの派生クラスの文面（テーブル・列名を含む）は外へ出さない。
@@ -392,20 +484,16 @@ export function registrationFailureReason(error: unknown): string {
 }
 
 export async function importPayment(userId: string, input: PaymentImportInput): Promise<PaymentImportResult> {
-    const existing = await prisma.externalPaymentImport.findUnique({
-        where: { userId_source_externalId: { userId, source: input.source, externalId: input.externalId } },
-        select: { id: true, receiptId: true },
-    })
-    if (existing) {
-        const receiptExists = existing.receiptId !== null
-            && (await prisma.receiptImport.count({ where: { id: existing.receiptId, userId } })) > 0
-        if (!isOrphanedImportRecord(existing.receiptId, receiptExists)) {
-            return { status: "duplicate", receiptId: existing.receiptId ?? undefined }
-        }
-        // 削除済みのレシートを指す記録は消して、新しく取り込み直す（Issue #1440）。
-        // receiptId も条件に入れ、同時に取り込み直した別のリクエストが付け替えた記録は消さない
-        await prisma.externalPaymentImport.deleteMany({ where: { id: existing.id, receiptId: existing.receiptId } })
+    const lineKey = input.lineKey ?? ""
+    const { duplicate, orphans } = judgeExistingImports(input, await loadExistingImports(userId, input))
+    // 削除済みのレシートを指す記録は消して、新しく取り込み直せるようにする（Issue #1440）。
+    // receiptId も条件に入れ、同時に取り込み直した別のリクエストが付け替えた記録は消さない
+    if (orphans.length > 0) {
+        await prisma.externalPaymentImport.deleteMany({
+            where: { OR: orphans.map((row) => ({ id: row.id, receiptId: row.receiptId })) },
+        })
     }
+    if (duplicate) return { status: "duplicate", receiptId: duplicate.receiptId ?? undefined }
 
     // 円の金額が無い外貨建ての取り込みは、購入日のレートで換算して補う（Issue #1415）。
     // 取れなければ従来どおり円の金額は空のまま（明細の確認画面で入れる）
@@ -499,6 +587,7 @@ export async function importPayment(userId: string, input: PaymentImportInput): 
                     userId,
                     source: input.source,
                     externalId: input.externalId,
+                    lineKey,
                     receiptId: receipt.id,
                     subject: input.rawSubject,
                     threadId: input.threadId,
@@ -512,7 +601,7 @@ export async function importPayment(userId: string, input: PaymentImportInput): 
         receiptId = created.id
     } catch (error) {
         const duplicate = await prisma.externalPaymentImport.findUnique({
-            where: { userId_source_externalId: { userId, source: input.source, externalId: input.externalId } },
+            where: { userId_source_externalId_lineKey: { userId, source: input.source, externalId: input.externalId, lineKey } },
             select: { receiptId: true },
         })
         if (duplicate) return { status: "duplicate", receiptId: duplicate.receiptId ?? undefined }
