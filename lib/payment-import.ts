@@ -7,6 +7,7 @@ import { loadReceiptCategoryContext } from "@/lib/receipt-category-service"
 import type { CategoryNames } from "@/lib/receipt-category-choices"
 import { getJpyRate, type JpyRate } from "@/lib/exchange-rate"
 import { convertToYen, describeConversion, needsYenConversion } from "@/lib/foreign-amount"
+import { judgeAgainstOrders, loadImportedOrders, ORDER_NEAR_AMOUNT_REASON } from "@/lib/order-mail/records"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 
 /**
@@ -440,12 +441,16 @@ export const AMOUNT_DIFFERS_FROM_IMPORTED_REASON =
  * 上の場合は、自動で確定・家計簿へ登録せず確認待ちにする（Issue #2182）。
  * もともと別の理由で確認待ちになる明細にも、二重の疑いを理由の先頭へ足して残す（Issue #2190）。
  */
-export function holdForDuplicateCheck(decision: PaymentImportDecision, needsCheck: boolean): PaymentImportDecision {
+export function holdForDuplicateCheck(
+    decision: PaymentImportDecision,
+    needsCheck: boolean,
+    holdReason = AMOUNT_DIFFERS_FROM_IMPORTED_REASON
+): PaymentImportDecision {
     if (!needsCheck) return decision
     if (decision.status === "imported" || decision.status === "confirmed") {
-        return { ...decision, status: "pendingReview", reason: AMOUNT_DIFFERS_FROM_IMPORTED_REASON }
+        return { ...decision, status: "pendingReview", reason: holdReason }
     }
-    const reason = [AMOUNT_DIFFERS_FROM_IMPORTED_REASON, decision.reason].filter(Boolean).join("。")
+    const reason = [holdReason, decision.reason].filter(Boolean).join("。")
     return { ...decision, reason }
 }
 
@@ -517,6 +522,16 @@ export async function importPayment(userId: string, input: PaymentImportInput): 
     }
     if (duplicate) return { status: "duplicate", receiptId: duplicate.receiptId ?? undefined }
 
+    // 注文確認メールは自動でも取り込む（Issue #2200）。同じメールなら重複、金額と日付が近い別のメールなら確認待ちにする
+    const orders =
+        input.source === "gmail"
+            ? judgeAgainstOrders(
+                  { mailId: input.externalId, date: conversionDate(input) ?? "", amount: input.amount },
+                  await loadImportedOrders(prisma, userId)
+              )
+            : { duplicate: null, needsCheck: false }
+    if (orders.duplicate !== null) return { status: "duplicate", receiptId: orders.duplicate }
+
     // 円の金額が無い外貨建ての取り込みは、購入日のレートで換算して補う（Issue #1415）。
     // 取れなければ従来どおり円の金額は空のまま（明細の確認画面で入れる）
     if (needsYenConversion(input)) {
@@ -556,7 +571,11 @@ export async function importPayment(userId: string, input: PaymentImportInput): 
     const itemsMismatch = !!input.items?.length && input.amount !== null && sumItemAmounts(input.items) !== input.amount
     const approximate = isApproximateAmount(input)
     const decision = holdForDuplicateCheck(
-        decidePaymentImport({ ...input, amount: totalAmount }, rule, approximate, itemsMismatch),
+        holdForDuplicateCheck(
+            decidePaymentImport({ ...input, amount: totalAmount }, rule, approximate, itemsMismatch),
+            orders.needsCheck,
+            ORDER_NEAR_AMOUNT_REASON
+        ),
         needsCheck
     )
     // 時刻が付いていればそのまま残す（Issue #323）。日付だけならJSTの00:00になる。

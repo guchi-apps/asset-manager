@@ -58,6 +58,7 @@ import {
 import { toDetailRefreshState, type DetailRefreshState } from "@/lib/detail-refresh-state"
 import { DETAIL_MISSING_MESSAGE } from "@/lib/receipt-flow"
 import { loadZaimAccountClassifier } from "@/lib/ledger-sources/mapping-service"
+import { loadOrderMailStart } from "@/lib/order-mail/records"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { attachSamePaymentFollowers } from "@/lib/receipt-same-payment"
 import {
@@ -1265,8 +1266,12 @@ export async function importLinkedReceipts(
     }
     // TSVで取り込んだ日のスマートレシートは、そちらが正（#2206）。二重に入れず、消したものも戻さない
     const tsvDates = await loadSmartReceiptTsvDates(userId)
+    // Amazonは、注文メールを読めるようになった時点でそちらへ切り替える（#2200）
+    const amazonFromMail = (await loadOrderMailStart(prisma, userId)) !== null
     const drafts = buildLinkedReceiptDrafts(entries, draftOptions).filter(
-        (draft) => !(draft.source === "SMART_RECEIPT" && tsvDates.has(draft.purchasedAt))
+        (draft) =>
+            !(draft.source === "SMART_RECEIPT" && tsvDates.has(draft.purchasedAt)) &&
+            !(draft.source === "AMAZON" && amazonFromMail)
     )
 
     const aiAvailable = isLlmConfigured("receipt")

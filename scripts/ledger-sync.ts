@@ -7,6 +7,7 @@ import { syncMfLedger } from "../lib/ledger-sources/mf/fetch"
 import { saveLedgerEtag } from "../lib/ledger-sources/etag"
 import { classifyUnclassifiedWithAi } from "../lib/ledger-ai-classify-service"
 import { describeLinkedReceiptSync, syncLinkedReceipts } from "../lib/linked-receipt-sync"
+import { describeOrderMailSync, syncOrderMails } from "../lib/order-mail/import"
 import { deleteExpiredReceiptImages } from "../lib/receipt-image-expiry"
 import { loadUsesZaimForLedger } from "../lib/zaim-usage"
 import { loadPreviousRunMessage } from "../lib/data-fetch-stop"
@@ -66,6 +67,25 @@ async function syncLinkedSafely(userId: string, zaim: ZaimLedgerSyncResult) {
     }
 }
 
+/**
+ * Amazon・楽天市場の注文確認メールを取り込む（#2200）。失敗しても、ほかの取り込みと終了コードには影響させない。
+ * 失敗の通知は件数だけにし、品名・金額は載せない
+ */
+async function syncOrderMailsSafely(userId: string) {
+    try {
+        const result = await syncOrderMails(userId)
+        console.log(describeOrderMailSync(result))
+        const problems = [
+            result.newlyUnreadable > 0 ? `読み取れない注文メールが ${result.newlyUnreadable}通あります。Morrowから取り込んでください` : null,
+            result.failed > 0 ? `保存・登録に失敗した注文が ${result.failed}件あります` : null,
+        ].filter((line): line is string => line !== null)
+        if (problems.length > 0) await postDiscordAlert("⚠️ 注文メールの一部を取り込めませんでした", problems)
+    } catch (error) {
+        console.error("注文メールの取り込みに失敗しました", error)
+        await postDiscordAlert("⚠️ 注文メールの取り込みに失敗しました", [])
+    }
+}
+
 async function main() {
     // 取り込みから1ヶ月が過ぎたレシート画像を削除する（#1118）。取り込みの成否・未設定とは無関係なので、
     // 下の早期 return より前で必ず通す。失敗してもログだけで、取り込みの終了コードには影響させない
@@ -105,6 +125,8 @@ async function main() {
     }
     // スマートレシート・Amazonの明細はZaimの一覧にしか無いので、Zaimの明細を読めたときだけ取り込む
     if (zaim) await syncLinkedSafely(user.id, zaim)
+    // Zaimより後に読む。Zaim経由で入ったAmazonの明細と照らして、二重に入れないため
+    await syncOrderMailsSafely(user.id)
     // 画面を開かなくても、取得元の残高を保存しておく（#2194）。読めなかった理由は中でログに出る
     try {
         await loadExternalBalances(user.id)
