@@ -747,6 +747,9 @@ model ExternalPaymentImport {
   source         String   @db.VarChar(191)
   /// 二重取り込み防止キー。gmailはgmailMessageId、それ以外は送信元が付けた値をそのまま使う。
   externalId     String   @db.VarChar(191)
+  /// 1通のメールの複数の支払明細を区別するキー（Issue #2178）。送り手の値をそのまま持ち、中身は解釈しない。
+  /// 区別しない取り込みは空文字（NULL にすると一意制約が効かない）。
+  lineKey        String   @default("") @db.VarChar(64)
   /// 作った取り込みのid。明細にならなかった（金額を読めなかった）メールは null。
   receiptId      Int?
   subject        String?  @db.Text
@@ -761,7 +764,7 @@ model ExternalPaymentImport {
   importedAt     DateTime @default(now())
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, source, externalId])
+  @@unique([userId, source, externalId, lineKey])
   @@index([userId])
 }
 

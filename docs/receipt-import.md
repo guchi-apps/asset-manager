@@ -54,7 +54,7 @@ Zaimの明細を読む操作は、**どれも定期実行しない**（押した
 
 | 操作 | 何を読むか |
 |---|---|
-| 家計簿の取り込みに続けて自動（#1005。`syncLinkedReceipts`。定期実行 11:02・23:02 と「Zaimを取り込む」） | スマートレシート・Amazonの直近60日（`importLinkedReceipts`）。**AIDEが1日5回巡回したWeb版の一覧だけ**から読み、読めなければ取り込みを中止する（#788） |
+| 家計簿の取り込みに続けて自動（#1005。`syncLinkedReceipts`。定期実行 11:02・23:02 と「Zaimを取り込む」） | スマートレシート・Amazonの直近60日（`importLinkedReceipts`）。**AIDEが1日2回巡回したWeb版の一覧だけ**から読み、読めなければ取り込みを中止する（#788） |
 
 **#788 で外したもの。** 「Zaimのマスタを更新」（`syncZaimMasters`）と、内訳タブの「Zaimから読み込む」
 （`refreshGenreSuggestions`）・口座間コピーは、Zaim公式APIで読み書きしていたため撤去した
@@ -277,7 +277,7 @@ Web公開ディレクトリには置かない。
 ### 画像は取り込みから1ヶ月で削除する（Issue #1118）
 
 容量を圧迫するため、`createdAt`（取り込み日時。購入日ではない）から30日を過ぎた画像を、家計簿の取り込みの定期実行
-（`scripts/ledger-sync.ts`。1:02・7:02・13:02・19:02・23:02）が `deleteExpiredReceiptImages`（`lib/receipt-image-expiry.ts`）で消す。
+（`scripts/ledger-sync.ts`。11:02・23:02）が `deleteExpiredReceiptImages`（`lib/receipt-image-expiry.ts`）で消す。
 
 - 消すのは画像ファイルと `imagePath`・`imageMimeType` だけ。明細・金額と、再取り込みの検知に使う `imageHash` は残す。
   **`imageHash` があって `imagePath` が無い行が「画像を削除済み」の目印**で、詳細画面に「画像は1ヶ月経過したため削除しました」と出す
@@ -1393,7 +1393,7 @@ ChatGPTスケジュールはZaim APIを直接呼ばず、`POST /api/receipts/imp
   `splitDateTime`/`joinDateTime`）、時刻の有無はJST 00:00かどうかで見分ける。家計簿へ登録するときは
   購入時刻を `LedgerEntry.time` へ引き継ぐ（`createReceiptEntry`）。既存の取引へ付ける場合は取引側の時刻を変えない
 
-同じユーザーの`gmailMessageId`は`ExternalPaymentImport`の`userId`+`source`+`externalId`の
+同じユーザーの`gmailMessageId`は`ExternalPaymentImport`の`userId`+`source`+`externalId`+`lineKey`の
 一意制約で管理する（`source: "gmail"`のとき`externalId`には`gmailMessageId`の値がそのまま入る。
 Issue #373で`GmailImportedMessage`から一般化した）。再実行時は
 `duplicate`を返し、既存の`receiptId`を返すため、初回だけが家計簿へ登録される。分類履歴に一致し、
@@ -1424,8 +1424,35 @@ Zaimに残らない**。任意の`usage`に使用量を入れて送ると、品�
   落とすので、`name`に直接「電気料金 258kWh」と書いて送っても同じキーになる
 - **使用量が読み取れなかった月は`usage`を省く。** 推測した数値を足すと、Zaimに残る品目が請求書と
   食い違う。省いたときは品名だけで登録される
-- 1メール＝1明細のため、電気とガスが1通のメールに載る場合は片方しか登録できない
-  （`gmailMessageId`が重複判定のキーであるため）
+- 電気とガスが1通のメールに載る場合は、明細ごとに `lineKey` を付けて送る（下記）
+
+### 1通のメールの複数の明細は `lineKey` で分ける（Issue #2178）
+
+任意の `lineKey`（`^[A-Za-z0-9:._-]{1,64}$`。形が違えば400）を付けると、同じ `gmailMessageId` の明細を別々の支出として
+取り込める。送り手（Morrow・AIDE）は `JPY:590:1`・`USD:9.99:1`（通貨・金額・同額の明細の何件目か）のような値を送るが、
+台帳は中身を解釈しない。`gmailMessageId` は変えない（「Morrowでメールを開く」のリンクに使う）。
+
+```json
+{"source":"gmail","gmailMessageId":"18e...","lineKey":"JPY:590:1","date":"2026-08-30","amount":590,"place":"サンプル商店","name":"月額プラン"}
+```
+
+`ExternalPaymentImport.lineKey` は NOT NULL で、区別しない取り込みと以前の行は空文字（NULL は一意制約が効かない）。
+判定は `judgeExistingImports`（`lib/payment-import.ts`）。
+
+| 送るもの | 同じメールの記録 | 結果 |
+| --- | --- | --- |
+| `lineKey` なし | 1件でもある（`lineKey` の有無によらない） | `duplicate` |
+| `lineKey` あり | 同じ `lineKey` がある | `duplicate` |
+| `lineKey` あり | 違う `lineKey` だけ | 別のレシートとして取り込む（同額の2件も `lineKey` が違えば2件） |
+| `lineKey` あり | `lineKey` の無い記録があり、金額が同じ | `duplicate` |
+| `lineKey` あり | `lineKey` の無い記録があり、金額が違う | 取り込む |
+
+- 金額は、どちらかが外貨建てなら `originalAmount`＋`originalCurrency`、そうでなければ `ReceiptImport.totalAmount` で比べる。
+  片方にしか外貨の情報が無い・`receiptId` が null・金額が無いなど**比べられないときは `duplicate`**
+- `lineKey` の無い記録と同じ金額の明細が2件（`…:1`・`…:2`）あるときは、どちらも `duplicate`（どちらが取り込み済みか分からないため）
+- 削除済みのレシートを指す記録は、`lineKey` の有無によらず数えない（下記 #1440）
+- 同じ `lineKey` の取り込みが同時に来ても、一意制約で片方が `duplicate` になる。`lineKey` ありと無しが同時に来た場合は
+  キーが違うため、制約では防げない
 
 ### 家計簿の口座は決めない（Issue #823・#859）
 

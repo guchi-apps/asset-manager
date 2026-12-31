@@ -9,6 +9,7 @@ const row = { target: null, accountId: null, entryCount: 0 }
 test("未対応は要対応、明細も残高も無い連携先は明細なしに分ける", () => {
     assert.equal(accountRowTab(row, ids), "attention")
     assert.equal(accountRowTab({ ...row, sourceCount: 0 }, ids), "empty")
+    assert.equal(accountRowTab({ ...row, sourceCount: 0, balances: [{ kind: "deposit", amount: 100 }] }, ids), "attention")
     assert.equal(accountRowTab({ ...row, target: "ACCOUNT", accountId: 1 }, ids), "done")
     assert.equal(accountRowTab({ ...row, target: "ACCOUNT", accountId: 9 }, ids), "attention")
     assert.equal(accountRowTab({ ...row, target: "INFO_SOURCE" }, ids), "done")

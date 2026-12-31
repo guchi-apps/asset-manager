@@ -56,3 +56,16 @@ test("使っていない側の名前しか無ければ未設定にする", () =>
     const rows = buildTestRows([item(1, { valuationSource: "MONEYFORWARD" })], { ZAIM: ok(), MONEYFORWARD: ok() })
     assert.match(rows.notReflected[0].reason, /未設定/)
 })
+
+test("連携トップの件数は、Zaimの名前が無い手入力の資産と読めていない取得元を数えない", () => {
+    const rows = buildTestRows(
+        [item(1, { valuationAlias: null }), item(2, { valuationSource: "MONEYFORWARD" }), item(3, { valuationAlias: "架空銀行" })],
+        { ZAIM: ok(), MONEYFORWARD: ok() }
+    )
+    assert.deepEqual(rows.notReflected.filter((r) => r.actionable).map((r) => r.id), [2, 3])
+    const failed = buildTestRows([item(3, { valuationAlias: "架空銀行" })], {
+        ZAIM: { success: false, error: "接続できません" },
+        MONEYFORWARD: ok(),
+    })
+    assert.equal(failed.notReflected[0].actionable, false)
+})
