@@ -23,6 +23,7 @@ import {
 } from "@/app/actions/receipts"
 import { ImportedReceiptList } from "@/components/receipts/import-cleanup"
 import { useReceiptImport } from "@/components/receipts/receipt-import-provider"
+import { SmartReceiptImportButton } from "@/components/receipts/smart-receipt-import-dialog"
 import type { ReceiptBatchItem } from "@/lib/receipt-import-batch"
 import { cn } from "@/lib/utils"
 import { formatYen } from "@/components/receipts/receipt-status"
@@ -198,7 +199,10 @@ export function ReceiptsContent({ initialError, initialFilter = "all" }: Receipt
                 <div>
                     <h1 className="text-sm font-semibold">レシート・外部取り込み</h1>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => void reload()} disabled={loading}>{loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}更新</Button>
+                <div className="flex shrink-0 gap-2">
+                    <SmartReceiptImportButton onImported={reload} />
+                    <Button variant="outline" size="sm" onClick={() => void reload()} disabled={loading}>{loading ? <Loader2 className="animate-spin" /> : <RefreshCw />}更新</Button>
+                </div>
             </header>
 
             {(unfinished.length > 0 || (importBatch && importBatch.summary.total > importBatch.summary.done)) && (

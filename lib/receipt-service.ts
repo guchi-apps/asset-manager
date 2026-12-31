@@ -14,6 +14,7 @@ import {
     type LinkedItemSnapshot,
 } from "@/lib/linked-detail"
 import { judgeDeletable } from "./receipt-cleanup"
+import { loadSmartReceiptTsvDates } from "@/lib/smart-receipt-records"
 import { prisma } from "@/lib/prisma"
 import { deleteEntryInTx } from "@/lib/ledger-service"
 import {
@@ -1084,7 +1085,7 @@ function linkedItemCreateData(item: ClassifiedLinkedItem, order: number) {
  * 2. 商品分類履歴（人が確認済みなので最優先）
  * 3. AIの分類（履歴で決まらなかった商品だけ。自動確定はさせない上限をかける）
  */
-async function classifyLinkedItems(
+export async function classifyLinkedItems(
     draft: LinkedReceiptDraft,
     context: LinkedClassifyContext
 ): Promise<ClassifiedLinkedItem[]> {
@@ -1262,7 +1263,11 @@ export async function importLinkedReceipts(
         sourceByAccountName: buildSourceByAccountName(linkedAccounts),
         importedMoneyIds,
     }
-    const drafts = buildLinkedReceiptDrafts(entries, draftOptions)
+    // TSVで取り込んだ日のスマートレシートは、そちらが正（#2206）。二重に入れず、消したものも戻さない
+    const tsvDates = await loadSmartReceiptTsvDates(userId)
+    const drafts = buildLinkedReceiptDrafts(entries, draftOptions).filter(
+        (draft) => !(draft.source === "SMART_RECEIPT" && tsvDates.has(draft.purchasedAt))
+    )
 
     const aiAvailable = isLlmConfigured("receipt")
     const result: LinkedImportResult = {
@@ -1385,7 +1390,7 @@ export async function importLinkedReceipts(
 type LinkedReplacement = { removeIds: number[]; firstOrder: number; items: ClassifiedLinkedItem[] }
 
 /** 再取得で作り直す行の分類に使う文脈。 */
-async function buildLinkedClassifyContext(userId: string, linkedAccounts: LinkedSourceAccount[]) {
+export async function buildLinkedClassifyContext(userId: string, linkedAccounts: LinkedSourceAccount[]) {
     const [categories, rules] = await Promise.all([loadReceiptCategoryContext(userId), loadClassificationRules(userId)])
     const context: LinkedClassifyContext = { categories, rules, aiAvailable: isLlmConfigured("receipt") }
     const draftOptions = { sourceByAccountName: buildSourceByAccountName(linkedAccounts) }
@@ -1720,6 +1725,9 @@ async function deleteReceiptInternal(userId: string, receiptId: number, withEntr
             id: true,
             imagePath: true,
             status: true,
+            source: true,
+            purchasedAt: true,
+            totalAmount: true,
             ledgerEntryId: true,
             zaimMoneyId: true,
             sentToZaimAt: true,
@@ -1759,6 +1767,10 @@ async function deleteReceiptInternal(userId: string, receiptId: number, withEntr
                     externalId: String(moneyId),
                     receiptId,
                     skipReason: "家計簿連携の画面で削除した明細",
+                    // TSVを読み込むときに、削除した買い物を照らす（#2206）
+                    ...(receipt.source === "SMART_RECEIPT" && receipt.purchasedAt && receipt.totalAmount !== null
+                        ? { sourceMetadata: { date: getCalendarDayKey(receipt.purchasedAt), total: receipt.totalAmount } }
+                        : {}),
                 })),
                 skipDuplicates: true,
             })
