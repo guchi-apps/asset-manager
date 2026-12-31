@@ -499,6 +499,8 @@ export interface AccountInput {
     pointRatePercent?: unknown
     pointBaseLagDays?: unknown
     pointBonusLagDays?: unknown
+    /** ポイントの単位（"mile" / "point"）。未指定なら変えない（#2195） */
+    pointUnit?: unknown
     mileageEnabled?: unknown
 }
 
@@ -536,6 +538,8 @@ export interface ParsedAccount {
     pointRateBp: number
     pointBaseLagDays: number
     pointBonusLagDays: number
+    /** ポイントの単位。null は pt。入力に無ければ持たない */
+    pointUnit?: "mile" | null
 }
 
 /** 還元率（%の数値や文字列）をbpにする。0〜100%・0.01%刻み。不正は null */
@@ -639,6 +643,7 @@ export function parseAccountInput(input: AccountInput): ParseResult<ParsedAccoun
         value: {
             ...reward,
             ...point.value,
+            ...(input.pointUnit === undefined ? {} : { pointUnit: input.kind === "POINT" && input.pointUnit === "mile" ? ("mile" as const) : null }),
             mileageEnabled: input.kind === "OTHER" && input.mileageEnabled === true,
             name,
             shortName: optionalText(input.shortName, SHORT_NAME_MAX) || null,

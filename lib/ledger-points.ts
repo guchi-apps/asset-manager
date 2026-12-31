@@ -21,9 +21,14 @@ export function formatPointAmount(point: Pick<ZaimPoint, "name" | "unit" | "amou
     return `${point.amount.toLocaleString("ja-JP")} ${POINT_UNIT_LABELS[resolvePointUnit(point)]}`
 }
 
+/** 口座の単位（`LedgerAccount.pointUnit`。null は pt）の表示名（#2195） */
+export function pointUnitLabel(unit: string | null | undefined): string {
+    return unit === "mile" ? POINT_UNIT_LABELS.mile : POINT_UNIT_LABELS.point
+}
+
 /** 種類が「ポイント」の家計簿の口座の残高。`12,345 pt`、マイナスは `−12,345 pt`（円の `¥` では出さない。PayPayポイントなど） */
-export function formatLedgerPointBalance(value: number): string {
-    const text = `${Math.abs(value).toLocaleString("ja-JP")} ${POINT_UNIT_LABELS.point}`
+export function formatLedgerPointBalance(value: number, unit: string | null = null): string {
+    const text = `${Math.abs(value).toLocaleString("ja-JP")} ${pointUnitLabel(unit)}`
     return value < 0 ? `−${text}` : text
 }
 
@@ -151,6 +156,47 @@ export function fillMissingPoints(
         filled.push({ name, amount: 0, unit: null, lastUpdatedAt: null, filled: true })
     }
     return [...points, ...filled]
+}
+
+/** 家計簿の口座へ移したポイントか（#2195）。移した後はZaimの値を出さない */
+export function isMigratedPoint(setting: { accountId: number | null }): boolean {
+    return setting.accountId !== null
+}
+
+/** Zaimを読まない・読めないときに出す、最後に見た残高のポイント（#2195）。口座へ移したもの・残高の記録が無いものは除く */
+export function savedPoints(settings: readonly { itemKey: string; lastSeenAmount: number | null; accountId: number | null }[]): ZaimPoint[] {
+    return settings.flatMap((s) =>
+        s.lastSeenAmount === null || isMigratedPoint(s) || !s.itemKey.startsWith(ZAIM_KEY_PREFIX)
+            ? []
+            : [{ name: s.itemKey.slice(ZAIM_KEY_PREFIX.length), amount: s.lastSeenAmount, unit: null, lastUpdatedAt: null, saved: true }]
+    )
+}
+
+/**
+ * ポイントを口座へ移した後の区画の並び（#2195）。`items` は今の区画の項目（保存していない並びの元の順）、`moved` は
+ * Zaimのポイントのキー → 移した先の口座のキー。移した口座は元のポイントの位置に置く。すでに区画にある口座へ移したときは
+ * その口座の位置を変えない。保存済みで今は出ていない項目（非表示の口座など）の位置も残す
+ */
+export function movePointOrder(items: readonly string[], saved: readonly string[], moved: ReadonlyMap<string, string>): string[] {
+    const present = new Set([...items, ...saved])
+    const all = sortPointItems([...present], (key) => key, [...saved])
+    const result = new Set<string>()
+    for (const key of all) {
+        const next = moved.get(key)
+        if (next === undefined) result.add(key)
+        else if (!present.has(next)) result.add(next)
+    }
+    return [...result]
+}
+
+/** 移した口座の名前。同じ名前の口座がすでにあれば区別できる名前にする（口座名は重複できない。#2195） */
+export function uniquePointAccountName(name: string, used: ReadonlySet<string>): string {
+    const base = name.slice(0, 180)
+    if (!used.has(base)) return base
+    for (let n = 1; ; n++) {
+        const candidate = n === 1 ? `${base}（ポイント）` : `${base}（ポイント${n}）`
+        if (!used.has(candidate)) return candidate
+    }
 }
 
 /** 今回返ったポイントのうち、記録（最後に見た残高）を書く必要があるもの。残高が変わらなければ書かない */

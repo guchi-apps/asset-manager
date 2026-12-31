@@ -7,7 +7,7 @@ import { prisma } from "@/lib/prisma"
 import { fetchZaimSnapshotFromAide, ZaimAideError, type ZaimSnapshot } from "@/lib/zaim-aide"
 import { resolveEntriesForSource, type ValuationSourceKey } from "@/lib/zaim-match"
 import { buildTestRows } from "@/lib/valuation-test-view"
-import { pickMfBalanceSources, type MfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
+import { pickMfBalanceSources, withoutPointMappings, type MfInstitutionBalances } from "@/lib/ledger-sources/mf/balances"
 import { describeMoneyForwardHealth, fetchMoneyForwardSnapshotFromAide } from "@/lib/moneyforward-aide"
 import { hasMoneyForwardTargets } from "@/lib/zaim-sync"
 import { describeZaimFreshness, type ZaimFreshness } from "@/lib/zaim-freshness"
@@ -161,7 +161,7 @@ export async function getDataFetchPageData(): Promise<DataFetchPageData> {
     if (canUseZaim && ledger) {
         try {
             const names = await loadMfAccountNames()
-            ledger.mapping = withMfBalances(withMfAccountNames(ledger.mapping, ledger.accounts, names), names.institutions)
+            ledger.mapping = withMfPoints(withMfBalances(withMfAccountNames(ledger.mapping, ledger.accounts, names), names.institutions, ledger.accounts), names.pointRows)
         } catch (error) {
             console.error("MEの口座名の読み出しに失敗しました", error)
         }
@@ -254,9 +254,13 @@ function withZaimBalances(mapping: MappingOverview, balances: readonly { name: s
  * 口座名の対応に、MEの残高を預金と負債を分けて付ける（#2171）。内訳を別の口座へ対応付けた金融機関は、
  * 残高合わせと同じく合計を使わない（`pickMfBalanceSources`）
  */
-function withMfBalances(mapping: MappingOverview, institutions: MfInstitutionBalances | null): MappingOverview {
+function withMfBalances(mapping: MappingOverview, institutions: MfInstitutionBalances | null, ledgerAccounts: readonly LedgerAccountView[]): MappingOverview {
     if (!institutions) return mapping
-    const mappings = mapping.accounts.filter((a) => a.provider === MF_PROVIDER && a.target === "ACCOUNT")
+    const mappings = withoutPointMappings(
+        mapping.accounts.filter((a) => a.provider === MF_PROVIDER && a.target === "ACCOUNT"),
+        new Set(ledgerAccounts.filter((a) => a.kind === "POINT").map((a) => a.id)),
+        institutions
+    )
     const { deposits, depositRows, liabilities, liabilityRows } = institutions
     const sides = [
         { kind: "deposit" as const, rows: depositRows, totals: pickMfBalanceSources(deposits, depositRows, mappings, { otherRows: liabilityRows }) },
@@ -273,6 +277,36 @@ function withMfBalances(mapping: MappingOverview, institutions: MfInstitutionBal
             return balances.length > 0 ? { ...a, balances } : a
         }),
     }
+}
+
+/**
+ * 口座名の対応に、MEのポイント・マイルの行を足す（#2195）。ポイントの口座へ対応付けると、残高の取得元をMEにしたときに使う。
+ * 預金・負債の内訳と違い、連携先（カードなど）の対応には従わない（`markFollowingRows` の後に足す）
+ */
+function withMfPoints(mapping: MappingOverview, pointRows: ReadonlyMap<string, number>): MappingOverview {
+    const rest = new Map(pointRows)
+    const accounts = mapping.accounts.map((a) => {
+        const amount = a.provider === MF_PROVIDER && !a.balances?.length ? rest.get(a.externalName) : undefined
+        if (a.provider === MF_PROVIDER) rest.delete(a.externalName)
+        if (amount === undefined) return a
+        return { ...a, balanceOnly: a.entryCount === 0 && a.sourceCount === undefined, followsBase: undefined, balances: [{ kind: "point" as const, amount }] }
+    })
+    for (const [externalName, amount] of rest) {
+        accounts.push({
+            provider: MF_PROVIDER,
+            externalName,
+            entryCount: 0,
+            target: null,
+            accountId: null,
+            retired: false,
+            zaimHidden: false,
+            lastEntryDate: null,
+            balanceOnly: true,
+            balanceAmount: null,
+            balances: [{ kind: "point" as const, amount }],
+        })
+    }
+    return { ...mapping, accounts }
 }
 
 /** MEの取得元の状態を一行にする。読めなくても画面は開けるようにする */

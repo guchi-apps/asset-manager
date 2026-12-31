@@ -40,6 +40,7 @@ describe("formatLedgerPointBalance", () => {
         assert.equal(formatLedgerPointBalance(12345), "12,345 pt")
         assert.equal(formatLedgerPointBalance(0), "0 pt")
         assert.equal(formatLedgerPointBalance(-300), "−300 pt")
+        assert.equal(formatLedgerPointBalance(5000, "mile"), "5,000 マイル")
     })
 })
 
@@ -85,7 +86,7 @@ describe("期限別の内訳（Issue #1580）", () => {
     })
 })
 
-import { fillMissingPoints, pointDisplayName, pointsToRecord } from "./ledger-points"
+import { fillMissingPoints, movePointOrder, pointDisplayName, pointsToRecord, savedPoints, uniquePointAccountName } from "./ledger-points"
 
 describe("Zaimポイントの設定・0pt補完（#1603）", () => {
     const v = { name: "Vポイント", amount: 10, unit: null, lastUpdatedAt: null } as const
@@ -109,5 +110,35 @@ describe("Zaimポイントの設定・0pt補完（#1603）", () => {
         assert.deepEqual(pointsToRecord([v], known), [])
         assert.deepEqual(pointsToRecord([{ ...v, amount: 11 }], known), [{ itemKey: "zaim:Vポイント", amount: 11 }])
         assert.deepEqual(pointsToRecord([v], []), [{ itemKey: "zaim:Vポイント", amount: 10 }])
+    })
+})
+
+describe("ポイントを口座へ移す（#2195）", () => {
+    it("Zaimを読めないときは、移していないポイントを最後に見た残高で出す", () => {
+        const out = savedPoints([
+            { itemKey: "zaim:Aポイント", lastSeenAmount: 120, accountId: null },
+            { itemKey: "zaim:Bポイント", lastSeenAmount: 30, accountId: 7 },
+            { itemKey: "zaim:Cポイント", lastSeenAmount: null, accountId: null },
+        ])
+        assert.deepEqual(out.map((p) => [p.name, p.amount, p.saved]), [["Aポイント", 120, true]])
+    })
+
+    it("移した口座は元のポイントの位置に並ぶ", () => {
+        const moved = new Map([["zaim:A", "account:9"]])
+        assert.deepEqual(movePointOrder(["zaim:A", "zaim:B", "account:1"], ["zaim:B", "zaim:A", "account:1"], moved), ["zaim:B", "account:9", "account:1"])
+    })
+
+    it("並びを保存していなくても、今の順のまま置き換える", () => {
+        assert.deepEqual(movePointOrder(["zaim:A", "zaim:B", "account:1"], [], new Map([["zaim:B", "account:9"]])), ["zaim:A", "account:9", "account:1"])
+    })
+
+    it("既にある口座へまとめたら、その口座の位置は変えない", () => {
+        assert.deepEqual(movePointOrder(["zaim:A", "zaim:B", "account:1"], ["account:5"], new Map([["zaim:A", "account:1"]])), ["account:5", "zaim:B", "account:1"])
+    })
+
+    it("同じ名前の口座があれば、区別できる名前にする", () => {
+        assert.equal(uniquePointAccountName("A", new Set()), "A")
+        assert.equal(uniquePointAccountName("A", new Set(["A"])), "A（ポイント）")
+        assert.equal(uniquePointAccountName("A", new Set(["A", "A（ポイント）"])), "A（ポイント2）")
     })
 })

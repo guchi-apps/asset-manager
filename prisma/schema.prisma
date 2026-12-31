@@ -1433,7 +1433,9 @@ model LedgerAccount {
   pointBaseLagDays Int               @default(1)
   /// ボーナス分（基本を超えた還元率の分）が付与されるまでの日数（支払い日から。翌日起算30日後 = 31）
   pointBonusLagDays Int              @default(31)
-  /// Zaimの口座との対応付けを最後に外した時刻（#1977）。手入力のポイントは、これより前のぶんを残高に足さない
+  /// ポイントの単位（"mile" = マイル。null は pt。Issue #2195）。種類がポイントの口座だけが持つ
+  pointUnit        String?           @db.VarChar(8)
+  /// 明細の同期（Zaim・MEの対応）を最後に外した時刻（#1977・#2195）。手入力のポイントは、これより前のぶんを残高に足さない
   /// （対応中の残高はZaimの値で、そこに含まれているため）。null は外したことが無い
   pointZaimUnlinkedAt DateTime?
   /// ETCマイレージの使用分・残高を出す口座か（ETC利用照会の口座。種類が「その他」の口座だけが true にできる）
@@ -1607,6 +1609,8 @@ model LedgerPointSetting {
   color          String? @db.VarChar(7)
   hidden         Boolean @default(false)
   lastSeenAmount Int?
+  /// 移した先の口座（Issue #2195）。null は未移行。移したポイントはZaimの値を出さない。外部キーは張らない（口座の削除・結合で外す・付け替える）
+  accountId      Int?
   user           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, itemKey])

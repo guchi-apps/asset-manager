@@ -24,7 +24,7 @@ let pointKey = 0
 export const newPointEarning = (partial: Partial<PointEarningDraft> = {}): PointEarningDraft => ({ key: ++pointKey, accountId: "", points: "", ...partial })
 
 /** 欄が使う口座の項目。取引の入力画面とレシートの確認画面（#1933）で共有する */
-export type PointEarningAccount = Pick<LedgerAccountView, "id" | "name" | "pointRateBp" | "pointBonusLagDays" | "zaimLinked">
+export type PointEarningAccount = Pick<LedgerAccountView, "id" | "name" | "pointRateBp" | "pointBonusLagDays" | "feedSynced">
 
 /** 入力中のポイントを整数に読む。読めなければ 0 */
 export function readPoints(text: string): number {
@@ -37,7 +37,7 @@ export function readPoints(text: string): number {
  * - 自動計算の口座（PayPayポイントなど）で払ったときは、その口座の行を見込みつきで出し、実際のポイント数で上書きできる
  * - 自動計算の行の「ポイントなし」は 0pt を入れる（その支払いは付かなかった、として保存する）
  * - 「ポイントカードを追加」で、ポイント口座（Vポイントなど）を選び、付いたポイント数を入れる。
- *   Zaimと連携している口座も選べるが、残高はZaimの同期で動くので、入れたポイントは取引の記録だけにする（#1971）
+ *   明細を取り込んでいる口座も選べるが、残高は明細の取り込みで動くので、入れたポイントは取引の記録だけにする（#1971）
  */
 export function PointEarningsSection({
     auto,
@@ -65,7 +65,7 @@ export function PointEarningsSection({
     const autoBonus = auto && autoValue.trim() !== "" ? readPoints(autoValue) - auto.estimate : 0
 
     const noPoints = autoValue.trim() === "0"
-    const zaimLinkedSelected = rows.some((r) => candidates.find((a) => String(a.id) === r.accountId)?.zaimLinked)
+    const feedSyncedSelected = rows.some((r) => candidates.find((a) => String(a.id) === r.accountId)?.feedSynced)
 
     return (
         <RowGroup>
@@ -138,7 +138,7 @@ export function PointEarningsSection({
                                 {options.map((a) => (
                                     <SelectItem key={a.id} value={String(a.id)}>
                                         {a.name}
-                                        {a.zaimLinked && <span className="ml-2 text-xs text-muted-foreground">Zaim連携</span>}
+                                        {a.feedSynced && <span className="ml-2 text-xs text-muted-foreground">明細連携</span>}
                                     </SelectItem>
                                 ))}
                             </SelectContent>
@@ -165,9 +165,9 @@ export function PointEarningsSection({
                     </div>
                 )
             })}
-            {zaimLinkedSelected && (
+            {feedSyncedSelected && (
                 <p className="px-4 pb-2 pl-12 text-xs text-muted-foreground sm:px-3.5 sm:pl-11">
-                    Zaim連携の口座は残高がZaimの同期で動くため、入れたポイントは取引の記録だけにして残高には足しません。
+                    明細連携の口座は残高が明細の取り込みで動くため、入れたポイントは取引の記録だけにして残高には足しません。
                 </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/50 px-4 py-1.5 sm:px-3.5">

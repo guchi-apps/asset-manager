@@ -41,6 +41,8 @@ export interface ZaimPoint {
     expirations?: ZaimPointExpiration[]
     /** Zaimが返さなくなったため、記録済みの名前から0ptで補ったもの（Issue #1603）。残高の鮮度は無い */
     filled?: boolean
+    /** Zaimを読んでおらず、最後に見た残高を出しているもの（Issue #2195） */
+    saved?: boolean
 }
 
 /** ポイントの有効期限別の1行。`date` は `YYYY-MM-DD` */

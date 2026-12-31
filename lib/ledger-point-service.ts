@@ -5,11 +5,14 @@
  * 取引の入力画面の「ポイント還元」欄で入れたポイント（`LedgerPointEarning`。#1583）も足す。
  * - 自動計算の口座では、その取引の自動計算をポイント数で上書きする
  * - 自動計算の無いポイント口座（Vポイントなど）では、支払い日に付与済みとして足す。照合待ち（MATCH_PENDING）の取引は数えない
- * - Zaimと対応付けたポイント口座も選べる（#1971）が、Zaimの同期で残高が動くので残高には数えない（二重計上を防ぐ）。
- *   対応を外した後も、外す前のぶんは数えない（#1977。`countedManualPoints`）
+ * - 明細が同期で入る口座（Zaim・MEと対応付け、明細の取得元が「取らない」でない）も選べる（#1971）が、同期で残高が動くので
+ *   残高には数えない（二重計上を防ぐ。`isFeedSynced`・#2195）。同期を外した後も、外す前のぶんは数えない（#1977。`countedManualPoints`）
  */
 import { Prisma } from "@prisma/client"
-import { lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { lockAccountForDelete, lockAccountsForWrite } from "@/lib/ledger-account-lock"
+import { MF_PROVIDER, NO_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { statementSourceAt, type AccountImportSetting } from "@/lib/ledger-sources/routing"
+import { getCalendarDayKey } from "@/lib/valuation-day"
 import { prisma } from "@/lib/prisma"
 import { paidByAccount } from "@/lib/ledger-payments"
 import { computeManualPointAccrual, computePointAccrual, pointsFromRate, type PointAccrual, type PointAccrualSettings } from "@/lib/point-accrual"
@@ -36,18 +39,61 @@ export function pointSettingsOf(a: PointAccountRow): (PointAccrualSettings & { s
     }
 }
 
-/** Zaimの口座と対応付けた家計簿の口座の id（Zaimの同期で残高が動く。#1583 で手入力のポイントの対象から外す） */
-export async function loadZaimLinkedAccountIds(userId: string): Promise<Set<number>> {
-    const rows = await prisma.ledgerSourceAccountMapping.findMany({
-        where: { userId, provider: "zaim", target: "ACCOUNT", accountId: { not: null } },
-        select: { accountId: true },
-    })
-    return new Set(rows.map((r) => r.accountId as number))
+/**
+ * 明細の同期で残高が動く口座か（#2195）。`providers` はその口座へ対応付けた取り込み元。
+ * 明細を「取らない」口座は、対応が残っていても動かない。MEへ切り替えた口座は、Zaimの対応だけでも動くものとして扱う
+ * （切り替え前に入れたポイントは、Zaimの明細で動いた残高に含まれているため）
+ */
+export function isFeedSynced(account: AccountImportSetting, providers: ReadonlySet<string>, today: string): boolean {
+    const source = statementSourceAt(account, today)
+    if (source === NO_PROVIDER) return false
+    return providers.has(ZAIM_PROVIDER) || (source === MF_PROVIDER && providers.has(MF_PROVIDER))
+}
+
+type FeedSyncDb = Pick<Prisma.TransactionClient, "ledgerAccount" | "ledgerSourceAccountMapping">
+
+/** 明細の同期で残高が動く口座の id。手入力のポイントを残高に足さない（`countsManualPoints`）。`ids` を渡せばその口座だけを見る */
+export async function loadFeedSyncedAccountIds(userId: string, db: FeedSyncDb = prisma, ids?: readonly number[]): Promise<Set<number>> {
+    const [accounts, mappings] = await Promise.all([
+        db.ledgerAccount.findMany({
+            where: { userId, ...(ids ? { id: { in: [...ids] } } : {}) },
+            select: { id: true, importProvider: true, importSwitchDate: true },
+        }),
+        db.ledgerSourceAccountMapping.findMany({
+            where: { userId, target: "ACCOUNT", accountId: ids ? { in: [...ids] } : { not: null } },
+            select: { accountId: true, provider: true },
+        }),
+    ])
+    const providers = new Map<number, Set<string>>()
+    for (const m of mappings) {
+        const id = m.accountId as number
+        providers.set(id, (providers.get(id) ?? new Set()).add(m.provider))
+    }
+    const today = getCalendarDayKey(new Date())
+    return new Set(accounts.filter((a) => isFeedSynced(a, providers.get(a.id) ?? new Set(), today)).map((a) => a.id))
+}
+
+/**
+ * 口座の対応・明細の取得元を変える処理を包む（#1977・#2195）。変更で明細の同期から外れた口座には、外した時刻と、その時点の
+ * ポイント（同期で動いた残高に含まれているぶん）を残す（`countedManualPoints`）。口座の行に排他ロックを取ってから読むので、
+ * 同じ口座の対応を並行して外しても、残りの対応を互いに古い内容で数えない
+ */
+export async function keepPointBaseOnUnsync<T>(tx: Prisma.TransactionClient, userId: string, accountId: number | null, change: () => Promise<T>): Promise<T> {
+    if (accountId === null) return change()
+    await lockAccountForDelete(tx, userId, accountId)
+    const before = await loadFeedSyncedAccountIds(userId, tx, [accountId])
+    const result = await change()
+    if (!before.has(accountId)) return result
+    const after = await loadFeedSyncedAccountIds(userId, tx, [accountId])
+    if (after.has(accountId)) return result
+    await tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: { pointZaimUnlinkedAt: new Date() } })
+    await tx.$executeRaw`UPDATE LedgerPointEarning SET zaimCountedPoints = points WHERE userId = ${userId} AND accountId = ${accountId}`
+    return result
 }
 
 /**
  * 取引の入力画面でポイントを入れられる口座か（#1583）。種類「ポイント」の口座ならどれでもよい。
- * Zaimと対応付けた口座も選べる（#1971。入れたポイントは取引の記録として残し、残高には足さない。`countsManualPoints`）
+ * 明細が同期で入る口座も選べる（#1971。入れたポイントは取引の記録として残し、残高には足さない。`countsManualPoints`）
  */
 export function canEarnPoints(a: Pick<PointAccountRow, "kind">): boolean {
     return a.kind === "POINT"
@@ -55,11 +101,11 @@ export function canEarnPoints(a: Pick<PointAccountRow, "kind">): boolean {
 
 /**
  * 取引の入力画面で入れたポイントを、自動計算の無い口座の残高（利用可能）に足すか（#1583）。
- * Zaimと対応付けた口座は、Zaimの同期で残高が動くので足さない（二重計上を防ぐ）。自動計算の口座は対応付けていても数える
+ * 明細の同期で残高が動く口座（`isFeedSynced`）には足さない（二重計上を防ぐ）。自動計算の口座は同期していても数える
  */
-export function countsManualPoints(a: Pick<PointAccountRow, "id" | "kind" | "pointSourceAccountId">, zaimLinked: ReadonlySet<number>): boolean {
+export function countsManualPoints(a: Pick<PointAccountRow, "id" | "kind" | "pointSourceAccountId">, feedSynced: ReadonlySet<number>): boolean {
     if (a.kind !== "POINT") return false
-    return a.pointSourceAccountId !== null || !zaimLinked.has(a.id)
+    return a.pointSourceAccountId !== null || !feedSynced.has(a.id)
 }
 
 /**
@@ -88,12 +134,12 @@ export function removedPointBaseAdjustments(
     userId: string,
     rows: readonly { accountId: number; zaimCountedPoints: number; entry: { date: string; status: string } }[],
     accounts: readonly { id: number; kind: string; pointSourceAccountId: number | null; openingDate: string | null; pointZaimUnlinkedAt: Date | null }[],
-    zaimLinked: ReadonlySet<number>
+    feedSynced: ReadonlySet<number>
 ) {
     return rows.flatMap((row) => {
         const account = accounts.find((a) => a.id === row.accountId)
         if (!account || account.pointZaimUnlinkedAt === null || account.pointSourceAccountId !== null) return []
-        if (!countsManualPoints(account, zaimLinked)) return []
+        if (!countsManualPoints(account, feedSynced)) return []
         if (row.zaimCountedPoints <= 0 || row.entry.status === "MATCH_PENDING") return []
         if (account.openingDate !== null && row.entry.date < account.openingDate) return []
         return [{
@@ -129,17 +175,14 @@ export async function loadRemovedPointBaseAdjustments(
     const targets = rows.filter((r) => r.accountId !== exceptAccountId)
     if (targets.length === 0) return []
     const ids = [...new Set(targets.map((r) => r.accountId))]
-    const [accounts, mappings] = await Promise.all([
+    const [accounts, synced] = await Promise.all([
         db.ledgerAccount.findMany({
             where: { userId, id: { in: ids } },
             select: { id: true, kind: true, pointSourceAccountId: true, openingDate: true, pointZaimUnlinkedAt: true },
         }),
-        db.ledgerSourceAccountMapping.findMany({
-            where: { userId, provider: "zaim", target: "ACCOUNT", accountId: { in: ids } },
-            select: { accountId: true },
-        }),
+        loadFeedSyncedAccountIds(userId, db, ids),
     ])
-    return removedPointBaseAdjustments(userId, targets, accounts, new Set(mappings.map((m) => m.accountId as number)))
+    return removedPointBaseAdjustments(userId, targets, accounts, synced)
 }
 
 const ENTRY_LOCK_CHUNK = 500
@@ -231,14 +274,14 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         const settings = pointSettingsOf(a)
         return settings ? [{ id: a.id, settings }] : []
     })
-    const [rows, earnings, zaimLinked, unlinked] = await Promise.all([
+    const [rows, earnings, feedSynced, unlinked] = await Promise.all([
         loadSourceEntries(userId, targets, asOf),
         prisma.ledgerPointEarning.findMany({
             // 支出以外へ変えた取引の行も読む。ポイントは0として数え、基準値の差（減額）だけを残す
             where: { userId, accountId: { in: pointAccounts.map((a) => a.id) }, entry: { status: { not: "MATCH_PENDING" } } },
             select: { entryId: true, accountId: true, points: true, zaimCountedPoints: true, entry: { select: { date: true, kind: true } } },
         }),
-        loadZaimLinkedAccountIds(userId),
+        loadFeedSyncedAccountIds(userId),
         prisma.ledgerAccount.findMany({
             where: { userId, id: { in: pointAccounts.map((a) => a.id) }, pointZaimUnlinkedAt: { not: null } },
             select: { id: true, pointZaimUnlinkedAt: true },
@@ -258,8 +301,8 @@ export async function loadPointAccruals(userId: string, accounts: readonly Point
         result.set(t.id, computePointAccrual(entries.filter((e) => e.amount !== 0), t.settings, asOf))
     }
     for (const a of pointAccounts) {
-        // 自動計算の口座の行は上の上書きとして使ったので、ここでは足さない。Zaimと対応付けた口座は同期の残高のまま
-        if (pointSettingsOf(a) || !countsManualPoints(a, zaimLinked)) continue
+        // 自動計算の口座の行は上の上書きとして使ったので、ここでは足さない。明細が同期で入る口座は同期の残高のまま
+        if (pointSettingsOf(a) || !countsManualPoints(a, feedSynced)) continue
         const since = unlinkedAt.get(a.id) ?? null
         const own = earnings
             .filter((e) => e.accountId === a.id)

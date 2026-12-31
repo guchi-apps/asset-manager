@@ -52,6 +52,7 @@ import { DateField } from "@/components/ui/date-field"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { formatYen } from "@/components/ledger/format"
 import { HelpTip } from "@/components/ui/help-tip"
+import { formatLedgerPointBalance, pointBalanceOf } from "@/lib/ledger-points"
 
 const UNSET = "unset"
 const INFO = "info"
@@ -234,7 +235,7 @@ function ImportSourceControl({ account, busy, run }: { account: LedgerAccountVie
 
 /** 取得した残高の表示。MEで預金と負債の両方があるときは並べる */
 function balanceText(balances: readonly RowBalance[]): string {
-    if (balances.length === 1) return formatYen(balances[0].amount)
+    if (balances.length === 1) return balances[0].kind === "point" ? `${balances[0].amount.toLocaleString("ja-JP")} ポイント・マイル` : formatYen(balances[0].amount)
     return balances.map((b) => `${b.kind === "liability" ? "負債" : "預金"} ${formatYen(b.amount)}`).join(" / ")
 }
 
@@ -396,7 +397,9 @@ function AccountRow({
     // 非表示の口座は、いま対応付けている場合だけ候補に残す
     const current = account && !all.some((a) => a.id === account.id) ? [account] : []
     // 一致する口座を先頭に出す。自動では対応付けない
-    const candidates = [...current, ...all].sort((a, b) => Number(matched.has(b.id)) - Number(matched.has(a.id)))
+    // MEのポイントの行は、ポイントの口座だけに対応付ける（#2195）
+    const pointRow = balances.some((b) => b.kind === "point")
+    const candidates = [...current, ...all].filter((a) => !pointRow || a.kind === "POINT").sort((a, b) => Number(matched.has(b.id)) - Number(matched.has(a.id)))
     const select = (value: string) => run(key, () => setAccountMappingAction(row.provider, row.externalName, value))
     const counts = row.balanceOnly
         ? "取引なし"
@@ -444,6 +447,9 @@ function AccountRow({
                             <span>明細の取得元が{account.importProvider === NO_PROVIDER ? "「取らない」" : "Zaim"}のため取り込みません</span>
                         )}
                     </div>
+                    {pointRow && candidates.length === 0 && (
+                        <p className="text-xs text-muted-foreground">対応付けられるポイントの口座がありません。口座タブで種類が「ポイント」の口座を作ってください。</p>
+                    )}
                     <div role="group" aria-label={`${row.externalName} の対応先`} className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                         {candidates.map((a) => (
                             <OptionButton
@@ -457,13 +463,13 @@ function AccountRow({
                                         <span className="font-semibold text-emerald-700 dark:text-emerald-400">残高が一致</span>
                                     ) : a.hidden ? "非表示の口座" : null
                                 }
-                                amount={formatYen(a.balance)}
+                                amount={a.kind === "POINT" ? formatLedgerPointBalance(pointBalanceOf(a), a.pointUnit) : formatYen(a.balance)}
                                 onClick={() => select(String(a.id))}
                             />
                         ))}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                        {unmapped && (
+                        {unmapped && !pointRow && (
                             <Button
                                 variant="outline"
                                 size="sm"
@@ -483,7 +489,7 @@ function AccountRow({
                         )}
                         {row.target !== null && (
                             <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => select(UNSET)}>
-                                {hasAccountDetail(row.provider, row.externalName) ? "連携先の対応に従う" : "対応を外す"}
+                                {hasAccountDetail(row.provider, row.externalName) && !pointRow ? "連携先の対応に従う" : "対応を外す"}
                             </Button>
                         )}
                         {row.target === "ACCOUNT" && row.accountId !== null && (

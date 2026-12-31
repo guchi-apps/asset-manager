@@ -19,7 +19,7 @@ Zaimを止めるまでの計画と条件は `docs/zaim-to-moneyforward.md`。
 - 残高を使えないカード・ローンと、取得元を指定した口座は、口座のカードに理由を出して家計簿の計算の残高を使う
   （`explainUnmatchedBalances`）。MEが負債を返さない（`unavailable: ["liabilities"]`）ときもここに出す
 - 投資資産の評価額の取得元（`Category.valuationSource`）とは別の設定のまま
-- ポイントの口座は取得元を選べるが、MEのポイントはまだ読まない（#2195）
+- ポイントの口座は、MEの `points`（`金融機関／名称` ごとの数量）を対応付けて残高に使う（#2195。`docs/ledger-points.md`）
 
 ## 口座ごとの取り込み元と切り替え日
 
