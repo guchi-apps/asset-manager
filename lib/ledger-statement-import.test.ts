@@ -52,6 +52,11 @@ test("口座間の移動は振替。相手が分からなければ選んでも�
     assert.deepEqual(suggestEntry(read(-1000, "transfer"), 1, accounts), { kind: "TRANSFER", counterAccountId: null })
 })
 
+test("振替の相手は、摘要に名前が出てくる口座が1つならそれ（#2231）", () => {
+    const named = [...accounts, { id: 90, name: "架空銀行 旅行", kind: "BANK", withdrawalAccountId: null }]
+    assert.deepEqual(suggestEntry(read(-1000, "transfer", { description: "普通 円 旅行" }), 1, named), { kind: "TRANSFER", counterAccountId: 90 })
+})
+
 test("カードの画面の利用は正の数でも支出、返金は収入。銀行の口座では符号のまま", () => {
     assert.equal(statementDirection(read(1000, "expense"), "CARD"), "out")
     assert.equal(statementDirection(read(-1000, "refund"), "CARD"), "in")

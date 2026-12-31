@@ -100,7 +100,7 @@ export interface ReadBalanceGroup {
     /** 画像に書かれていた口座名。CSVならファイル名 */
     label: string
     rows: DayBalance[]
-    /** 画像から読んだ取引（#2084）。CSVには無い */
+    /** 読み取った取引（#2084・#2231） */
     entries?: ReadStatementRow[]
 }
 

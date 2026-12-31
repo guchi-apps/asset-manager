@@ -1,11 +1,12 @@
 /**
- * 銀行の入出金明細CSVから、日付ごとの最後の残高を取り出す（Issue #2077）。AIは使わない。DBに触らない純粋な関数。
- * 取り出すのは残高だけで、CSVの明細は取引として登録しない（Zaimの明細と二重になる原因を増やさないため）。
+ * 銀行の入出金明細CSVから、日付ごとの最後の残高（Issue #2077）と取引の行（#2231）を取り出す。AIは使わない。DBに触らない純粋な関数。
+ * 取引は画像からの登録（#2084）と同じ確認画面に出し、二重になりそうな行はそこで外す（`lib/ledger-statement-import.ts`）。
  *
  * 銀行ごとに列の並び・名前・行の向きが違うので、見出しの名前で列を探し、行の向きは残高のつながりで見分ける（`dayEndBalances`）。
  */
 import { dayEndBalances, type DayBalance, type StatementBalanceRow } from "@/lib/ledger-balance-record"
 import { isValidIsoDate, parseYen } from "@/lib/ledger-input"
+import type { ReadStatementRow, StatementNature } from "@/lib/ledger-statement-import"
 import { decodeCsvBytes, parseCsv } from "@/lib/ledger-sources/zaim/csv"
 
 const HEADER_PATTERNS = {
@@ -13,7 +14,17 @@ const HEADER_PATTERNS = {
     balance: /残高/,
     out: /出金|引き?出し?|お?支払/,
     in: /入金|預け?入れ?|お?預り/,
+    description: /摘要|内容|明細/,
 } as const
+
+/** 摘要から、明細の行が何の動きかを推定する。当てはまらなければ入出金の向きだけで収入か支出 */
+export function statementNature(description: string, change: number): StatementNature {
+    const text = description.normalize("NFKC").toUpperCase().replace(/\s+/g, " ").trim()
+    if (/ATM/.test(text)) return change < 0 ? "cash_withdrawal" : "cash_deposit"
+    if (/口座振替|引落/.test(text) && /カード|ニコス|ジェーシービー|JCB/.test(text)) return "card_payment"
+    if (/^(普通|定期) ?円|ハイブリッド預金|^フリカエ/.test(text)) return "transfer"
+    return change < 0 ? "expense" : "income"
+}
 
 /** 見出しの行は、口座番号などの前置きのあとに来ることがある */
 const HEADER_SEARCH_ROWS = 20
@@ -33,6 +44,8 @@ function yenCell(row: readonly string[], index: number): number | null {
 
 export interface BalanceCsvResult {
     rows: DayBalance[]
+    /** 入出金額のある行。新しい順とは限らない */
+    entries: ReadStatementRow[]
     /** 日付か残高を読めなかった行数 */
     skipped: number
 }
@@ -52,7 +65,9 @@ export function readBalanceCsv(bytes: Uint8Array): BalanceCsvResult {
         balance: find(HEADER_PATTERNS.balance),
         out: find(HEADER_PATTERNS.out),
         in: find(HEADER_PATTERNS.in),
+        description: header.findIndex((c) => HEADER_PATTERNS.description.test(c) && !HEADER_PATTERNS.date.test(c)),
     }
+    const entries: ReadStatementRow[] = []
     const rows: StatementBalanceRow[] = []
     let skipped = 0
     for (const cells of table.slice(headerIndex + 1)) {
@@ -66,7 +81,10 @@ export function readBalanceCsv(bytes: Uint8Array): BalanceCsvResult {
         const received = yenCell(cells, column.in)
         const change = paid === null && received === null ? null : (received ?? 0) - Math.abs(paid ?? 0)
         rows.push({ date, change, balance })
+        if (change === null || change === 0) continue
+        const description = column.description < 0 ? "" : (cells[column.description] ?? "").normalize("NFKC").replace(/\s+/g, " ").trim()
+        entries.push({ date, change, balance, description, nature: statementNature(description, change), counterAccountId: null, categoryId: null })
     }
     if (rows.length === 0) throw new Error("残高を読める行がありませんでした")
-    return { rows: dayEndBalances(rows), skipped }
+    return { rows: dayEndBalances(rows), entries, skipped }
 }
