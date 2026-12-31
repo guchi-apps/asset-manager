@@ -31,7 +31,8 @@ export async function exportLedgerCsvAction(from: string, to: string): Promise<C
         ])
         const ids = entries.map((e) => e.id)
         const records = await prisma.ledgerSourceRecord.findMany({
-            where: { userId, OR: [{ date }, { entryId: { in: ids } }, { duplicateOfEntryId: { in: ids } }] },
+            // 期間の指定が無いときは全件。PrismaはORの中の空の条件を落とす（#2221）
+            where: from || to ? { userId, OR: [{ date }, { entryId: { in: ids } }, { duplicateOfEntryId: { in: ids } }] } : { userId },
             orderBy: [{ date: "asc" }, { id: "asc" }],
         })
         const accountName = new Map(accounts.map((a) => [a.id, a.name]))
