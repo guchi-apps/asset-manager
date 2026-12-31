@@ -12,6 +12,9 @@ export const LEGACY_RECEIPT_STATUSES = ["SENT_TO_ZAIM", "REPLACED", "MANUAL_ACTI
 /** 家計簿の取り込みに続けて自動で家計簿へ登録する取り込み元（Zaimの連携明細。#1005・#1479） */
 export const LINKED_RECEIPT_SOURCES = ["SMART_RECEIPT", "AMAZON"] as const
 
+/** 注文確認メールから自動で取り込んだ明細の `ReceiptImport.sourceKey` の接頭辞（#2200）。`source` は `GMAIL` */
+export const ORDER_MAIL_KEY_PREFIX = "order:"
+
 export interface LedgerStateEntry {
     id: number
     status: string

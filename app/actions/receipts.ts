@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { buildMorrowMailUrl } from "@/lib/morrow-link"
+import { ORDER_MAIL_SOURCE, sourceMailId } from "@/lib/order-mail/records"
 import { PAYMENT_IMPORT_SOURCES } from "@/lib/payment-import"
 import type { StoreContactInput } from "@/lib/receipt-store-contact"
 import {
@@ -425,8 +426,8 @@ export async function getReceiptDetailAction(
             suggestYenConversion(receipt),
             receipt.source === "GMAIL" || receipt.source === "EXTERNAL_APP"
                 ? prisma.externalPaymentImport.findFirst({
-                      where: { userId: auth.userId, source: { in: [...PAYMENT_IMPORT_SOURCES] }, receiptId: receipt.id },
-                      select: { source: true, externalId: true, skipReason: true },
+                      where: { userId: auth.userId, source: { in: [...PAYMENT_IMPORT_SOURCES, ORDER_MAIL_SOURCE] }, receiptId: receipt.id },
+                      select: { source: true, externalId: true, skipReason: true, sourceMetadata: true },
                   })
                 : Promise.resolve(null),
         ])
@@ -457,7 +458,7 @@ export async function getReceiptDetailAction(
                 replacedAt: receipt.replacedAt?.toISOString() ?? null,
                 sourceExcludedAt: receipt.sourceExcludedAt?.toISOString() ?? null,
                 zaimRegisterError: receipt.zaimRegisterError,
-                morrowMailUrl: buildMorrowMailUrl(paymentImport?.source === "gmail" ? paymentImport.externalId : undefined),
+                morrowMailUrl: buildMorrowMailUrl(paymentImport ? sourceMailId(paymentImport) : undefined),
                 importReason: receipt.status === "REVIEW_REQUIRED" ? (paymentImport?.skipReason ?? null) : null,
                 items: receipt.items.map((item) => ({
                     id: item.id,
