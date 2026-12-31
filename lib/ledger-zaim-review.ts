@@ -16,9 +16,14 @@ import type { Prisma } from "@prisma/client"
 import { prisma } from "@/lib/prisma"
 import { LEDGER_PROVIDERS, MF_PROVIDER } from "@/lib/ledger-sources/mapping"
 import { categoryPathText } from "@/lib/ledger-filters"
-import { LINKED_RECEIPT_SOURCES } from "@/lib/ledger-receipt-status"
+import { LINKED_RECEIPT_SOURCES, ORDER_MAIL_KEY_PREFIX } from "@/lib/ledger-receipt-status"
 
-const LINKED_SOURCE_LABELS: Record<string, string> = { SMART_RECEIPT: "スマートレシート", AMAZON: "Amazon" }
+const LINKED_SOURCE_LABELS: Record<string, string> = { SMART_RECEIPT: "スマートレシート", AMAZON: "Amazon", GMAIL: "注文メール" }
+
+/** 自動で家計簿へ登録する取り込み元の明細。注文メール（#2200）は `source` が手動の取り込みと同じ `GMAIL` なので `sourceKey` で見分ける */
+const AUTO_REGISTERED_RECEIPT = {
+    OR: [{ source: { in: [...LINKED_RECEIPT_SOURCES] } }, { source: "GMAIL", sourceKey: { startsWith: ORDER_MAIL_KEY_PREFIX } }],
+} satisfies Prisma.ReceiptImportWhereInput
 
 /**
  * 確認の対象になる取引の条件。`linkedEntryIds` はスマートレシート・Amazonから登録した取引のid。
@@ -48,7 +53,7 @@ async function loadLinkedEntryIds(userId: string, candidateIds?: readonly number
         ).map((e) => e.id)
     if (ids.length === 0) return []
     const receipts = await prisma.receiptImport.findMany({
-        where: { userId, source: { in: [...LINKED_RECEIPT_SOURCES] }, ledgerEntryId: { in: [...ids] } },
+        where: { userId, ...AUTO_REGISTERED_RECEIPT, ledgerEntryId: { in: [...ids] } },
         select: { ledgerEntryId: true },
     })
     return [...new Set(receipts.map((r) => r.ledgerEntryId).filter((id): id is number => id !== null))]
@@ -102,7 +107,7 @@ export async function loadUnreviewedZaimEntries(userId: string): Promise<ZaimRev
     // Zaimのカード明細にスマートレシートが付いた（`attached`）場合も、取引は1行のまま取り込み元を添える
     const receipts = entries.length
         ? await prisma.receiptImport.findMany({
-              where: { userId, source: { in: [...LINKED_RECEIPT_SOURCES] }, ledgerEntryId: { in: entries.map((e) => e.id) } },
+              where: { userId, ...AUTO_REGISTERED_RECEIPT, ledgerEntryId: { in: entries.map((e) => e.id) } },
               select: { ledgerEntryId: true, source: true },
           })
         : []
