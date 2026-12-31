@@ -33,6 +33,7 @@ import {
     pickAccountDetailNames,
     pickEntryUpdate,
     pickRoundedIdRekeys,
+    pickCoverageRivals,
     pickUncoveredRecords,
     preSwitchFloor,
     coverageFacetOf,
@@ -390,7 +391,7 @@ export async function syncSourceSnapshotLocked(
         ;(keep ? accepted : rejected).push(r)
     }
     // 切り替え日より前のMEの明細は、家計簿に対応する取引が無いものだけ取り込む（#2219）
-    const preSwitch = provider === MF_PROVIDER ? await findPreSwitchArrivals(userId, snapshot.records, rejected, accounts, resolver) : []
+    const preSwitch = provider === MF_PROVIDER ? await findPreSwitchArrivals(userId, snapshot.records, rejected, existingById, accounts, resolver) : []
     const preSwitchIds = new Set(preSwitch.map((r) => r.externalId))
     counts.otherSource += rejected.length - preSwitch.length
     const incomingRecords = [...accepted, ...preSwitch]
@@ -780,6 +781,7 @@ async function findPreSwitchArrivals(
     userId: string,
     records: readonly SourceRecordInput[],
     rejected: readonly SourceRecordInput[],
+    existing: ReadonlyMap<string, { duplicateOfEntryId: number | null }>,
     accounts: ReadonlyMap<number, AccountImportSetting>,
     resolver: Awaited<ReturnType<typeof loadMappingResolver>>
 ): Promise<SourceRecordInput[]> {
@@ -817,7 +819,7 @@ async function findPreSwitchArrivals(
     const candidateIds = new Set(candidates.map((r) => r.externalId))
     return pickUncoveredRecords(
         candidates,
-        records.filter((r) => !candidateIds.has(r.externalId)),
+        pickCoverageRivals(records, existing).filter((r) => !candidateIds.has(r.externalId)),
         coverage,
         resolver
     )
