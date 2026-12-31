@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { accountRowTab, matchingAccountIds, type MatchableAccount } from "./data-fetch-mapping-view"
-import { listSourceOptions, toggleAliasName } from "./valuation-test-view"
+import { isOptionUsedBy, listSourceOptions, toggleAliasName } from "./valuation-test-view"
 
 const ids = new Set([1])
 const row = { target: null, accountId: null, entryCount: 0 }
@@ -42,13 +42,35 @@ test("区切り文字を含む項目と、名前欄の上限を超える追加�
     assert.ok("error" in toggleAliasName("あ".repeat(190), "銀行B"))
 })
 
-test("取得できている項目は、同名の銘柄を合計して銘柄・残高の順に並べる", () => {
+const sameNameOptions = () => {
     const holding = { account: "証券A", name: "投信X", amount: 100, lastUpdatedAt: null, occurrence: 1, occurrenceCount: 2 }
-    assert.deepEqual(
-        listSourceOptions({ holdings: [holding, { ...holding, amount: 50, occurrence: 2 }], balances: [{ name: "銀行B", amount: 10, lastUpdatedAt: null }] }),
-        [
-            { name: "証券A/投信X", amount: 150, rows: 2 },
-            { name: "銀行B", amount: 10, rows: 1 },
-        ]
-    )
+    return listSourceOptions({
+        holdings: [{ ...holding, profit: 30 }, { ...holding, amount: 50, occurrence: 2, profit: -5 }],
+        balances: [{ name: "銀行B", amount: 10, lastUpdatedAt: null }],
+    })
+}
+
+test("同名の銘柄は、合計のあとに1行ずつの候補を並べる", () => {
+    const base = { title: "証券A/投信X", holdingName: "投信X", rows: 2 }
+    assert.deepEqual(sameNameOptions(), [
+        { ...base, name: "証券A/投信X", amount: 150 },
+        { ...base, name: "証券A/投信X#1", amount: 100, row: 1, profit: 30 },
+        { ...base, name: "証券A/投信X#2", amount: 50, row: 2, profit: -5 },
+        { name: "銀行B", title: "銀行B", amount: 10, rows: 1 },
+    ])
+})
+
+test("合計と行の指定は入れ替え、行どうしは一緒に指定できる", () => {
+    assert.deepEqual(toggleAliasName("証券A/投信X,銀行B", "証券A/投信X#1"), { alias: "銀行B,証券A/投信X#1" })
+    assert.deepEqual(toggleAliasName("証券A/投信X#1", "証券A/投信X#2"), { alias: "証券A/投信X#1,証券A/投信X#2" })
+    assert.deepEqual(toggleAliasName("証券A/投信X#1,証券A/投信X#2", "証券A/投信X"), { alias: "証券A/投信X" })
+})
+
+test("合計の指定と行の指定は、互いに使用中として扱う", () => {
+    const [total, first, second] = sameNameOptions()
+    for (const alias of ["証券A/投信X", "投信X"]) assert.equal(isOptionUsedBy(alias, second), true)
+    assert.equal(isOptionUsedBy("証券A/投信X#1", total), true)
+    assert.equal(isOptionUsedBy("証券A/投信X#1", first), true)
+    assert.equal(isOptionUsedBy("証券A/投信X#1", second), false)
+    assert.equal(isOptionUsedBy(null, total), false)
 })
