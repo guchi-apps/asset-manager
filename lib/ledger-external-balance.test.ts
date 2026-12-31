@@ -1,7 +1,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, explainUnmatchedBalances,
-    matchExternalBalances, parseReconcileMode, planExternalReconciliation, unreadExternalSources, unreadSourceLabel } from "./ledger-external-balance"
+    matchExternalBalances, parseReconcileMode, pickSavedBalances, planExternalReconciliation, unreadExternalSources, unreadSourceLabel } from "./ledger-external-balance"
 
 const card = { id: 1, name: "三井住友カード", hasStatementFeed: true }
 const bank = { id: 2, name: "住信SBIネット銀行", hasStatementFeed: true }
@@ -198,4 +198,25 @@ it("残高を使えない理由を返す（同じ残高・契約全体だけ・�
     const parted = explainUnmatchedBalances([card(1, "A")], [{ externalName: "架空カード会社", accountId: 1 }], [], [total])
     assert.match(parted.get(1) ?? "", /内訳を別の口座にも/)
     assert.equal(explainUnmatchedBalances([card(1, "架空カード会社")], [], [total], [total]).size, 0)
+})
+
+describe("pickSavedBalances", () => {
+    it("保存した残高は、今回読めなかった明細が届く口座だけに出す（#2194）", () => {
+        const fetchedAt = new Date("2026-01-05T01:30:00Z")
+        const row = (accountId: number, sourceUpdatedAt: Date | null) => ({ accountId, provider: "zaim", amount: 1000, sourceUpdatedAt, fetchedAt })
+        const result = pickSavedBalances(
+            [
+                { id: 1, hasStatementFeed: true },
+                { id: 2, hasStatementFeed: true },
+                { id: 3, hasStatementFeed: false },
+                { id: 4, hasStatementFeed: true },
+            ],
+            [{ accountId: 2 }],
+            [row(1, new Date("2026-01-04T00:00:00Z")), row(2, null), row(3, null), row(4, null)]
+        )
+        assert.deepEqual(result, [
+            { accountId: 1, provider: "zaim", amount: 1000, asOf: "2026-01-04T00:00:00.000Z" },
+            { accountId: 4, provider: "zaim", amount: 1000, asOf: "2026-01-05T01:30:00.000Z" },
+        ])
+    })
 })

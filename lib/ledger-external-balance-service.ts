@@ -3,6 +3,7 @@
  *
  * AIDEのキャッシュ（`/api/money/summary`）を読むだけで、Zaimへは取りに行かない・書き込まない。
  * 画面を開いたあとに別に呼ぶので、AIDEが遅くても家計簿の表示は待たせない。
+ * 読めた残高は保存し、読めなかった口座には最後に保存した残高を `saved` で返す（#2194）。
  */
 import { prisma } from "@/lib/prisma"
 import { describeZaimAideError, fetchZaimSnapshotFromAide, ZaimAideError, type ZaimPoint } from "@/lib/zaim-aide"
@@ -15,9 +16,11 @@ import {
     explainUnmatchedBalances,
     isDebtAccount,
     matchExternalBalances,
+    pickSavedBalances,
     takesExternalBalance,
     type ExternalBalance,
     type ExternalBalanceAccount,
+    type SavedExternalBalance,
 } from "@/lib/ledger-external-balance"
 import { fillMissingPoints, pointsToRecord, type PointSettingView } from "@/lib/ledger-points"
 
@@ -55,6 +58,8 @@ export interface ExternalBalancesView {
     balances: ExternalBalance[]
     /** 残高を取るのに使えなかった口座と理由（#2193）。画面は家計簿の計算の残高を出す */
     unmatched: UnmatchedBalance[]
+    /** 今回読めなかった口座の、最後に保存した残高（#2194）。`balances` と違い、口座の残高としては扱わない */
+    saved: SavedExternalBalance[]
     /** Zaimのポイント・マイル（#1533）。`includePoints` を付けなければ常に空 */
     points: ZaimPoint[]
     /** Zaim由来のポイントごとの設定（表示名・色・非表示。キーは `zaim:<ポイント名>`。#1603） */
@@ -77,11 +82,66 @@ export async function loadExternalBalances(userId: string, options: { includePoi
             select: { provider: true, externalName: true, accountId: true, retired: true },
         }),
     ])
+    const view = await readExternalBalances(userId, accounts, mappings, options.includePoints === true)
+    await saveFetchedBalances(userId, view)
+    return { ...view, saved: await loadSavedBalances(userId, accounts, view.balances) }
+}
+
+/** 保存に失敗しても、読めた残高は画面に出す */
+async function saveFetchedBalances(userId: string, view: Omit<ExternalBalancesView, "saved">): Promise<void> {
+    for (const balance of view.balances) {
+        const provider = balance.provider ?? ZAIM_PROVIDER
+        const fetchedAt = (provider === MF_PROVIDER ? view.mf?.fetchedAt : view.fetchedAt) ?? null
+        const data = {
+            userId,
+            provider,
+            sourceName: balance.zaimName,
+            amount: Math.round(balance.amount),
+            sourceUpdatedAt: parseTime(balance.lastUpdatedAt),
+            fetchedAt: parseTime(fetchedAt) ?? new Date(),
+        }
+        try {
+            await prisma.ledgerFetchedBalance.upsert({
+                where: { accountId: balance.accountId },
+                create: { accountId: balance.accountId, ...data },
+                update: data,
+            })
+        } catch (error) {
+            console.error("[ledger] 取得した残高を保存できませんでした", error)
+        }
+    }
+}
+
+function parseTime(value: string | null): Date | null {
+    if (!value) return null
+    const time = new Date(value)
+    return Number.isNaN(time.getTime()) ? null : time
+}
+
+async function loadSavedBalances(
+    userId: string,
+    accounts: readonly ExternalBalanceAccount[],
+    live: readonly ExternalBalance[]
+): Promise<SavedExternalBalance[]> {
+    try {
+        const rows = await prisma.ledgerFetchedBalance.findMany({ where: { userId } })
+        return pickSavedBalances(accounts, live, rows)
+    } catch (error) {
+        console.error("[ledger] 保存した残高を読めませんでした", error)
+        return []
+    }
+}
+
+async function readExternalBalances(
+    userId: string,
+    accounts: readonly (ExternalBalanceAccount & { kind: string; purpose: string | null; importProvider: string | null; importSwitchDate: string | null })[],
+    mappings: { provider: string; externalName: string; accountId: number | null; retired: boolean }[],
+    includePoints: boolean
+): Promise<Omit<ExternalBalancesView, "saved">> {
     // 残高の取得元ごとに分ける。「取らない」の口座はどちらにも入れない（#2193）
     const today = getCalendarDayKey(new Date())
     const zaimAccounts = accounts.filter((a) => balanceSourceAt(a, today) === ZAIM_PROVIDER)
     const mfAccounts = accounts.filter((a) => balanceSourceAt(a, today) === MF_PROVIDER)
-    const includePoints = options.includePoints === true
     const none = { fetchedAt: null, zaimError: null, points: [], pointSettings: {} }
     if (!includePoints && !accounts.some(takesExternalBalance)) return { ...none, mf: null, balances: [], unmatched: [] }
 

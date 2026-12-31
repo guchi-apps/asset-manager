@@ -1688,6 +1688,7 @@ async function deleteAccountLocked(userId: string, accountId: number): Promise<v
             await tx.ledgerPointEarning.deleteMany({ where: { userId, accountId } })
             // 残高の記録（#2077）も消す
             await tx.ledgerBalanceRecord.deleteMany({ where: { userId, accountId } })
+            await tx.ledgerFetchedBalance.deleteMany({ where: { userId, accountId } })
             // クレジットカードの紐付けは外す（カード自体は残る。外部キーを張っていないため。#1586）
             await tx.creditCard.updateMany({ where: { userId, accountId }, data: { accountId: null } })
             // 口座を消す前に、この口座を指す取引が1件も残っていないことを確かめる（残っていたら全体を取り消す）
@@ -1862,6 +1863,8 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
                 SELECT COUNT(*) AS remaining FROM LedgerEntry WHERE userId = ${userId} AND (fromAccountId = ${sourceId} OR toAccountId = ${sourceId}
                     OR EXISTS (SELECT 1 FROM LedgerPayment p WHERE p.entryId = LedgerEntry.id AND p.accountId = ${sourceId}))`
             if (Number(remaining) > 0) throw new Error("結合元を指す取引が残っているため結合を取り消しました。もう一度お試しください")
+            // 結合元の取得した残高（#2194）は消す。結合先のぶんは次の取得で置き換わる
+            await tx.ledgerFetchedBalance.deleteMany({ where: { userId, accountId: sourceId } })
             await tx.ledgerAccount.deleteMany({ where: { id: sourceId, userId } })
             return toMergeImpact(source, target, plan)
         },
@@ -2185,6 +2188,7 @@ export async function deleteAllLedgerData(userId: string): Promise<void> {
         // 自己参照（引き落とし先）を先に外してから、口座を1文で全部消す（#1141）
         prisma.ledgerAccount.updateMany({ where: { userId, withdrawalAccountId: { not: null } }, data: CLEAR_WITHDRAWAL }),
         prisma.ledgerBalanceRecord.deleteMany({ where: { userId } }),
+        prisma.ledgerFetchedBalance.deleteMany({ where: { userId } }),
         prisma.ledgerAccount.deleteMany({ where: { userId } }),
         prisma.ledgerSourceAccountMapping.deleteMany({ where: { userId } }),
         prisma.ledgerSourceCategoryMapping.deleteMany({ where: { userId } }),
