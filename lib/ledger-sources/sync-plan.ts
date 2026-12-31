@@ -642,3 +642,97 @@ export function pickLateArrivals(
     const boundary = Math.max(...candidates.filter((r) => matched.has(r.externalId)).map((r) => numericId(r.externalId)))
     return candidates.filter((r) => !matched.has(r.externalId) && numericId(r.externalId) > boundary)
 }
+
+/* ───────────── MEへの切り替え日より前の日付で、家計簿に無い明細（#2219） ───────────── */
+
+/** 切り替え日より前の明細を、家計簿のどの取引と突き合わせるかの項目。口座は家計簿の口座id */
+export interface CoverageFacet {
+    kind: string
+    date: string
+    amount: number
+    fromAccountId: number | null
+    toAccountId: number | null
+}
+
+/** 日付がずれて記録された取引を、同じ支払いとみなす幅（取り込み元をまたぐ突き合わせと同じ3日） */
+export const PRE_SWITCH_DATE_TOLERANCE_DAYS = 3
+
+/**
+ * さかのぼる下限。切り替え日の7日前が属する月の1日（切り替え日が月初でも、直前の月の分を拾えるようにする）
+ */
+export function preSwitchFloor(switchDate: string): string {
+    const d = new Date(`${switchDate}T00:00:00Z`)
+    d.setUTCDate(d.getUTCDate() - 7)
+    return `${d.toISOString().slice(0, 7)}-01`
+}
+
+/** 明細を、突き合わせに使う形にする。取引にならない明細（情報源の口座・振替の受け側）は null */
+export function coverageFacetOf(record: SourceRecordInput, resolver: SourceResolver): CoverageFacet | null {
+    if (isInfoSourceRecord(record, resolver) || isTransferInRecord(record, resolver)) return null
+    const idOf = (name: string | null) => resolver.account(name).accountId
+    const transferTo = transferToAccountOf(record, resolver)
+    const kind = transferTo != null ? "TRANSFER" : record.kind
+    return {
+        kind,
+        date: record.date,
+        amount: record.amount,
+        fromAccountId: kind === "INCOME" ? null : idOf(record.fromName),
+        toAccountId: kind === "EXPENSE" ? null : (transferTo ?? idOf(record.toName)),
+    }
+}
+
+/** 振替は片側の口座が分からないことがあるので、両方分かっている側だけを比べる（少なくとも片側は一致させる） */
+function sameAccounts(a: CoverageFacet, b: CoverageFacet): boolean {
+    let shared = 0
+    for (const side of ["fromAccountId", "toAccountId"] as const) {
+        if (a[side] === null || b[side] === null) continue
+        if (a[side] !== b[side]) return false
+        shared += 1
+    }
+    return shared > 0
+}
+
+/**
+ * 切り替え日より前の明細のうち、家計簿に対応する取引が無いものを選ぶ（Issue #2219）。**純粋関数。**
+ *
+ * `coverage` は家計簿にある取引（もう一方の取り込み元の明細は、手直し・削除の前の元の値）。1件は1回だけ対応させる。
+ * 先に `others`（候補でないMEの明細）の分を同じ日で引き当て、候補が取引を横取りしないようにする。
+ * 候補は同じ日を先に、残りを日付の近い順に対応させる。
+ */
+export function pickUncoveredRecords(
+    candidates: readonly SourceRecordInput[],
+    others: readonly SourceRecordInput[],
+    coverage: readonly CoverageFacet[],
+    resolver: SourceResolver
+): SourceRecordInput[] {
+    const remaining = [...coverage]
+    const take = (facet: CoverageFacet, tolerance: number): boolean => {
+        let best = -1
+        let bestDistance = tolerance + 1
+        for (let i = 0; i < remaining.length; i++) {
+            const c = remaining[i]
+            if (c.kind !== facet.kind || c.amount !== facet.amount || !sameAccounts(c, facet)) continue
+            const distance = dayDistance(c.date, facet.date)
+            if (distance < bestDistance) {
+                best = i
+                bestDistance = distance
+            }
+        }
+        if (best < 0) return false
+        remaining.splice(best, 1)
+        return true
+    }
+
+    for (const record of others) {
+        const facet = coverageFacetOf(record, resolver)
+        if (facet) take(facet, 0)
+    }
+    let rest = candidates.flatMap((record) => {
+        const facet = coverageFacetOf(record, resolver)
+        return facet ? [{ record, facet }] : []
+    })
+    for (const tolerance of [0, PRE_SWITCH_DATE_TOLERANCE_DAYS]) {
+        rest = rest.filter(({ facet }) => !take(facet, tolerance))
+    }
+    return rest.map(({ record }) => record)
+}

@@ -15,8 +15,8 @@ import type { DataFetchTriggerKey } from "@/lib/data-fetch-view"
 import { loadMappingResolver } from "@/lib/ledger-sources/mapping-service"
 import { decideCrossSource } from "@/lib/ledger-sources/cross-source"
 import { loadCrossSourceCandidates, mergeStatementIntoEntry, releaseDuplicates, type IncomingStatement } from "@/lib/ledger-sources/duplicate-service"
-import { MF_PROVIDER, NO_PROVIDER, providerLabel } from "@/lib/ledger-sources/mapping"
-import { acceptsRecord, earliestMfSwitchDate, usesCrossSource, type AccountImportSetting } from "@/lib/ledger-sources/routing"
+import { MF_PROVIDER, ZAIM_PROVIDER, NO_PROVIDER, providerLabel } from "@/lib/ledger-sources/mapping"
+import { acceptsRecord, accountNamesOf, earliestMfSwitchDate, usesCrossSource, type AccountImportSetting } from "@/lib/ledger-sources/routing"
 import { decideStatement, findStatementMatches } from "@/lib/ledger-receipt-service"
 import type { SourceRecordInput, SourceSnapshot } from "@/lib/ledger-sources/types"
 import {
@@ -33,6 +33,10 @@ import {
     pickAccountDetailNames,
     pickEntryUpdate,
     pickRoundedIdRekeys,
+    pickUncoveredRecords,
+    preSwitchFloor,
+    coverageFacetOf,
+    PRE_SWITCH_DATE_TOLERANCE_DAYS,
     readEditedFields,
     pickLateArrivals,
     pickMergedIntoTransfer,
@@ -379,15 +383,21 @@ export async function syncSourceSnapshotLocked(
     if (provider === MF_PROVIDER) await rekeyRoundedIds(userId, snapshot.records, existingById, existingRows)
     // 口座の取り込み元がもう一方・「取らない」の新しい明細は扱わない（記録済みの明細は今までどおり。#2130）
     const accountIdOf = (name: string) => resolver.account(name).accountId
-    const incomingRecords = snapshot.records.filter((r) => {
-        if (existingById.has(r.externalId) || !routes || acceptsRecord(provider, r, accountIdOf, accounts)) return true
-        counts.otherSource += 1
-        return false
-    })
+    const accepted: SourceRecordInput[] = []
+    const rejected: SourceRecordInput[] = []
+    for (const r of snapshot.records) {
+        const keep = existingById.has(r.externalId) || !routes || acceptsRecord(provider, r, accountIdOf, accounts)
+        ;(keep ? accepted : rejected).push(r)
+    }
+    // 切り替え日より前のMEの明細は、家計簿に対応する取引が無いものだけ取り込む（#2219）
+    const preSwitch = provider === MF_PROVIDER ? await findPreSwitchArrivals(userId, snapshot.records, rejected, accounts, resolver) : []
+    const preSwitchIds = new Set(preSwitch.map((r) => r.externalId))
+    counts.otherSource += rejected.length - preSwitch.length
+    const incomingRecords = [...accepted, ...preSwitch]
     // 開始日より前の明細は、CSVの移行後に届いたもの（#1347）と、それを前に取り込んで記録を持つものだけを扱う
     const preStartNew = incomingRecords.filter((r) => r.date < startDate && !existingById.has(r.externalId))
     const lateArrivals = await findLateArrivals(userId, provider, preStartNew, startDate, resolver)
-    const lateIds = new Set(lateArrivals.map((r) => r.externalId))
+    const lateIds = new Set([...lateArrivals.map((r) => r.externalId), ...preSwitchIds])
     const targets = incomingRecords.filter((r) => {
         if (r.date >= startDate || existingById.has(r.externalId) || lateIds.has(r.externalId)) return true
         counts.beforeStart += 1
@@ -469,7 +479,7 @@ export async function syncSourceSnapshotLocked(
                     amount: next.amount,
                     recordDay: next.date,
                     reason: null,
-                    ...(late ? { detail: LATE_ARRIVAL_DETAIL } : {}),
+                    ...(late ? { detail: preSwitchIds.has(next.externalId) ? PRE_SWITCH_DETAIL : LATE_ARRIVAL_DETAIL } : {}),
                 })
             }
             continue
@@ -756,6 +766,61 @@ async function findLateArrivals(
         select: { kind: true, date: true, amount: true, sourceFromName: true, sourceToName: true },
     })
     return pickLateArrivals(preStartNew, csvEntries, resolver)
+}
+
+const PRE_SWITCH_DETAIL = "MEへの切り替え日より前の日付で、家計簿に対応する取引が無いため取り込んだ明細"
+
+/**
+ * 切り替え日より前の日付で見送るMEの明細のうち、家計簿に無いもの（#2219。判定は `pickUncoveredRecords`）。
+ * 突き合わせる相手は、もう一方の取り込み元の明細の元の値（手直し・削除した分も含むので入り直さない）と、
+ * 取り込みの記録を持たない確定済みの取引（手入力・レシート・CSV）。反映待ちの取引は相手にしない
+ * （カード明細を取り込んで、照合待ちにする）。
+ */
+async function findPreSwitchArrivals(
+    userId: string,
+    records: readonly SourceRecordInput[],
+    rejected: readonly SourceRecordInput[],
+    accounts: ReadonlyMap<number, AccountImportSetting>,
+    resolver: Awaited<ReturnType<typeof loadMappingResolver>>
+): Promise<SourceRecordInput[]> {
+    const candidates = rejected.filter((r) => {
+        const names = accountNamesOf(r)
+        const ids = names.map((name) => resolver.account(name).accountId)
+        if (names.length === 0 || ids.some((id) => id === null)) return false
+        return ids.some((id) => {
+            const account = accounts.get(id as number)
+            const switchDate = account?.importProvider === MF_PROVIDER ? account.importSwitchDate : null
+            return switchDate != null && r.date < switchDate && r.date >= preSwitchFloor(switchDate)
+        })
+    })
+    if (candidates.length === 0) return []
+
+    const dates = candidates.map((r) => r.date).sort()
+    const range = {
+        gte: shiftDay(dates[0], -PRE_SWITCH_DATE_TOLERANCE_DAYS),
+        lte: shiftDay(dates[dates.length - 1], PRE_SWITCH_DATE_TOLERANCE_DAYS),
+    }
+    const [zaimResolver, zaimRows, linkedRows, entries] = await Promise.all([
+        loadMappingResolver(userId, ZAIM_PROVIDER),
+        prisma.ledgerSourceRecord.findMany({ where: { userId, provider: ZAIM_PROVIDER, date: range }, select: { payload: true } }),
+        prisma.ledgerSourceRecord.findMany({ where: { userId, entryId: { not: null } }, select: { entryId: true } }),
+        prisma.ledgerEntry.findMany({
+            where: { userId, date: range, status: "CONFIRMED", origin: { not: "SOURCE" } },
+            select: { id: true, kind: true, date: true, amount: true, fromAccountId: true, toAccountId: true },
+        }),
+    ])
+    const linked = new Set(linkedRows.map((row) => row.entryId))
+    const coverage = [
+        ...zaimRows.flatMap((row) => coverageFacetOf(row.payload as unknown as SourceRecordInput, zaimResolver) ?? []),
+        ...entries.filter((e) => !linked.has(e.id)),
+    ]
+    const candidateIds = new Set(candidates.map((r) => r.externalId))
+    return pickUncoveredRecords(
+        candidates,
+        records.filter((r) => !candidateIds.has(r.externalId)),
+        coverage,
+        resolver
+    )
 }
 
 /** 取り込み元に届かなかった・応答が壊れていたときの記録 */
