@@ -16,29 +16,33 @@ const MF_MILEAGE_ACCOUNT = "ETCマイレージ"
 /** `manual`（手入力）か `mf`（MEから取り込み） */
 export type MileageSource = "manual" | "mf"
 
-/** ある日の還元額（円分） */
+/** ある日の還元額（円分）とポイント数。`LedgerMileageSnapshot` の1行 */
 export interface MileageSnapshot {
     id: number
     /** その値がいつ時点か（JSTの `YYYY-MM-DD`） */
     date: string
-    amount: number
+    /** 還元額を削除してポイント数だけが残った行は null */
+    amount: number | null
     source?: MileageSource
     /** マイレージのポイント数（pt）。MEから取り込んだ値だけが持つ */
     points?: number | null
 }
+
+/** 還元額を持つ値 */
+export type MileageCreditSnapshot = MileageSnapshot & { amount: number }
 
 export interface MileageProgress {
     /** 直近の還元額（円分）。まだ無ければ null */
     credit: { date: string; amount: number; source: MileageSource } | null
     /** ポイント数を持つ最新の日の値（pt）。まだ無ければ null */
     points: { date: string; value: number } | null
-    /** これまでの値（新しい日付から） */
-    snapshots: MileageSnapshot[]
+    /** これまでの還元額（新しい日付から） */
+    snapshots: MileageCreditSnapshot[]
 }
 
 /** 今日以前で日付が最も新しいもの（同じ日付なら id の大きいもの） */
-export function pickLatestMileage(snapshots: readonly MileageSnapshot[], today: string): MileageSnapshot | null {
-    let best: MileageSnapshot | null = null
+export function pickLatestMileage<T extends MileageSnapshot>(snapshots: readonly T[], today: string): T | null {
+    let best: T | null = null
     for (const s of snapshots) {
         if (s.date > today) continue
         if (!best || s.date > best.date || (s.date === best.date && s.id > best.id)) best = s
@@ -47,12 +51,13 @@ export function pickLatestMileage(snapshots: readonly MileageSnapshot[], today: 
 }
 
 export function buildMileageProgress(snapshots: readonly MileageSnapshot[], today: string): MileageProgress {
-    const latest = pickLatestMileage(snapshots, today)
+    const credits = snapshots.filter((s): s is MileageCreditSnapshot => s.amount !== null)
+    const latest = pickLatestMileage(credits, today)
     const withPoints = pickLatestMileage(snapshots.filter((s) => s.points != null), today)
     return {
         credit: latest ? { date: latest.date, amount: latest.amount, source: latest.source ?? "manual" } : null,
         points: withPoints ? { date: withPoints.date, value: withPoints.points! } : null,
-        snapshots: [...snapshots].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)),
+        snapshots: credits.sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)),
     }
 }
 

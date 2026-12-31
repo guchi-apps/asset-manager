@@ -1521,8 +1521,8 @@ model LedgerMileageSnapshot {
   accountId Int
   /// その値がいつ時点の残高か（JSTの `YYYY-MM-DD`）
   date      String        @db.VarChar(10)
-  /// その日の還元の残高（円分。0以上）
-  amount    Int
+  /// その日の還元の残高（円分。0以上）。還元額だけを削除してポイント数が残った行は null
+  amount    Int?
   /// その日のマイレージのポイント数（pt）。MEから取り込んだ行だけが持つ
   points    Int?
   /// `manual`（手入力）か `mf`（MEから取り込み）。同じ日は手入力を優先する
