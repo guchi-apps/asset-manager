@@ -1,6 +1,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, matchExternalBalances, parseReconcileMode, pickSavedBalances, planExternalReconciliation, unreadExternalSources, unreadSourceLabel } from "./ledger-external-balance"
+import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, explainUnmatchedBalances,
+    matchExternalBalances, parseReconcileMode, pickSavedBalances, planExternalReconciliation, unreadExternalSources, unreadSourceLabel } from "./ledger-external-balance"
 
 const card = { id: 1, name: "三井住友カード", hasStatementFeed: true }
 const bank = { id: 2, name: "住信SBIネット銀行", hasStatementFeed: true }
@@ -171,6 +172,32 @@ describe("parseReconcileMode", () => {
         assert.equal(parseReconcileMode("x"), "opening")
         assert.equal(parseReconcileMode("adjustment"), "adjustment")
     })
+})
+
+it("残高の取得元が「取らない」の口座は使わず、指定した口座は明細が届かなくても使う（#2193）", () => {
+    const balances = [{ name: "架空ローン", amount: -1000, lastUpdatedAt: null }]
+    const loan = { id: 1, name: "架空ローン", hasStatementFeed: false }
+    assert.equal(matchExternalBalances([loan], [], balances).size, 0)
+    assert.equal(matchExternalBalances([{ ...loan, balanceProvider: "mf" }], [], balances).get(1)?.amount, -1000)
+    assert.equal(matchExternalBalances([{ ...loan, hasStatementFeed: true, balanceProvider: "none" }], [], balances).size, 0)
+})
+
+it("残高を使えない理由を返す（同じ残高・契約全体だけ・名前なし。#2193）", () => {
+    const card = (id: number, name: string) => ({ id, name, hasStatementFeed: true })
+    const total = { name: "架空カード会社", amount: -3000, lastUpdatedAt: null }
+    const shared = explainUnmatchedBalances(
+        [card(1, "A"), card(2, "B")],
+        [{ externalName: "架空カード会社", accountId: 1 }, { externalName: "架空カード会社", accountId: 2 }],
+        [total]
+    )
+    assert.match(shared.get(1) ?? "", /「B」と同じ残高/)
+    // 内訳に対応付けたが、残高は合計しか無い（内訳に分けるので合計は候補から外れている）
+    const split = explainUnmatchedBalances([card(1, "A")], [{ externalName: "架空カード会社／一般", accountId: 1 }], [], [total])
+    assert.match(split.get(1) ?? "", /契約全体/)
+    assert.match(explainUnmatchedBalances([card(1, "A")], [], [], [total]).get(1) ?? "", /当たる名前がありません/)
+    const parted = explainUnmatchedBalances([card(1, "A")], [{ externalName: "架空カード会社", accountId: 1 }], [], [total])
+    assert.match(parted.get(1) ?? "", /内訳を別の口座にも/)
+    assert.equal(explainUnmatchedBalances([card(1, "架空カード会社")], [], [total], [total]).size, 0)
 })
 
 describe("pickSavedBalances", () => {

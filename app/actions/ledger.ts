@@ -68,7 +68,7 @@ import { parseMileageSnapshotInput } from "@/lib/etc-mileage"
 import type { SpendPace } from "@/lib/ledger-pace"
 import { syncZaimLedger } from "@/lib/ledger-sources/zaim/fetch"
 import { syncMfLedger } from "@/lib/ledger-sources/mf/fetch"
-import { setAccountImportSource } from "@/lib/ledger-sources/import-source-service"
+import { setAccountBalanceSource, setAccountImportSource } from "@/lib/ledger-sources/import-source-service"
 import { describeLinkedReceiptSync, syncLinkedReceipts } from "@/lib/linked-receipt-sync"
 import { loadExternalBalances, type ExternalBalancesView } from "@/lib/ledger-external-balance-service"
 import { loadUsesZaimForLedger } from "@/lib/zaim-usage"
@@ -849,9 +849,13 @@ export async function setAccountMappingRetiredAction(provider: string, externalN
     return run("setAccountMappingRetired", (userId) => setAccountMappingRetired(userId, provider, externalName, retired === true))
 }
 
-/** 口座の取り込み元（Zaim / ME）と切り替え日を保存する（#2130） */
+/** 口座の明細の取得元（取らない / Zaim / ME）と切り替え日を保存する（#2130・#2193） */
 export async function setAccountImportSourceAction(accountId: number, provider: string, switchDate: string | null): Promise<LedgerActionResult> {
     return run("setAccountImportSource", (userId) => setAccountImportSource(userId, accountId, provider, switchDate))
+}
+
+export async function setAccountBalanceSourceAction(accountId: number, provider: string): Promise<LedgerActionResult> {
+    return run("setAccountBalanceSource", (userId) => setAccountBalanceSource(userId, accountId, provider))
 }
 
 export async function createAccountsForUnmappedAction(provider: string, names: string[]): Promise<LedgerActionResult> {

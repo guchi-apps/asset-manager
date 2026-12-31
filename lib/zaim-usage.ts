@@ -5,14 +5,12 @@
  * 止まったZaimの失敗を受け取り続けないためと、MEの取り込みがZaimに左右されないため。
  */
 import { prisma } from "@/lib/prisma"
-import { ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
-import { isMfAccountAt, type AccountImportSetting } from "@/lib/ledger-sources/routing"
+import { NO_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sources/mapping"
+import { balanceSourceAt, isMfAccountAt, statementSourceAt, type AccountBalanceSetting } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
 import { splitAliases } from "@/lib/zaim-match"
 
-export interface ZaimUsageAccount extends AccountImportSetting {
-    hasStatementFeed: boolean
-}
+export type ZaimUsageAccount = AccountBalanceSetting
 
 export interface ZaimUsageMapping {
     provider: string
@@ -22,24 +20,30 @@ export interface ZaimUsageMapping {
 
 /**
  * 家計簿がZaimを使うか。
- * - MEへ切り替えた口座が無ければ使う（Zaimが唯一の取り込み元。最初の取り込みは口座の対応が無いまま読む）
- * - MEを使い始めたあとは、MEでない口座に「明細が届く」か「Zaimの口座名との対応」があるときだけ使う
+ * - MEへ切り替えた口座も、Zaimとつながっていたのに「取らない」にした口座も無ければ使う
+ *   （Zaimが唯一の取り込み元。最初の取り込みは口座の対応が無いまま読む）
+ * - それ以外は、明細の取得元がZaimで「明細が届く」か「Zaimの口座名との対応」がある口座か、
+ *   残高の取得元がZaimの口座があるときだけ使う
  */
 export function usesZaimForLedger(
     accounts: readonly ZaimUsageAccount[],
     mappings: readonly ZaimUsageMapping[],
     today: string
 ): boolean {
-    if (!accounts.some((a) => isMfAccountAt(a, today))) return true
     const mapped = new Set(mappings.filter((m) => m.provider === ZAIM_PROVIDER && !m.retired).map((m) => m.accountId))
-    return accounts.some((a) => !isMfAccountAt(a, today) && (a.hasStatementFeed || mapped.has(a.id)))
+    const connected = (a: ZaimUsageAccount) => a.hasStatementFeed || mapped.has(a.id)
+    // 新しく作った現金などは最初から「取らない」なので、つながりの無い口座は数えない
+    if (!accounts.some((a) => isMfAccountAt(a, today) || (a.importProvider === NO_PROVIDER && connected(a)))) return true
+    return accounts.some(
+        (a) => (statementSourceAt(a, today) === ZAIM_PROVIDER && connected(a)) || balanceSourceAt(a, today) === ZAIM_PROVIDER
+    )
 }
 
 export async function loadUsesZaimForLedger(userId: string, now = new Date()): Promise<boolean> {
     const [accounts, mappings] = await Promise.all([
         prisma.ledgerAccount.findMany({
             where: { userId },
-            select: { id: true, hasStatementFeed: true, importProvider: true, importSwitchDate: true },
+            select: { id: true, hasStatementFeed: true, importProvider: true, importSwitchDate: true, balanceProvider: true },
         }),
         prisma.ledgerSourceAccountMapping.findMany({
             where: { userId, provider: ZAIM_PROVIDER, target: "ACCOUNT", accountId: { not: null } },

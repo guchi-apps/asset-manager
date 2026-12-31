@@ -15,6 +15,8 @@ export interface MfInstitutionBalances {
     fetchedAt: string | null
     /** 取得の停止・遅れを伝える文。問題が無ければ null（#2159） */
     warning: string | null
+    /** AIDEが負債（カード・ローン）を読めなかった（`unavailable: ["liabilities"]`。#2193） */
+    liabilitiesUnavailable: boolean
     deposits: ExternalBalanceSource[]
     liabilities: ExternalBalanceSource[]
     /** `金融機関／名称` ごとの残高 */
@@ -50,6 +52,7 @@ export function parseMfInstitutionBalances(payload: unknown): MfInstitutionBalan
             stale: body.stale === true,
             empty: body.empty === true,
         }),
+        liabilitiesUnavailable: Array.isArray(body.unavailable) && body.unavailable.includes("liabilities"),
         deposits: [...totals.deposit.values()],
         liabilities: [...totals.liability.values()],
         depositRows: [...rows.deposit.values()],

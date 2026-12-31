@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag, LEDGER_ETAG_CLEARED } from "@/lib/ledger-sources/etag"
+import { defaultImportProvider, NO_PROVIDER } from "@/lib/ledger-sources/mapping"
 import type { CreditCardView } from "@/lib/credit-card"
 import { toCreditCardView } from "@/lib/credit-card-service"
 import { investmentPurposeError, type AccountPurpose } from "@/lib/account-purpose"
@@ -96,6 +97,8 @@ export interface LedgerAccountView {
     hasStatementFeed: boolean
     /** 明細の取り込み元（"mf"。null は Zaim）と切り替え日（#2130） */
     importProvider: string | null
+    /** 残高の取得元。null は明細の取得元に合わせる（#2193） */
+    balanceProvider: string | null
     importSwitchDate: string | null
     /** 口座タブのグループ名（#1035）。null は未分類 */
     groupName: string | null
@@ -427,6 +430,7 @@ function toAccountView(
         purpose: a.purpose,
         hasStatementFeed: a.hasStatementFeed,
         importProvider: a.importProvider,
+        balanceProvider: a.balanceProvider,
         importSwitchDate: a.importSwitchDate,
         groupName: a.groupName,
         openingBalance: a.openingBalance,
@@ -1476,14 +1480,20 @@ export async function createAccount(userId: string, input: ParsedAccount): Promi
     if (duplicate) throw new Error("同じ名前の口座があります")
     const last = await prisma.ledgerAccount.findFirst({ where: { userId }, orderBy: { order: "desc" }, select: { order: true } })
     await prisma.$transaction(async (tx) => {
-        const created = await tx.ledgerAccount.create({ data: { userId, ...data, order: (last?.order ?? -1) + 1 } })
+        // 取得元の指定が無ければ、現金・ポイント・借金は明細を取らない（#2193）
+        const importProvider = data.importProvider === undefined ? defaultImportProvider(data.kind, data.purpose) : data.importProvider
+        const hasStatementFeed = importProvider === NO_PROVIDER ? false : data.hasStatementFeed
+        const created = await tx.ledgerAccount.create({ data: { userId, ...data, importProvider, hasStatementFeed, order: (last?.order ?? -1) + 1 } })
         await linkAssetCategories(tx, userId, created.id, assetCategoryIds)
     })
 }
 
 export async function updateAccount(userId: string, accountId: number, input: ParsedAccount): Promise<void> {
     const { assetCategoryIds, ...data } = input
-    const current = await prisma.ledgerAccount.findFirst({ where: { id: accountId, userId }, select: { purpose: true } })
+    const current = await prisma.ledgerAccount.findFirst({
+        where: { id: accountId, userId },
+        select: { purpose: true, importProvider: true, importSwitchDate: true },
+    })
     if (!current) throw new Error("口座が見つかりません")
     // 投資として数えるのは投資資産と連携した口座だけ（#1030）。既に投資の口座は用途を変えるまでそのまま
     const purposeError = investmentPurposeError(data.purpose, assetCategoryIds.length, current.purpose)
@@ -1496,6 +1506,11 @@ export async function updateAccount(userId: string, accountId: number, input: Pa
         const updated = await tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: isCard ? data : { ...data, ...CLEAR_WITHDRAWAL } })
         if (updated.count === 0) throw new Error("口座が見つかりません")
         await linkAssetCategories(tx, userId, accountId, assetCategoryIds)
+        // 取り込む明細が変わるので、次の定期実行が304で見送らないようにする
+        const sourceChanged =
+            data.importProvider !== undefined &&
+            (data.importProvider !== current.importProvider || data.importSwitchDate !== current.importSwitchDate)
+        if (sourceChanged) await invalidateLedgerSourceEtag(userId, tx)
     })
 }
 

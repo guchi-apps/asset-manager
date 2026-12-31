@@ -30,3 +30,12 @@ test("MEでない口座に明細の連携かZaimの口座名の対応が残っ�
     assert.equal(usesZaimForLedger([mf(1), account(2, { hasStatementFeed: true })], [], TODAY), true)
     assert.equal(usesZaimForLedger([mf(1), account(2)], [mapping(2)], TODAY), true)
 })
+
+test("Zaimとつながりの無い「取らない」の口座があっても、Zaimを使う（新しく作った現金）", () => {
+    assert.equal(usesZaimForLedger([account(1, { importProvider: "none" })], [], TODAY), true)
+})
+
+test("つながっていた口座を「取らない」にし、ほかに無ければZaimを使わない。残高だけZaimなら使う", () => {
+    assert.equal(usesZaimForLedger([account(1, { importProvider: "none" })], [mapping(1)], TODAY), false)
+    assert.equal(usesZaimForLedger([account(1, { importProvider: "none", balanceProvider: "zaim" })], [mapping(1)], TODAY), true)
+})
