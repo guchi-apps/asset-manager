@@ -6,7 +6,7 @@ import { getCurrentUser } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { baseAccountName, guessAccount, hasAccountDetail } from "@/lib/ledger-sources/mapping"
-import { writeAccountMapping } from "@/lib/ledger-sources/mapping-service"
+import { applySourceMappings, writeAccountMapping } from "@/lib/ledger-sources/mapping-service"
 import { invalidateLedgerSourceEtag } from "@/lib/ledger-sources/etag"
 import { activeItemKeys, aliasField, aliasParts, itemKey, ledgerProvider, overlapsSourceItem } from "@/lib/source-mapping"
 import { toggleAliasName } from "@/lib/valuation-test-view"
@@ -74,12 +74,15 @@ export async function saveSourceMapping(source: ValuationSourceKey, name: string
                 const inherited = hasAccountDetail(provider, externalName) && mappings.some((row) => row.externalName === baseAccountName(externalName))
                 const target = accountId !== null || (destination.kind === "asset" && inherited)
                     ? "ACCOUNT" : destination.kind === "unused" ? "UNUSED" : destination.kind === "info" ? "INFO_SOURCE" : null
-                await writeAccountMapping(tx, userId, provider, externalName, target, accountId, false)
+                // 内訳の取り込み済み取引は新しい口座へ移す。口座を指さない ACCOUNT（資産へ向けるとき）は移す先が無い
+                await writeAccountMapping(tx, userId, provider, externalName, target, accountId, target !== "ACCOUNT" || accountId !== null)
             }
             await invalidateLedgerSourceEtag(userId, tx)
             return null
         })
         if (error) return { success: false, error }
+        // 口座が未定のまま取り込んだ取引にも反映する
+        await applySourceMappings(userId, provider)
         revalidatePath("/data-fetch", "layout")
         revalidatePath("/ledger")
         revalidateUserDashboard(userId)
