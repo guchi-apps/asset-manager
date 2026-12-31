@@ -219,6 +219,24 @@ describe("残高の読み取り（#2077）", () => {
         assert.deepEqual(read.entries.map((e) => [e.change, e.description, e.nature]), [[-300, "A", "expense"], [1000, "B", "income"]])
     })
 
+    it("入出金が符号付きの1列なら、値の符号のまま入金と出金にする", () => {
+        for (const name of ["入出金(円)", "出入金額", "お支払・お預り金額"]) {
+            const csv = `日付,内容,${name},残高(円)\n2026/12/01,A,-300,700\n2026/12/02,B,"+1,000",1700\n`
+            const read = readBalanceCsv(encode(csv))
+            assert.deepEqual(read.entries.map((e) => [e.change, e.nature]), [[-300, "expense"], [1000, "income"]], name)
+        }
+    })
+
+    it("入出金の言葉を含む金額でない列は、金額の列にしない", () => {
+        const csv = "日付,入出金区分,お支払先,お支払金額,お預り残高,お預り金額\n2026/12/01,出金,A,300,700,\n2026/12/02,入金,B,,1700,1000\n"
+        assert.deepEqual(readBalanceCsv(encode(csv)).entries.map((e) => e.change), [-300, 1000])
+    })
+
+    it("出金か入金の片方の列だけなら、その列の向きにする", () => {
+        const change = (name: string) => readBalanceCsv(encode(`日付,${name},残高\n2026/12/01,300,700\n`)).entries[0].change
+        assert.deepEqual([change("出金金額"), change("入金金額")], [-300, 300])
+    })
+
     it("摘要から動きの種類を推定する（#2231）", () => {
         assert.equal(statementNature("ATM 架空銀行", -1000), "cash_withdrawal")
         assert.equal(statementNature("ＡＴＭ　架空銀行", 1000), "cash_deposit")
