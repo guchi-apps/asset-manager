@@ -10,6 +10,7 @@ import { describeLinkedReceiptSync, syncLinkedReceipts } from "../lib/linked-rec
 import { deleteExpiredReceiptImages } from "../lib/receipt-image-expiry"
 import { loadUsesZaimForLedger } from "../lib/zaim-usage"
 import { loadPreviousRunMessage } from "../lib/data-fetch-stop"
+import { loadExternalBalances } from "../lib/ledger-external-balance-service"
 
 /**
  * 家計簿の明細の取り込み（Issue #817）。PM2のcronから 11:02・23:02 に呼ぶ。
@@ -104,6 +105,12 @@ async function main() {
     }
     // スマートレシート・Amazonの明細はZaimの一覧にしか無いので、Zaimの明細を読めたときだけ取り込む
     if (zaim) await syncLinkedSafely(user.id, zaim)
+    // 画面を開かなくても、取得元の残高を保存しておく（#2194）。読めなかった理由は中でログに出る
+    try {
+        await loadExternalBalances(user.id)
+    } catch (error) {
+        console.error("残高の保存に失敗しました", error)
+    }
     // ルール・同じお店の分類で決まらなかった品目を、AI（Jev）で分類する（#841）。失敗しても取り込みは成功のまま
     try {
         const ai = await classifyUnclassifiedWithAi(user.id)

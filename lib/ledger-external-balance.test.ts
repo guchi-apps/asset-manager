@@ -1,6 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, matchExternalBalances, parseReconcileMode, planExternalReconciliation, unreadExternalSources, unreadSourceLabel } from "./ledger-external-balance"
+import { externalSourceLabel, externalSourceLabels, isExternalBalanceStale, matchExternalBalances, parseReconcileMode, pickSavedBalances, planExternalReconciliation, unreadExternalSources, unreadSourceLabel } from "./ledger-external-balance"
 
 const card = { id: 1, name: "三井住友カード", hasStatementFeed: true }
 const bank = { id: 2, name: "住信SBIネット銀行", hasStatementFeed: true }
@@ -170,5 +170,26 @@ describe("parseReconcileMode", () => {
         assert.equal(parseReconcileMode(undefined), "opening")
         assert.equal(parseReconcileMode("x"), "opening")
         assert.equal(parseReconcileMode("adjustment"), "adjustment")
+    })
+})
+
+describe("pickSavedBalances", () => {
+    it("保存した残高は、今回読めなかった明細が届く口座だけに出す（#2194）", () => {
+        const fetchedAt = new Date("2026-01-05T01:30:00Z")
+        const row = (accountId: number, sourceUpdatedAt: Date | null) => ({ accountId, provider: "zaim", amount: 1000, sourceUpdatedAt, fetchedAt })
+        const result = pickSavedBalances(
+            [
+                { id: 1, hasStatementFeed: true },
+                { id: 2, hasStatementFeed: true },
+                { id: 3, hasStatementFeed: false },
+                { id: 4, hasStatementFeed: true },
+            ],
+            [{ accountId: 2 }],
+            [row(1, new Date("2026-01-04T00:00:00Z")), row(2, null), row(3, null), row(4, null)]
+        )
+        assert.deepEqual(result, [
+            { accountId: 1, provider: "zaim", amount: 1000, asOf: "2026-01-04T00:00:00.000Z" },
+            { accountId: 4, provider: "zaim", amount: 1000, asOf: "2026-01-05T01:30:00.000Z" },
+        ])
     })
 })

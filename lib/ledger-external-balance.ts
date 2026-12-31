@@ -86,6 +86,31 @@ export function matchExternalBalances(
     return result
 }
 
+/** 取得元から最後に取れた残高（#2194）。取得元を読めないときに値と時点を見せるためだけに使う */
+export interface SavedExternalBalance {
+    accountId: number
+    provider: string
+    amount: number
+    /** 値の時点（ISO8601）。取得元が金融機関から取った時刻、分からなければ読んだ時刻 */
+    asOf: string
+}
+
+/**
+ * 保存した残高のうち画面に出すもの（#2194）。今回読めた口座は今の値を使うので出さず、
+ * 明細が届かなくなった口座も出さない。
+ */
+export function pickSavedBalances(
+    accounts: readonly { id: number; hasStatementFeed: boolean }[],
+    live: readonly { accountId: number }[],
+    rows: readonly { accountId: number; provider: string; amount: number; sourceUpdatedAt: Date | null; fetchedAt: Date }[]
+): SavedExternalBalance[] {
+    const read = new Set(live.map((b) => b.accountId))
+    const feed = new Set(accounts.filter((a) => a.hasStatementFeed).map((a) => a.id))
+    return rows
+        .filter((r) => feed.has(r.accountId) && !read.has(r.accountId))
+        .map((r) => ({ accountId: r.accountId, provider: r.provider, amount: r.amount, asOf: (r.sourceUpdatedAt ?? r.fetchedAt).toISOString() }))
+}
+
 /** 画面に出す残高の取り込み元の名前。MEへ切り替えた口座の残高だけ `provider` が "mf"（#2130） */
 export function externalSourceLabel(provider: string | null | undefined): "ME" | "Zaim" {
     return provider === MF_PROVIDER ? "ME" : "Zaim"
