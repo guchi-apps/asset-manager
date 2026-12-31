@@ -1,7 +1,7 @@
 /**
  * Amazon・楽天市場の注文確認メールを、注文ごとの明細として取り込む（Issue #2200）。定期実行（`scripts/ledger-sync.ts`）から呼ぶ。
  *
- * 1. AIDEから注文確認メールを読む（下限日以降。1度最後まで終えたあとは直近だけ）
+ * 1. AIDEから注文確認メールを読む（下限日以降。Zaimからの切り替えならAmazonは31日前から。1度最後まで終えたあとは直近だけ）
  * 2. 取り込み済みの注文・先に手で取り込まれたメール・Zaim経由のAmazonの明細と照らす（`lib/order-mail/records.ts`）
  * 3. 分類して `ReceiptImport` を作り、口座未定の反映待ちで家計簿へ登録する。二重の疑いがあるものは確認待ちで止める
  */
@@ -18,15 +18,20 @@ import {
     loadOrderMailStart,
     mailIdVariants,
     normalizeMailId,
+    ORDER_BEFORE_START_REASON,
     ORDER_MAIL_SOURCE,
     ORDER_MAIL_START_SOURCE,
     ORDER_MAIL_UNREADABLE_SOURCE,
     ORDER_NEAR_AMOUNT_REASON,
     orderKey,
+    readZaimUsage,
+    replayZaimUsage,
     takeZaimMatch,
     type OrderRecordMeta,
     type ZaimAmazonReceipt,
+    type ZaimUsage,
 } from "@/lib/order-mail/records"
+import { BILLING_LAG_DAYS } from "@/lib/ledger-match"
 import { inheritDiscountCategory } from "@/lib/receipt-classify"
 import { normalizeProductName } from "@/lib/receipt-normalize"
 import { buildLinkedClassifyContext, classifyLinkedItems, decideStatus, parsePurchasedAt } from "@/lib/receipt-service"
@@ -71,9 +76,11 @@ async function decideStart(userId: string, today: string): Promise<string> {
 async function loadZaimAmazon(userId: string, start: string): Promise<ZaimAmazonReceipt[]> {
     const rows = await prisma.receiptImport.findMany({
         where: { userId, source: "AMAZON", purchasedAt: { gte: new Date(new Date(`${start}T00:00:00+09:00`).getTime() - 7 * DAY_MS) } },
-        select: { purchasedAt: true, totalAmount: true, items: { select: { amount: true } } },
+        orderBy: [{ purchasedAt: "asc" }, { id: "asc" }],
+        select: { id: true, purchasedAt: true, totalAmount: true, items: { select: { amount: true } } },
     })
     return rows.map((row) => ({
+        id: row.id,
         date: getCalendarDayKey(row.purchasedAt as Date),
         total: row.totalAmount,
         amounts: row.items.map((item) => item.amount),
@@ -238,9 +245,15 @@ async function saveOrder(
 }
 
 /** 入れないと決めた注文も記録し、次から判定し直さない */
-async function recordSkipped(userId: string, order: ParsedOrder, meta: OrderRecordMeta, reason: string): Promise<void> {
+async function recordSkipped(
+    userId: string,
+    order: ParsedOrder,
+    meta: OrderRecordMeta,
+    reason: string,
+    zaim: ZaimUsage | null
+): Promise<void> {
     await prisma.externalPaymentImport.createMany({
-        data: [{ userId, source: ORDER_MAIL_SOURCE, externalId: orderKey(order), sourceMetadata: { ...meta }, skipReason: reason }],
+        data: [{ userId, source: ORDER_MAIL_SOURCE, externalId: orderKey(order), sourceMetadata: { ...meta, ...(zaim ? { zaim: { ...zaim } } : {}) }, skipReason: reason }],
         skipDuplicates: true,
     })
 }
@@ -255,8 +268,13 @@ export async function syncOrderMails(userId: string, now = new Date()): Promise<
     const savedStart = await loadOrderMailStart(prisma, userId)
     const start = savedStart ?? (await decideStart(userId, today))
     const caughtUp = (startRow?.sourceMetadata as { caughtUp?: boolean } | null)?.caughtUp === true
+    // Amazonは下限日より前に注文して、まだZaimに届いていない分があるので、請求の遅れの幅だけ前から読む
+    const lookback = getCalendarDayKey(new Date(new Date(`${start}T00:00:00+09:00`).getTime() - BILLING_LAG_DAYS * DAY_MS))
+    const zaimAmazon = await loadZaimAmazon(userId, lookback)
+    // Zaim経由のAmazonが無ければ切り替えではないので、前にはさかのぼらない
+    const floor = zaimAmazon.length > 0 ? lookback : start
     const recent = getCalendarDayKey(new Date(now.getTime() - LOOKBACK_DAYS * DAY_MS))
-    const fetched = await fetchOrderMails(caughtUp && recent > start ? recent : start)
+    const fetched = await fetchOrderMails(caughtUp && recent > floor ? recent : floor)
     if (fetched.status === "unavailable") return { ...result, status: "unavailable", reason: fetched.reason }
     result.partial = fetched.partial
     // 実際に読めたので、ここから先はZaim経由のAmazonを取り込まない（`importLinkedReceipts` がこの記録を見る）
@@ -265,14 +283,21 @@ export async function syncOrderMails(userId: string, now = new Date()): Promise<
     }
 
     const mails = fetched.messages
-        .filter((mail) => orderShopOf(mail) !== null && getCalendarDayKey(new Date(mail.receivedAt)) >= start)
+        .filter((mail) => {
+            const shop = orderShopOf(mail)
+            return shop !== null && getCalendarDayKey(new Date(mail.receivedAt)) >= (shop === "amazon" ? floor : start)
+        })
         .sort((a, b) => a.receivedAt - b.receivedAt)
-    const known = new Set(
-        (
-            await prisma.externalPaymentImport.findMany({ where: { userId, source: ORDER_MAIL_SOURCE }, select: { externalId: true } })
-        ).map((row) => row.externalId)
+    const records = await prisma.externalPaymentImport.findMany({
+        where: { userId, source: ORDER_MAIL_SOURCE },
+        orderBy: { id: "asc" },
+        select: { externalId: true, sourceMetadata: true },
+    })
+    const known = new Set(records.map((row) => row.externalId))
+    replayZaimUsage(
+        zaimAmazon,
+        records.flatMap((row) => readZaimUsage(row.sourceMetadata) ?? [])
     )
-    const zaimAmazon = await loadZaimAmazon(userId, start)
     let context: ClassifyContext | null = null
 
     for (const mail of mails) {
@@ -298,27 +323,33 @@ export async function syncOrderMails(userId: string, now = new Date()): Promise<
             const date = order.purchasedAt?.slice(0, 10) ?? getCalendarDayKey(new Date(mail.receivedAt))
             const meta: OrderRecordMeta = { mailId, date, total: order.total }
             try {
+                let zaim: ZaimUsage | null = null
                 const skipReason =
                     order.total <= 0
                         ? "支払額が0円の注文"
                         : manual[index] === "skip"
                           ? "同じメールから取り込み済み"
-                          : order.shop === "amazon" && takeZaimMatch(order, date, zaimAmazon)
+                          : order.shop === "amazon" && (zaim = takeZaimMatch(order, date, zaimAmazon))
                             ? "Zaim経由で取り込み済み"
                             : null
                 if (skipReason) {
-                    await recordSkipped(userId, order, meta, skipReason)
+                    await recordSkipped(userId, order, meta, skipReason, zaim)
                     known.add(key)
                     result.skipped += 1
                     continue
                 }
-                const hold = manual[index] === "hold" || (await hasNearManualReceipt(userId, date, order.total))
+                const holdReason =
+                    manual[index] === "hold" || (await hasNearManualReceipt(userId, date, order.total))
+                        ? ORDER_NEAR_AMOUNT_REASON
+                        : getCalendarDayKey(new Date(mail.receivedAt)) < start
+                          ? ORDER_BEFORE_START_REASON
+                          : null
                 context ??= (await buildLinkedClassifyContext(userId, [])).context
-                const receiptId = await saveOrder(userId, mail, order, meta, context, hold ? ORDER_NEAR_AMOUNT_REASON : null)
+                const receiptId = await saveOrder(userId, mail, order, meta, context, holdReason)
                 known.add(key)
                 if (receiptId === null) continue
                 result.created += 1
-                if (hold) {
+                if (holdReason) {
                     result.held += 1
                     continue
                 }

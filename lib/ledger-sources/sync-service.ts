@@ -37,6 +37,7 @@ import {
     pickUncoveredRecords,
     preSwitchFloor,
     coverageFacetOf,
+    coverageFacetsOfEntry,
     PRE_SWITCH_DATE_TOLERANCE_DAYS,
     readEditedFields,
     pickLateArrivals,
@@ -808,13 +809,21 @@ async function findPreSwitchArrivals(
         prisma.ledgerSourceRecord.findMany({ where: { userId, entryId: { not: null } }, select: { entryId: true } }),
         prisma.ledgerEntry.findMany({
             where: { userId, date: range, status: "CONFIRMED", origin: { not: "SOURCE" } },
-            select: { id: true, kind: true, date: true, amount: true, fromAccountId: true, toAccountId: true },
+            select: {
+                id: true,
+                kind: true,
+                date: true,
+                amount: true,
+                fromAccountId: true,
+                toAccountId: true,
+                payments: { select: { accountId: true, amount: true } },
+            },
         }),
     ])
     const linked = new Set(linkedRows.map((row) => row.entryId))
     const coverage = [
         ...zaimRows.flatMap((row) => coverageFacetOf(row.payload as unknown as SourceRecordInput, zaimResolver) ?? []),
-        ...entries.filter((e) => !linked.has(e.id)),
+        ...entries.filter((e) => !linked.has(e.id)).flatMap(coverageFacetsOfEntry),
     ]
     const candidateIds = new Set(candidates.map((r) => r.externalId))
     return pickUncoveredRecords(
