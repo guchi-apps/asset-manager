@@ -47,7 +47,7 @@ interface Group {
     label: string | null
     source: BalanceRecordSource
     rows: Row[]
-    /** 画像から読んだ取引（#2084） */
+    /** 画像・CSVから読んだ取引（#2084・#2231） */
     entries: DraftEntry[]
     /** 開いている口座とは別の口座の画像とみなした欄の、画像に書かれていた名前。該当しなければ null */
     foreign: string | null
@@ -408,7 +408,7 @@ export function BalanceRecordDialog({
                     <DialogTitle>{edit ? "残高の記録を直す" : "残高を記録"}</DialogTitle>
                     <DialogDescription>
                         その日の終わりの残高を入れます。その日までの明細があとから届いても残高は変わりません。
-                        {!edit && canReadImage && "入出金明細の画像からは、取引も登録できます。"}
+                        {!edit && `入出金明細の${canReadImage ? "画像・CSV" : "CSV"}からは、取引も登録できます。`}
                     </DialogDescription>
                 </DialogHeader>
                 <form className="flex min-w-0 flex-col gap-4" onSubmit={submit}>

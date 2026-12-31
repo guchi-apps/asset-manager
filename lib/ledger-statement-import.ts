@@ -80,9 +80,23 @@ export function suggestEntry(row: ReadStatementRow, accountId: number | null, ac
         return account.kind === "CASH" ? plain : transfer(others.filter((a) => a.kind === "CASH"))
     }
     if (row.nature === "transfer") {
-        return { kind: "TRANSFER", counterAccountId: others.find((a) => a.id === row.counterAccountId)?.id ?? null }
+        const chosen = others.find((a) => a.id === row.counterAccountId)?.id
+        return { kind: "TRANSFER", counterAccountId: chosen ?? accountNamedIn(row.description, others) }
     }
     return plain
+}
+
+/**
+ * 摘要に名前が出てくる口座（`普通 円 旅行` → 「◯◯ 旅行」）。口座名の最後の語で比べ、1つに決まるときだけ返す（#2231）。
+ */
+function accountNamedIn(description: string, accounts: readonly ImportAccount[]): number | null {
+    const normalize = (text: string) => text.normalize("NFKC").toUpperCase()
+    const text = normalize(description)
+    const found = accounts.filter((a) => {
+        const word = normalize(a.name).trim().split(/\s+/).at(-1) ?? ""
+        return word.length >= 2 && text.includes(word)
+    })
+    return found.length === 1 ? found[0].id : null
 }
 
 function identityOf(row: ReadStatementRow): string {

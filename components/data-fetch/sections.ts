@@ -1,8 +1,7 @@
 /** データ連携の別画面（`/data-fetch/<キー>`）と、以前の `?open=` の行き先（#2171） */
 export const DATA_FETCH_SECTIONS = {
-    accounts: "口座の対応",
+    accounts: "取得項目の対応",
     categories: "カテゴリの対応",
-    valuations: "投資資産の取得元",
     sync: "明細の取り込み",
     recurring: "積立",
     runs: "取り込みの明細",

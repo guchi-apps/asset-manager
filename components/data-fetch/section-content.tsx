@@ -9,14 +9,14 @@ import { Button } from "@/components/ui/button"
 import { SyncSettings } from "@/components/ledger/sync-settings"
 import { CsvImport } from "@/components/ledger/csv-import"
 import { ExportSection } from "./export-section"
-import { AccountMappingSettings, CategoryMappingSettings } from "@/components/ledger/mapping-settings"
+import { CategoryMappingSettings } from "@/components/ledger/mapping-settings"
 import type { DataFetchPageData } from "@/app/actions/data-fetch"
 import { RunSummaryCard } from "./run-summary-card"
 import { ZaimRunDetail, type ZaimRunTab } from "./run-detail"
 import { RunHistory } from "./run-history"
 import { RecurringDepositDialog } from "./recurring-deposit-dialog"
 import { RecurringDepositSection } from "./recurring-deposit-section"
-import { ValuationSettings } from "./valuation-settings"
+import { SourceMappingSettings } from "./source-mapping-settings"
 import { ZaimOperationsGuide } from "./zaim-operations-guide"
 import { DATA_FETCH_SECTIONS, type DataFetchSection } from "./sections"
 
@@ -30,17 +30,9 @@ export function DataFetchSectionContent({ section, data }: { section: DataFetchS
     const body = () => {
         switch (section) {
             case "accounts":
-                return ledger ? (
-                    <AccountMappingSettings mapping={ledger.mapping} accounts={ledger.accounts} showBalance={data.canUseZaim} onChanged={refresh} />
-                ) : noLedger
+                return <SourceMappingSettings data={data} />
             case "categories":
                 return ledger ? <CategoryMappingSettings mapping={ledger.mapping} categories={ledger.categories} onChanged={refresh} /> : noLedger
-            case "valuations":
-                return data.canUseZaim ? (
-                    <ValuationSettings />
-                ) : (
-                    <p className="text-sm text-muted-foreground">Zaim連携は管理者のアカウントでのみ利用できます。</p>
-                )
             case "sync":
                 return ledger ? <SyncSettings sync={ledger.sync} suggestedStartDate={ledger.periodStart} onChanged={refresh} /> : noLedger
             case "csv":

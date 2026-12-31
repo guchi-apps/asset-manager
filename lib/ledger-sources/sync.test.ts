@@ -23,6 +23,7 @@ import {
     pickRoundedIdRekeys,
     pickCoverageRivals,
     pickUncoveredRecords,
+    coverageFacetsOfEntry,
     preSwitchFloor,
     splitChanges,
     unchangedTouchOf,
@@ -638,6 +639,19 @@ describe("pickUncoveredRecords（MEへの切り替え日より前の明細。#22
             resolver
         )
         assert.deepEqual(ids(picked), ["2"])
+    })
+
+    it("支払いを分けた支出は、口座ごとの金額で突き合わせる（#2228）", () => {
+        const facets = coverageFacetsOfEntry({
+            ...entry("2026-03-10", 800, 1),
+            payments: [
+                { accountId: 1, amount: 500 },
+                { accountId: 2, amount: 300 },
+            ],
+        })
+        assert.deepEqual(pickUncoveredRecords([expense("1", "2026-03-10", 500)], [], facets, resolver), [])
+        assert.deepEqual(ids(pickUncoveredRecords([expense("1", "2026-03-10", 800)], [], facets, resolver)), ["1"])
+        assert.equal(coverageFacetsOfEntry({ ...entry("2026-03-10", 800), payments: [] })[0].amount, 800)
     })
 
     it("同じ内容が複数あれば、取引の件数ぶんだけ対応させる", () => {

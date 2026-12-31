@@ -654,6 +654,18 @@ export interface CoverageFacet {
     toAccountId: number | null
 }
 
+/**
+ * 家計簿の取引を、突き合わせの相手にする形にする。支払いを分けた支出は、口座ごとの明細が届くので
+ * 支払いの行ごとに1件にする（合計額と代表口座では、カードの分の明細と金額が合わない。#2228）
+ */
+export function coverageFacetsOfEntry({
+    payments,
+    ...entry
+}: CoverageFacet & { payments: readonly { accountId: number; amount: number }[] }): CoverageFacet[] {
+    if (payments.length === 0) return [entry]
+    return payments.map((payment) => ({ ...entry, amount: payment.amount, fromAccountId: payment.accountId }))
+}
+
 /** 日付がずれて記録された取引を、同じ支払いとみなす幅（取り込み元をまたぐ突き合わせと同じ3日） */
 export const PRE_SWITCH_DATE_TOLERANCE_DAYS = 3
 

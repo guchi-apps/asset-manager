@@ -6,6 +6,8 @@ import {
     judgeAgainstOrders,
     mailIdVariants,
     normalizeMailId,
+    readZaimUsage,
+    replayZaimUsage,
     sourceMailId,
     takeZaimMatch,
     type ImportedOrder,
@@ -38,19 +40,33 @@ test("先に手で取り込まれたメールは、金額の同じ注文だけ�
 
 test("Zaim経由のAmazonの明細は、合計か商品の金額と日付で照らし、1件を二度使わない", () => {
     const receipts: ZaimAmazonReceipt[] = [
-        { date: "2026-01-08", total: 500, amounts: [500] },
-        { date: "2026-01-06", total: 1200, amounts: [900, 300] },
+        { id: 1, date: "2026-01-08", total: 500, amounts: [500] },
+        { id: 2, date: "2026-01-06", total: 1200, amounts: [900, 300] },
     ]
     const small = { total: 500, lines: [line(500)] }
-    assert.equal(takeZaimMatch(small, "2026-01-05", receipts), true)
-    assert.equal(takeZaimMatch(small, "2026-01-05", receipts), false)
+    assert.deepEqual(takeZaimMatch(small, "2026-01-05", receipts), { receiptId: 1, amounts: null })
+    assert.equal(takeZaimMatch(small, "2026-01-05", receipts), null)
     // 同じ日の2つの注文が1件にまとまっている
-    assert.equal(takeZaimMatch({ total: 250, lines: [line(300), line(-50, true)] }, "2026-01-05", receipts), true)
-    assert.equal(takeZaimMatch({ total: 900, lines: [line(900)] }, "2026-01-05", receipts), true)
-    assert.equal(takeZaimMatch({ total: 900, lines: [line(900)] }, "2026-01-05", receipts), false)
+    assert.deepEqual(takeZaimMatch({ total: 250, lines: [line(300), line(-50, true)] }, "2026-01-05", receipts), { receiptId: 2, amounts: [300] })
+    assert.deepEqual(takeZaimMatch({ total: 900, lines: [line(900)] }, "2026-01-05", receipts), { receiptId: 2, amounts: [900] })
+    assert.equal(takeZaimMatch({ total: 900, lines: [line(900)] }, "2026-01-05", receipts), null)
     // 日付が離れている
-    assert.equal(takeZaimMatch(small, "2026-01-12", [{ date: "2026-01-08", total: 500, amounts: [500] }]), false)
-    assert.equal(takeZaimMatch(small, "2026-01-01", [{ date: "2026-02-02", total: 500, amounts: [500] }]), false)
+    assert.equal(takeZaimMatch(small, "2026-01-12", [{ id: 3, date: "2026-01-08", total: 500, amounts: [500] }]), null)
+    assert.equal(takeZaimMatch(small, "2026-01-01", [{ id: 4, date: "2026-02-02", total: 500, amounts: [500] }]), null)
+})
+
+test("前の実行で注文が使ったZaimの明細は、次の実行で候補にしない", () => {
+    const load = (): ZaimAmazonReceipt[] => [
+        { id: 1, date: "2026-01-08", total: 500, amounts: [500] },
+        { id: 2, date: "2026-01-06", total: 1200, amounts: [900, 300] },
+    ]
+    const receipts = load()
+    const usages = [{ zaim: { receiptId: 1, amounts: null } }, { zaim: { receiptId: 2, amounts: [300] } }, { mailId: "18c0" }]
+        .flatMap((metadata) => readZaimUsage(metadata) ?? [])
+    replayZaimUsage(receipts, usages)
+    assert.equal(takeZaimMatch({ total: 500, lines: [line(500)] }, "2026-01-05", receipts), null)
+    assert.equal(takeZaimMatch({ total: 1200, lines: [line(1200)] }, "2026-01-05", receipts), null)
+    assert.deepEqual(takeZaimMatch({ total: 900, lines: [line(900)] }, "2026-01-05", receipts), { receiptId: 2, amounts: [900] })
 })
 
 test("手での取り込みは、同じメールなら重複、金額と日付の近い別のメールなら確認待ちにする", () => {

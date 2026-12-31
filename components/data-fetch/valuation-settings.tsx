@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { useRouter } from "next/navigation"
 import { ArrowUpDown, ChevronDown, GripVertical, Loader2 } from "lucide-react"
 import {
     DndContext,
@@ -77,8 +76,8 @@ const SOURCE_STYLES: Record<ValuationSourceKey, { active: string; tag: string }>
 
 const aliasKeyOf = (source: ValuationSourceKey) => (source === "MONEYFORWARD" ? "moneyForwardAlias" : "valuationAlias")
 
-export function ValuationSettings() {
-    const router = useRouter()
+export function ValuationSettings({ onDone }: { onDone: () => void }) {
+    const original = React.useRef<ValuationCategory[]>([])
     const [items, setItems] = React.useState<ValuationCategory[] | null>(null)
     const [sources, setSources] = React.useState<Sources | null>(null)
     const [ledgerAccounts, setLedgerAccounts] = React.useState<LedgerAccountNameRef[]>([])
@@ -93,7 +92,9 @@ export function ValuationSettings() {
         let cancelled = false
         getCategories()
             .then((categories) => {
-                if (!cancelled) setItems(sortByValuationOrder(categories))
+                if (cancelled) return
+                original.current = sortByValuationOrder(categories)
+                setItems(original.current)
             })
             .catch((error) => {
                 console.error("Fetch error:", error)
@@ -198,10 +199,13 @@ export function ValuationSettings() {
     const handleSave = async () => {
         setIsSaving(true)
         try {
+            const orderChanged = items.some((item, index) => item.id !== original.current[index]?.id)
             const result = await updateValuationSettingsAction(
                 items.map((item, index) => ({
+                    item, index,
+                })).filter(({ item, index }) => orderChanged || item !== original.current[index]).map(({ item, index }) => ({
                     id: item.id,
-                    valuationOrder: index,
+                    valuationOrder: orderChanged ? index : item.valuationOrder ?? 0,
                     isValuationTarget: !!item.isValuationTarget,
                     valuationAlias: item.valuationAlias?.trim() || null,
                     valuationSource: item.valuationSource,
@@ -213,8 +217,7 @@ export function ValuationSettings() {
                 return
             }
             toast.success("投資資産の取得元を保存しました")
-            router.push("/data-fetch")
-            router.refresh()
+            onDone()
         } catch (error) {
             console.error("Save error:", error)
             toast.error("保存に失敗しました")
@@ -321,7 +324,7 @@ export function ValuationSettings() {
 
             {/* スマホは下部タブの上に固定する */}
             <div className="sticky bottom-[calc(var(--bottom-nav-height)+env(safe-area-inset-bottom,0px))] z-10 -mx-1 flex justify-end gap-2 border-t bg-background px-1 py-2 md:bottom-0">
-                <Button variant="outline" onClick={() => router.push("/data-fetch")}>
+                <Button variant="outline" onClick={onDone}>
                     キャンセル
                 </Button>
                 <Button onClick={handleSave} disabled={isSaving}>

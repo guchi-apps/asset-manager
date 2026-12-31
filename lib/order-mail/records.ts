@@ -16,6 +16,7 @@ export const ORDER_MAIL_START_SOURCE = "order-mail-start"
 export const ORDER_MAIL_UNREADABLE_SOURCE = "order-mail-unreadable"
 
 export const ORDER_NEAR_AMOUNT_REASON = "金額が同じで日付の近い取り込みがあります。同じ注文でないか確認してください"
+export const ORDER_BEFORE_START_REASON = "注文メールへ切り替える前の注文です。Zaimから取り込んだ明細と同じでないか確認してください"
 
 type Db = PrismaClient | Prisma.TransactionClient
 
@@ -97,6 +98,7 @@ export function judgeAgainstManual(orderTotals: readonly number[], imports: read
 
 /** Zaim経由で取り込み済みのAmazonの明細 */
 export interface ZaimAmazonReceipt {
+    id: number
     date: string
     total: number | null
     amounts: number[]
@@ -106,15 +108,17 @@ export interface ZaimAmazonReceipt {
  * Zaim経由で取り込み済みの注文か。明細の日付は決済日なので、注文の3日前〜31日後を見る。
  * 同じ日の注文は1件にまとまっていることがあるため、合計のほか、商品の金額がすべて含まれているかでも照らす。
  * 当たった分は `receipts` から取り除き、同じ金額の別の注文に二度使わない。
+ * 使った分を返すので、注文の記録へ残して次の実行で `replayZaimUsage` に渡す。当たらなければ null。
  */
-export function takeZaimMatch(order: Pick<ParsedOrder, "total" | "lines">, date: string, receipts: ZaimAmazonReceipt[]): boolean {
+export function takeZaimMatch(order: Pick<ParsedOrder, "total" | "lines">, date: string, receipts: ZaimAmazonReceipt[]): ZaimUsage | null {
     const products = order.lines.filter((line) => !line.adjustment).map((line) => line.amount)
     for (const receipt of receipts) {
         const lag = daysAfter(date, receipt.date)
         if (lag < -EMAIL_DATE_TOLERANCE_DAYS || lag > BILLING_LAG_DAYS) continue
         if (receipt.total === order.total) {
-            receipts.splice(receipts.indexOf(receipt), 1)
-            return true
+            const usage = { receiptId: receipt.id, amounts: null }
+            consumeZaim(receipts, usage)
+            return usage
         }
         const rest = [...receipt.amounts]
         const contained = products.every((amount) => {
@@ -124,12 +128,48 @@ export function takeZaimMatch(order: Pick<ParsedOrder, "total" | "lines">, date:
             return true
         })
         if (contained) {
-            receipt.amounts = rest
-            receipt.total = null
-            return true
+            const usage = { receiptId: receipt.id, amounts: products }
+            consumeZaim(receipts, usage)
+            return usage
         }
     }
-    return false
+    return null
+}
+
+/** 注文がZaimの明細のどこを使ったか。`amounts` が null なら明細まるごと */
+export interface ZaimUsage {
+    receiptId: number
+    amounts: number[] | null
+}
+
+/** 注文の記録の `sourceMetadata.zaim` を読む */
+export function readZaimUsage(value: unknown): ZaimUsage | null {
+    const usage = (value as { zaim?: Partial<ZaimUsage> } | null)?.zaim
+    if (!usage || typeof usage.receiptId !== "number") return null
+    const amounts = Array.isArray(usage.amounts) ? usage.amounts.filter((amount) => typeof amount === "number") : null
+    return { receiptId: usage.receiptId, amounts }
+}
+
+function consumeZaim(receipts: ZaimAmazonReceipt[], usage: ZaimUsage): void {
+    const index = receipts.findIndex((receipt) => receipt.id === usage.receiptId)
+    if (index < 0) return
+    if (usage.amounts === null) {
+        receipts.splice(index, 1)
+        return
+    }
+    const receipt = receipts[index]
+    const rest = [...receipt.amounts]
+    for (const amount of usage.amounts) {
+        const at = rest.indexOf(amount)
+        if (at >= 0) rest.splice(at, 1)
+    }
+    receipt.amounts = rest
+    receipt.total = null
+}
+
+/** 前の実行までに注文が使った分を、Zaimの明細の候補から取り除く */
+export function replayZaimUsage(receipts: ZaimAmazonReceipt[], usages: readonly ZaimUsage[]): void {
+    for (const usage of usages) consumeZaim(receipts, usage)
 }
 
 /** 金額が同じで、日付が前後3日以内か */
