@@ -209,7 +209,7 @@ export async function getDataFetchPageData(includeSourceMappings = false): Promi
     let valuation: DataFetchPageData["valuation"] = null
     const day = getCalendarDayKey(new Date())
     const balanceRecords = includeSourceMappings && canUseZaim ? await prisma.ledgerFetchedBalance.findMany({
-        where: { userId }, select: { accountId: true, provider: true, sourceName: true, amount: true, sourceUpdatedAt: true },
+        where: { userId: user.id }, select: { accountId: true, provider: true, sourceName: true, amount: true, sourceUpdatedAt: true },
     }) : []
     let sourceMappings = includeSourceMappings && !canUseZaim ? buildSourceMappingItems(ledger?.mapping.accounts ?? [], [], [], [], day) : []
     let valuationAssets: DataFetchPageData["valuationAssets"] = []
