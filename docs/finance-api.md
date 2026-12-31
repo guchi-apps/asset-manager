@@ -16,7 +16,7 @@ Issue #1960。モローのチャットから「口座の残高」「投資資産
 
 ## 認証
 
-`/api/subscriptions` と同じ。`Authorization: Bearer <ZAIM_SYNC_SECRET>`（共有トークン `ASSET_MANAGER_ZAIM_SYNC_SECRET` を優先）、
+`/api/subscriptions` と同じ。`Authorization: Bearer` に `read` を通す共有トークンを付ける。
 対象ユーザーは `ZAIM_SYNC_USER_EMAIL` の1人。実装は `lib/finance-api-auth.ts`。
 呼び出し元・操作ごとの値は `docs/automation-auth.md`。
 
@@ -41,7 +41,7 @@ Issue #1960。モローのチャットから「口座の残高」「投資資産
   （`suggestPurposeForKind`）。**口座タブと一致しない口座がある。** 口座タブは、上の評価額で出す口座以外にZaimの残高が
   取れていればそれを表示するが、このAPIは家計簿の残高を返す
 - **ポイント口座（`pointAccounts`）** は種類が「ポイント」の口座。口座タブと同じく円の `accounts`・`byPurpose` には入れず、
-  残高を `points`（pt。自動計算で付与済みの分を含み、付与予定は含まない）で返す。`purpose` で絞ったときは空になる。
+  残高を `points`（pt。自動計算で付与済みの分を含み、付与予定は含まない）で返す。`unit` は `point` か `mile`。`purpose` で絞ったときは空になる。
   Zaim由来のポイント・マイルは含まない
 - **投資の増減（`changes`）** は投資資産 ＞ サマリーの「損益 1日前比・7日前比・30日前比」と同じ値。評価額の記録は日次で揃わない
   ため、「1日前」はその日の記録が無ければ直前の記録と比べる（`sincePreviousRecordJpy`）。比べる記録が無ければ `null`
@@ -56,12 +56,12 @@ Issue #1960。モローのチャットから「口座の残高」「投資資産
 
 ## ローカルでの確かめ方
 
-`.env.local` の `ZAIM_SYNC_SECRET`・`ZAIM_SYNC_USER_EMAIL` は空で、`scripts/with-local-env.sh` が読み込むため、
-`ZAIM_SYNC_SECRET=… npm run dev` のように前に付けても**空で上書きされる**。ラッパーの後ろで渡す。
+`.env.local` の `AUTOMATION_DEV_SECRET`・`ZAIM_SYNC_USER_EMAIL` は空で、`scripts/with-local-env.sh` が読み込むため、
+`AUTOMATION_DEV_SECRET=… npm run dev` のように前に付けても**空で上書きされる**。ラッパーの後ろで渡す。
 
 ```bash
 PATH=$PWD/node_modules/.bin:$PATH bash scripts/with-local-env.sh \
-  env ZAIM_SYNC_SECRET=<任意の値> ZAIM_SYNC_USER_EMAIL=<ローカルDBのユーザーのメール> bash scripts/next-dev.sh
+  env AUTOMATION_DEV_SECRET=<任意の値> ZAIM_SYNC_USER_EMAIL=<ローカルDBのユーザーのメール> bash scripts/next-dev.sh
 curl -H "Authorization: Bearer <任意の値>" http://localhost:<ポート>/api/finance/accounts
 ```
 

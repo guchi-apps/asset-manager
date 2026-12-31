@@ -216,7 +216,7 @@ WebアプリそのものがPM2で常駐しているため、省略すると手�
 対応付けの初期設定や動作確認には、DBへ書き込まないdry-runを使う。`unmatched` に返る名称を `valuationAlias` へ設定する作業を、一致がなくなるまで繰り返す。
 
 ```bash
-# VPS・ローカルのコマンドライン（ZAIM_SYNC_SECRET 不要）
+# VPS・ローカルのコマンドライン（認証の値は不要）
 npx -y tsx scripts/zaim-sync.ts --dry-run
 npx -y tsx scripts/zaim-sync.ts
 # 画面のボタンと同じく、当日の評価額があっても必ず上書きする
@@ -236,13 +236,13 @@ HTTP経由でも実行できる。外部から任意のタイミングで叩き�
 （毎日の定期実行はコマンド側で行う。「5. 毎日の定期実行」を参照）。
 
 ```env
-ZAIM_SYNC_SECRET=<十分に長いランダム文字列>
+AUTOMATION_DEV_SECRET=<任意の値。開発サーバーだけで通る>
 ZAIM_SYNC_USER_EMAIL=<Asset Managerのユーザーメールアドレス>
 ```
 
 ```bash
-curl -X POST -H "Authorization: Bearer $ZAIM_SYNC_SECRET" \
-  "https://<asset-manager>/api/zaim/sync?dryRun=1"
+curl -X POST -H "Authorization: Bearer $AUTOMATION_DEV_SECRET" \
+  "http://localhost:<ポート>/api/zaim/sync?dryRun=1"
 ```
 
 `entries` に「どのカテゴリへ、Zaim側のどの名称から、いくら反映されるか」が、`unmatched` に「どの alias にも一致しなかった名称」が返る。`dryRun` を外すと実際に保存する。成功時は `updated`、`skipped`、`skippedEntries`、`unmatched`、`entries`、`recordDayKey`、`freshness` をJSONで返す。
@@ -519,7 +519,7 @@ PM2の `cron_restart` は登録時にもプロセスを1度起動するため、
 - `AIDE_READ_SECRET` はパスワード相当の秘密情報として扱う。Gitへコミットしない
 - AIDEの読み取りAPIはVPS内の `127.0.0.1` からのみ叩く。公開URL側は
   `guchi-apps/vps` のApache設定で `/api/money`・`/api/zaim` を遮断している
-- 同期エンドポイント（`POST /api/zaim/sync`）は `ZAIM_SYNC_SECRET` のBearer認証を必須とする
+- 同期エンドポイント（`POST /api/zaim/sync`）はBearer認証を必須とする（値は `docs/automation-auth.md`）
 - Zaimのログイン状態（storage state）はこのリポジトリでは扱わない。AIDE側の
   `data/zaim/storage-state.json` に一本化した
 
@@ -554,6 +554,11 @@ AIDEの応答に `stopped`（aide#1130）があれば理由を、無ければ18�
 Zaimを使う口座・資産が無ければ、定期実行と手動の取り込みはZaimを読まず、通知もしない。判定は `lib/zaim-usage.ts`。
 
 - **資産**: 取得元がZaimで、自動取得の対象で、Zaimでの名称（`valuationAlias`）がある投資資産
-- **家計簿**: MEへ切り替えた口座が1つも無ければ使う。MEを使い始めたあとは、MEでない口座に「明細が届く」か「Zaimの口座名との対応」（旧口座を除く）があるときだけ使う
+- **家計簿**: 次のどちらかに当たる口座が1つも無ければ使う（Zaimが唯一の取り込み元）
+  - 今日の時点でMEへ切り替えた口座
+  - Zaimとつながっていた（「明細が届く」か「Zaimの口座名との対応」がある）のに、明細の取得元を「取らない」にした口座
+- 当たる口座があれば、次のどちらかの口座があるときだけ使う（旧口座の対応は数えない）
+  - 明細の取得元がZaimで、「明細が届く」か「Zaimの口座名との対応」がある口座
+  - 残高の取得元がZaimの口座（指定が無く、明細の取得元に合わせてZaimになる口座を含む）
 - スマートレシート・Amazonの明細はZaimの一覧にしか無いので、家計簿がZaimを使わない状態では取り込まれない
 - Zaimを読めなくても、MEの取り込み・AI分類・MEの口座の残高合わせは続ける。同じ理由の失敗が続く間、通知は最初の1回だけ（`lib/data-fetch-stop.ts`。失敗の記録と終了コードは毎回残る）

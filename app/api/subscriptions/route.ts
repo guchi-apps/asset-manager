@@ -12,8 +12,8 @@ import {
 /**
  * AIDEからサブスクの内容を読むための口（Issue #491）。
  *
- * 認証は `/api/zaim/sync`・`/api/receipts/import` と同じ `ZAIM_SYNC_SECRET` のBearer。
- * 対象ユーザーも同じ `ZAIM_SYNC_USER_EMAIL` で決まるため、AIDE側は追加の設定を持たなくてよい。
+ * 認証は `/api/zaim/sync`・`/api/receipts/import` と同じ `lib/automation-auth.ts` のBearer。
+ * 対象ユーザーも同じ `ZAIM_SYNC_USER_EMAIL` で決まるため、AIDE側は対象ユーザーの設定を持たなくてよい。
  *
  * 金額は「1回あたりの請求額」と「月あたりの金額」の両方を返す。月あたりだけだと
  * 3ヶ月ごと・毎年払いのサブスクの請求額が分からず、請求額だけだと合計が出せない。
@@ -24,7 +24,7 @@ import {
  */
 
 async function isAuthorized(request: NextRequest, scope: AutomationScope): Promise<boolean> {
-    return isAutomationAuthorizedShared(request.headers.get("authorization"), scope, `${request.method} /api/subscriptions`)
+    return isAutomationAuthorizedShared(request.headers.get("authorization"), scope)
 }
 
 export async function GET(request: NextRequest) {

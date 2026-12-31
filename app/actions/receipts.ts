@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma"
 import { getCurrentUser } from "@/lib/auth"
 import { isZaimAllowedEmail } from "@/lib/zaim-access"
 import { buildMorrowMailUrl } from "@/lib/morrow-link"
+import { ORDER_MAIL_SOURCE, sourceMailId } from "@/lib/order-mail/records"
 import { PAYMENT_IMPORT_SOURCES } from "@/lib/payment-import"
 import type { StoreContactInput } from "@/lib/receipt-store-contact"
 import {
@@ -57,6 +58,7 @@ import { toDetailRefreshState, type DetailRefreshState } from "@/lib/detail-refr
 import { getJpyRate } from "@/lib/exchange-rate"
 import { convertToYen, needsYenConversion } from "@/lib/foreign-amount"
 import { getCalendarDayKey } from "@/lib/valuation-day"
+import { SMART_RECEIPT_TSV_KEY_PREFIX } from "@/lib/smart-receipt-records"
 
 const NOT_ALLOWED_ERROR =
     "この操作は許可されていません。レシート取込は管理者のアカウントでのみ利用できます。"
@@ -347,6 +349,8 @@ export interface ReceiptDetail {
     /** 解析中のまま止まっている（Issue #1517）。確認画面で「読み取り直す」を出す。 */
     analysisStalled: boolean
     source: string
+    /** スマートレシートのTSVから入れた明細（#2206）。Zaimから取り直せない */
+    fromTsv: boolean
     storeName: string | null
     storePhone: string | null
     registrationNumber: string | null
@@ -422,8 +426,8 @@ export async function getReceiptDetailAction(
             suggestYenConversion(receipt),
             receipt.source === "GMAIL" || receipt.source === "EXTERNAL_APP"
                 ? prisma.externalPaymentImport.findFirst({
-                      where: { userId: auth.userId, source: { in: [...PAYMENT_IMPORT_SOURCES] }, receiptId: receipt.id },
-                      select: { source: true, externalId: true, skipReason: true },
+                      where: { userId: auth.userId, source: { in: [...PAYMENT_IMPORT_SOURCES, ORDER_MAIL_SOURCE] }, receiptId: receipt.id },
+                      select: { source: true, externalId: true, skipReason: true, sourceMetadata: true },
                   })
                 : Promise.resolve(null),
         ])
@@ -435,6 +439,7 @@ export async function getReceiptDetailAction(
                 status: receipt.status,
                 analysisStalled: isAnalysisStalled(receipt.status, receipt.updatedAt, new Date()),
                 source: receipt.source,
+                fromTsv: receipt.sourceKey?.startsWith(SMART_RECEIPT_TSV_KEY_PREFIX) ?? false,
                 storeName: receipt.storeName,
                 storePhone: receipt.storePhone,
                 registrationNumber: receipt.registrationNumber,
@@ -453,7 +458,7 @@ export async function getReceiptDetailAction(
                 replacedAt: receipt.replacedAt?.toISOString() ?? null,
                 sourceExcludedAt: receipt.sourceExcludedAt?.toISOString() ?? null,
                 zaimRegisterError: receipt.zaimRegisterError,
-                morrowMailUrl: buildMorrowMailUrl(paymentImport?.source === "gmail" ? paymentImport.externalId : undefined),
+                morrowMailUrl: buildMorrowMailUrl(paymentImport ? sourceMailId(paymentImport) : undefined),
                 importReason: receipt.status === "REVIEW_REQUIRED" ? (paymentImport?.skipReason ?? null) : null,
                 items: receipt.items.map((item) => ({
                     id: item.id,

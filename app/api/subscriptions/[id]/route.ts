@@ -14,7 +14,7 @@ export async function PATCH(
     request: NextRequest,
     { params }: { params: Promise<{ id: string }> }
 ) {
-    if (!(await isAutomationAuthorizedShared(request.headers.get("authorization"), "write", "PATCH /api/subscriptions/[id]"))) {
+    if (!(await isAutomationAuthorizedShared(request.headers.get("authorization"), "write"))) {
         return NextResponse.json({ status: "error", reason: "Unauthorized" }, { status: 401 })
     }
 

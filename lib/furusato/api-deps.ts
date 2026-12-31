@@ -11,11 +11,10 @@ import { findZaimSyncUser } from "@/lib/zaim-sync"
 
 export function createFurusatoApiDeps(
     authorization: string | null,
-    scope: AutomationScope,
-    route: string
+    scope: AutomationScope
 ): FurusatoApiDeps {
     return {
-        isAuthorized: () => isAutomationAuthorizedShared(authorization, scope, route),
+        isAuthorized: () => isAutomationAuthorizedShared(authorization, scope),
         findUser: () => findZaimSyncUser(),
         loadYear: loadFurusatoYear,
         createDonation,

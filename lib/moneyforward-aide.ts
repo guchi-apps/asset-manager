@@ -129,7 +129,7 @@ export function parseMoneyForwardSummary(payload: unknown): MoneyForwardSnapshot
         snapshot: {
             balances: institutionTotals(rows),
             holdings: withOccurrence(rows),
-            // ポイントのME対応はしていない
+            // MEのポイントは評価額の取得には使わない。口座の残高には `parseMfPoints`（`lib/ledger-sources/mf/balances.ts`）で読む（#2195）
             points: [],
             pointsPresent: false,
         },

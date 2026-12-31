@@ -48,8 +48,11 @@ export function useExternalBalances(accountKey: string, enabled = true) {
                 setMf(result.data.mf)
                 setUnmatched(new Map(result.data.unmatched.map((u) => [u.accountId, u.reason])))
                 setSaved(new Map(result.data.saved.map((b) => [b.accountId, b])))
+                // Zaimを読めないときのポイントは最後に見た残高で届く。読み込み済みの値があればそちらを残し、口座へ移したものは消す（#2195）
+                setPoints((prev) => result.data.points.map((p) => (p.saved ? (prev.find((q) => q.name === p.name) ?? p) : p)))
+                setPointSettings(result.data.pointSettings ?? {})
                 if (result.data.zaimError !== null) {
-                    // Zaimだけ読めなかったときは、読み込み済みのZaimの残高・ポイントを残す（#2159）
+                    // Zaimだけ読めなかったときは、読み込み済みのZaimの残高を残す（#2159）
                     setError(result.data.zaimError)
                     setZaimOnly(true)
                     setBalances((prev) => new Map([...[...prev].filter(([, b]) => b.provider !== MF_PROVIDER), ...next]))
@@ -57,8 +60,6 @@ export function useExternalBalances(accountKey: string, enabled = true) {
                 }
                 setBalances(new Map(next))
                 setFetchedAt(result.data.fetchedAt)
-                setPoints(result.data.points)
-                setPointSettings(result.data.pointSettings ?? {})
             })
             .catch(() => {
                 if (cancelled) return

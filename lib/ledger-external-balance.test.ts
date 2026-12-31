@@ -204,19 +204,34 @@ describe("pickSavedBalances", () => {
     it("保存した残高は、今回読めなかった明細が届く口座だけに出す（#2194）", () => {
         const fetchedAt = new Date("2026-01-05T01:30:00Z")
         const row = (accountId: number, sourceUpdatedAt: Date | null) => ({ accountId, provider: "zaim", amount: 1000, sourceUpdatedAt, fetchedAt })
+        const account = (id: number, hasStatementFeed: boolean) => ({ id, hasStatementFeed, importProvider: null, importSwitchDate: null })
         const result = pickSavedBalances(
-            [
-                { id: 1, hasStatementFeed: true },
-                { id: 2, hasStatementFeed: true },
-                { id: 3, hasStatementFeed: false },
-                { id: 4, hasStatementFeed: true },
-            ],
+            [account(1, true), account(2, true), account(3, false), account(4, true)],
             [{ accountId: 2 }],
-            [row(1, new Date("2026-01-04T00:00:00Z")), row(2, null), row(3, null), row(4, null)]
+            [row(1, new Date("2026-01-04T00:00:00Z")), row(2, null), row(3, null), row(4, null)],
+            "2026-01-05"
         )
         assert.deepEqual(result, [
             { accountId: 1, provider: "zaim", amount: 1000, asOf: "2026-01-04T00:00:00.000Z" },
             { accountId: 4, provider: "zaim", amount: 1000, asOf: "2026-01-05T01:30:00.000Z" },
         ])
+    })
+
+    it("前の取得元で保存した残高は出さない（#2208）", () => {
+        const row = (accountId: number, provider: string) => ({ accountId, provider, amount: 1000, sourceUpdatedAt: null, fetchedAt: new Date("2026-01-05T01:30:00Z") })
+        const account = (id: number, balanceProvider: string | null, importProvider: string | null = null, importSwitchDate: string | null = null) => ({
+            id,
+            hasStatementFeed: true,
+            balanceProvider,
+            importProvider,
+            importSwitchDate,
+        })
+        const result = pickSavedBalances(
+            [account(1, "mf"), account(2, null, "mf", "2026-01-01"), account(3, null, "mf", "2026-02-01"), account(4, "none")],
+            [],
+            [row(1, "zaim"), row(2, "zaim"), row(3, "zaim"), row(4, "zaim")],
+            "2026-01-05"
+        )
+        assert.deepEqual(result.map((b) => b.accountId), [3])
     })
 })

@@ -15,7 +15,7 @@ import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { ZaimHoldField } from "@/components/ledger/zaim-hold-field"
 import { adjustsByRecord, externalSourceLabel, unreadSourceLabel } from "@/lib/ledger-external-balance"
 import { balanceSourceAt } from "@/lib/ledger-sources/routing"
-import { isPointAccount, pointBalanceOf } from "@/lib/ledger-points"
+import { isPointAccount, pointBalanceOf, pointUnitLabel } from "@/lib/ledger-points"
 import type { LedgerAccountView } from "@/lib/ledger-service"
 import { HelpTip } from "@/components/ui/help-tip"
 
@@ -137,11 +137,16 @@ export function BalanceAdjustDialog({
                             <DateField id="balance-date" value={date} onChange={setDate} required />
                         </div>
                         <div className="flex min-w-0 flex-col gap-1.5">
-                            <Label htmlFor="balance-amount">{account && isPointAccount(account) ? "実際の残高（pt）" : "実際の残高（円）"}</Label>
+                            <Label htmlFor="balance-amount">実際の残高（{account && isPointAccount(account) ? pointUnitLabel(account.pointUnit) : "円"}）</Label>
                             <CurrencyInput id="balance-amount" allowNegative value={balance} onChange={setBalance} required />
                         </div>
                     </div>
                     {canHold && <ZaimHoldField source={source} checked={holdZaim} onCheckedChange={setHoldZaim} />}
+                    {account && isPointAccount(account) && balanceSource !== "none" && (
+                        <p className="text-xs text-muted-foreground">
+                            残高の取得元が{source}のため、読めている間は{source}の残高が出ます。手入力の残高を出すには、口座の編集で「取らない」にします。
+                        </p>
+                    )}
                     <p role="status" className="text-xs text-muted-foreground empty:hidden">
                         {zaimPending
                             ? `${source}の残高を確認しています…`

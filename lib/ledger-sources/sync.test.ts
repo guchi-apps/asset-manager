@@ -21,6 +21,9 @@ import {
     readEditedFields,
     pickEntryUpdate,
     pickRoundedIdRekeys,
+    pickCoverageRivals,
+    pickUncoveredRecords,
+    preSwitchFloor,
     splitChanges,
     unchangedTouchOf,
     type CsvEntryFacet,
@@ -606,5 +609,91 @@ describe("丸めて保存した明細idの付け替え（#2146）", () => {
     it("金額が違う・丸めた値そのものが届いているときは付け替えない", () => {
         assert.deepEqual(pickRoundedIdRekeys([{ ...record, amount: 1 }], [row], new Set([id])), [])
         assert.deepEqual(pickRoundedIdRekeys([record], [row], new Set([id, rounded])), [])
+    })
+})
+
+describe("pickUncoveredRecords（MEへの切り替え日より前の明細。#2219）", () => {
+    const resolver: SourceResolver = {
+        account: (name) => ({ accountId: name === "テストカード" ? 1 : null, infoSource: false }),
+        classify: () => ({ categoryId: null, classifiedBy: null }),
+        transferIn: () => false,
+        transferTo: () => null,
+    }
+    const expense = (externalId: string, date: string, amount: number) =>
+        record({ externalId, date, amount, fromName: "テストカード" })
+    const entry = (date: string, amount: number, fromAccountId = 1) => ({
+        kind: "EXPENSE",
+        date,
+        amount,
+        fromAccountId,
+        toAccountId: null,
+    })
+    const ids = (records: SourceRecordInput[]) => records.map((r) => r.externalId)
+
+    it("家計簿に対応する取引が無いものだけを選ぶ", () => {
+        const picked = pickUncoveredRecords(
+            [expense("1", "2026-03-10", 500), expense("2", "2026-03-10", 800)],
+            [],
+            [entry("2026-03-10", 500)],
+            resolver
+        )
+        assert.deepEqual(ids(picked), ["2"])
+    })
+
+    it("同じ内容が複数あれば、取引の件数ぶんだけ対応させる", () => {
+        const picked = pickUncoveredRecords(
+            [expense("1", "2026-03-10", 500), expense("2", "2026-03-10", 500)],
+            [],
+            [entry("2026-03-10", 500)],
+            resolver
+        )
+        assert.equal(picked.length, 1)
+    })
+
+    it("日付が3日以内のずれは同じとみなし、同じ日の相手を先に取る", () => {
+        const picked = pickUncoveredRecords(
+            [expense("1", "2026-03-09", 500), expense("2", "2026-03-10", 500)],
+            [],
+            [entry("2026-03-10", 500)],
+            resolver
+        )
+        assert.deepEqual(ids(picked), ["1"])
+        assert.equal(pickUncoveredRecords([expense("1", "2026-03-07", 500)], [], [entry("2026-03-10", 500)], resolver).length, 0)
+        assert.equal(pickUncoveredRecords([expense("1", "2026-03-06", 500)], [], [entry("2026-03-10", 500)], resolver).length, 1)
+    })
+
+    it("切り替え日以降の明細が使う取引は、候補の相手にしない", () => {
+        const picked = pickUncoveredRecords(
+            [expense("1", "2026-03-09", 500)],
+            [expense("9", "2026-03-10", 500)],
+            [entry("2026-03-10", 500)],
+            resolver
+        )
+        assert.deepEqual(ids(picked), ["1"])
+    })
+
+    it("口座が違う取引は相手にしない", () => {
+        const picked = pickUncoveredRecords([expense("1", "2026-03-10", 500)], [], [entry("2026-03-10", 500, 2)], resolver)
+        assert.deepEqual(ids(picked), ["1"])
+    })
+
+    it("自分の取引を持つ明細は、相手を引き当てない（2回目の実行で二重にしない）", () => {
+        const a = expense("1", "2026-03-10", 500)
+        const b = expense("2", "2026-03-10", 500)
+        const coverage = [entry("2026-03-10", 500)]
+        const [imported] = pickUncoveredRecords([a, b], [], coverage, resolver)
+        const rest = [a, b].filter((r) => r !== imported)
+        const rivals = pickCoverageRivals([imported], new Map([[imported.externalId, { duplicateOfEntryId: null }]]))
+        assert.deepEqual(pickUncoveredRecords(rest, rivals, coverage, resolver), [])
+    })
+
+    it("もう一方の取引とまとめた明細は、引き当てを続ける", () => {
+        const merged = expense("1", "2026-03-10", 500)
+        assert.equal(pickCoverageRivals([merged], new Map([["1", { duplicateOfEntryId: 7 }]])).length, 1)
+    })
+
+    it("さかのぼる下限は、切り替え日の7日前の月の1日", () => {
+        assert.equal(preSwitchFloor("2026-03-23"), "2026-03-01")
+        assert.equal(preSwitchFloor("2026-03-02"), "2026-02-01")
     })
 })

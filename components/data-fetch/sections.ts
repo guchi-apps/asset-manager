@@ -8,6 +8,7 @@ export const DATA_FETCH_SECTIONS = {
     runs: "取り込みの明細",
     history: "実行履歴",
     csv: "CSVから過去分を移行",
+    export: "CSVの書き出し",
     guide: "こんなときは",
 } as const
 

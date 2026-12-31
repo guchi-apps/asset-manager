@@ -92,7 +92,7 @@ AIDE/MCPが、本人が指定した1件の給与明細PDF（メール添付）�
 ### 認証と所有者
 
 - `Authorization: Bearer <SALARY_AGENT_SECRET>`。issue-deckの共有トークン `ASSET_MANAGER_SALARY_AGENT_SECRET` があれば
-  そちらを優先する。**`ZAIM_SYNC_SECRET` では通らない**（給与専用の権限に分けている）
+  そちらを優先する。**ほかの自動実行APIの値（`docs/automation-auth.md`）では通らない**（給与専用の権限に分けている）
 - **AIDEは共有トークン `ASSET_MANAGER_SALARY_AGENT_SECRET` だけを読み、環境変数へは倒れない**（#799）。
   共有トークンが無いとAIDEは通信せず `not_configured` を返すため、`SALARY_AGENT_SECRET`（1Passwordの
   `op://apps/asset-manager/salary-agent-secret`）と**同じ値**を共有トークンへ登録しておく。値を変えるときは

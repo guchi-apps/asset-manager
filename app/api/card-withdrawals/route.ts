@@ -17,7 +17,7 @@ import { findZaimSyncUser } from "@/lib/zaim-sync"
  *
  * 画面の案内（`getCardWithdrawals`）はキャッシュしていないため、書き込んだ後の再検証は要らない。
  *
- * 認証・対象ユーザーは `/api/subscriptions` と同じ（`ZAIM_SYNC_SECRET` のBearer・`ZAIM_SYNC_USER_EMAIL`）。
+ * 認証・対象ユーザーは `/api/subscriptions` と同じ（`lib/automation-auth.ts` のBearer・`ZAIM_SYNC_USER_EMAIL`）。
  *
  * - `GET` … 今後 `days` 日（既定30・最大62）の引き落とし予定。各予定に見込み額（`estimatedAmountJpy`）と、
  *   確定額があればその内容（`confirmation`）を付ける。メールの額との食い違いの検出に使う。
@@ -31,7 +31,7 @@ import { findZaimSyncUser } from "@/lib/zaim-sync"
 const MAX_HORIZON_DAYS = 62
 
 async function authorize(request: NextRequest, scope: AutomationScope) {
-    if (!(await isAutomationAuthorizedShared(request.headers.get("authorization"), scope, `${request.method} /api/card-withdrawals`))) {
+    if (!(await isAutomationAuthorizedShared(request.headers.get("authorization"), scope))) {
         return { error: NextResponse.json({ status: "error", reason: "Unauthorized" }, { status: 401 }) }
     }
     const user = await findZaimSyncUser()

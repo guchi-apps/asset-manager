@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client"
 
 import { prisma } from "@/lib/prisma"
 import { invalidateLedgerSourceEtag, LEDGER_ETAG_CLEARED } from "@/lib/ledger-sources/etag"
+import { confirmPendingEntries } from "@/lib/ledger-pending-confirm"
 import { defaultImportProvider, NO_PROVIDER } from "@/lib/ledger-sources/mapping"
 import type { CreditCardView } from "@/lib/credit-card"
 import { toCreditCardView } from "@/lib/credit-card-service"
@@ -63,7 +64,7 @@ import { MERGE_MAX_DAY_GAP, pickMergeCandidates, planMerge, type MergeEntry } fr
 import { isLaterSplit, primaryPaymentAccount } from "@/lib/ledger-payments"
 import { rewardAutoExclusionReason, type RewardProgress } from "@/lib/card-reward"
 import { loadRewardProgress } from "@/lib/ledger-reward-service"
-import { assertPointEarningAccounts, entryPointTotal, isRemovedPointEarning,loadPointAccruals, loadZaimLinkedAccountIds, reassignPointEarningAccount, writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
+import { assertPointEarningAccounts, entryPointTotal, isRemovedPointEarning,loadPointAccruals, loadFeedSyncedAccountIds, keepPointBaseOnUnsync, reassignPointEarningAccount, writeRemovedPointBaseAdjustments } from "@/lib/ledger-point-service"
 import type { PointAccrual } from "@/lib/point-accrual"
 import { loadMileageProgress } from "@/lib/ledger-mileage-service"
 import type { MileageProgress } from "@/lib/etc-mileage"
@@ -113,6 +114,8 @@ export interface LedgerAccountView {
     /** 最も新しい残高の記録（#2077）。無ければ null */
     latestRecord: LatestBalanceRecord | null
     entryCount: number
+    /** この口座の反映待ちの取引の件数（明細を取らなくする前の確認に使う。#2208） */
+    pendingCount: number
     /** カードの締め日・引き落とし日・引き落とし先（#1141）。未設定は null */
     closingDay: number | null
     paymentDay: number | null
@@ -135,8 +138,10 @@ export interface LedgerAccountView {
     pointBonusLagDays: number
     /** 自動計算・取引の入力画面で入れたポイントの、付与済み（利用可能）・付与予定。どちらも無ければ null。`balance` には含めない */
     pointAccrual: PointAccrual | null
-    /** Zaimの口座と対応付けた口座か。「ポイント還元」欄で入れたポイントを残高に足さない（Zaimの同期で動くため。#1583・#1971） */
-    zaimLinked: boolean
+    /** ポイントの単位（"mile"）。null は pt（#2195） */
+    pointUnit: string | null
+    /** 明細が同期で入る口座か。「ポイント還元」欄で入れたポイントを残高に足さない（同期で動くため。#1583・#1971・#2195） */
+    feedSynced: boolean
     /** ETCマイレージを出す口座か（種類が「その他」の口座だけ） */
     mileageEnabled: boolean
     /** ETCマイレージの使用分・還元残高。出さない口座は null */
@@ -419,7 +424,7 @@ function toAccountView(
     rewards: Map<number, RewardProgress>,
     points: Map<number, PointAccrual>,
     mileages: Map<number, MileageProgress>,
-    zaimLinked: ReadonlySet<number>
+    feedSynced: ReadonlySet<number>
 ): LedgerAccountView {
     return {
         id: a.id,
@@ -441,6 +446,7 @@ function toAccountView(
         balance: computeBalance(a, balanceRows),
         latestRecord: latestRecordView(a),
         entryCount: balanceRows.filter((e) => touchesAccount(e, a.id)).length,
+        pendingCount: balanceRows.filter((e) => e.status === "PENDING_STATEMENT" && (e.fromAccountId === a.id || e.toAccountId === a.id)).length,
         closingDay: a.closingDay,
         paymentDay: a.paymentDay,
         paymentMonthOffset: a.paymentMonthOffset,
@@ -457,7 +463,8 @@ function toAccountView(
         pointBaseLagDays: a.pointBaseLagDays,
         pointBonusLagDays: a.pointBonusLagDays,
         pointAccrual: points.get(a.id) ?? null,
-        zaimLinked: zaimLinked.has(a.id),
+        pointUnit: a.pointUnit,
+        feedSynced: feedSynced.has(a.id),
         mileageEnabled: a.mileageEnabled,
         mileage: mileages.get(a.id) ?? null,
         creditCards: links.cards.get(a.id) ?? [],
@@ -595,14 +602,14 @@ export async function loadAccountHistory(userId: string, accountId: number, rawL
     const debts = await loadDebtSummary(userId)
     const rewards = await loadRewardProgress(userId, accountRows, getCalendarDayKey(new Date()))
     const points = await loadPointAccruals(userId, accountRows, getCalendarDayKey(new Date()))
-    const zaimLinked = await loadZaimLinkedAccountIds(userId)
+    const feedSynced = await loadFeedSyncedAccountIds(userId)
     const mileages = await loadMileageProgress(userId, accountRows, getCalendarDayKey(new Date()))
     const subscriptionNames = await loadSubscriptionNames(userId, entryRows.map((e) => e.subscriptionId))
     const refundLinks = await loadRefundLinks(userId, entryRows)
     const accountsById = new Map(accountRows.map((a) => [a.id, a]))
     const categoriesById = new Map(categoryRows.map((c) => [c.id, c]))
     const lineCountById = new Map(lineCounts.map((row) => [row.categoryId as number, row._count._all]))
-    const accounts = accountRows.map((a) => toAccountView(a, balanceRows, links, rewards, points, mileages, zaimLinked))
+    const accounts = accountRows.map((a) => toAccountView(a, balanceRows, links, rewards, points, mileages, feedSynced))
     const today = getCalendarDayKey(new Date())
     return {
         account: accounts.find((a) => a.id === accountId) as LedgerAccountView,
@@ -649,7 +656,7 @@ export interface EntryFormOptions {
 }
 
 export async function loadEntryFormOptions(userId: string): Promise<EntryFormOptions> {
-    const [accountRows, categoryRows, lineCounts, balanceRows, links, debts, zaimLinked] = await Promise.all([
+    const [accountRows, categoryRows, lineCounts, balanceRows, links, debts, feedSynced] = await Promise.all([
         loadAccountRows(userId),
         prisma.ledgerCategory.findMany({ where: { userId }, orderBy: [{ order: "asc" }, { id: "asc" }] }),
         prisma.ledgerLine.groupBy({
@@ -660,12 +667,12 @@ export async function loadEntryFormOptions(userId: string): Promise<EntryFormOpt
         loadBalanceRows(userId),
         loadAccountLinks(userId),
         loadDebtSummary(userId),
-        loadZaimLinkedAccountIds(userId),
+        loadFeedSyncedAccountIds(userId),
     ])
     const lineCountById = new Map(lineCounts.map((row) => [row.categoryId as number, row._count._all]))
     return {
         // 取引の編集ダイアログの選択肢には特典の進捗は要らない
-        accounts: accountRows.map((a) => toAccountView(a, balanceRows, links, new Map(), new Map(), new Map(), zaimLinked)),
+        accounts: accountRows.map((a) => toAccountView(a, balanceRows, links, new Map(), new Map(), new Map(), feedSynced)),
         categories: categoryRows.map((c) => toCategoryView(c, lineCountById)),
         counterpartyNames: debts.people.map((p) => p.name),
         today: getCalendarDayKey(new Date()),
@@ -754,7 +761,7 @@ export async function loadLedgerPage(userId: string, offset: number): Promise<Le
     const debts = await loadDebtSummary(userId)
     const rewards = await loadRewardProgress(userId, accountRows, getCalendarDayKey(new Date()))
     const points = await loadPointAccruals(userId, accountRows, getCalendarDayKey(new Date()))
-    const zaimLinked = await loadZaimLinkedAccountIds(userId)
+    const feedSynced = await loadFeedSyncedAccountIds(userId)
     const mileages = await loadMileageProgress(userId, accountRows, getCalendarDayKey(new Date()))
     const subscriptionNames = await loadSubscriptionNames(userId, entryRows.map((e) => e.subscriptionId))
     const refundLinks = await loadRefundLinks(userId, entryRows)
@@ -763,7 +770,7 @@ export async function loadLedgerPage(userId: string, offset: number): Promise<Le
     const categoriesById = new Map(categoryRows.map((c) => [c.id, c]))
     const lineCountById = new Map(lineCounts.map((row) => [row.categoryId as number, row._count._all]))
 
-    const accounts = accountRows.map((a) => toAccountView(a, balanceRows, links, rewards, points, mileages, zaimLinked))
+    const accounts = accountRows.map((a) => toAccountView(a, balanceRows, links, rewards, points, mileages, feedSynced))
 
     const categories = categoryRows.map((c) => toCategoryView(c, lineCountById))
 
@@ -1503,9 +1510,12 @@ export async function updateAccount(userId: string, accountId: number, input: Pa
     await prisma.$transaction(async (tx) => {
         // 引き落とし設定はクレジットカードの画面で保存する（#1605）。ここでは触れないが、カードでなくなった口座には残さない
         const isCard = data.kind === "CARD" || data.purpose === "CREDIT_CARD"
-        const updated = await tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: isCard ? data : { ...data, ...CLEAR_WITHDRAWAL } })
+        const updated = await keepPointBaseOnUnsync(tx, userId, accountId, () =>
+            tx.ledgerAccount.updateMany({ where: { id: accountId, userId }, data: isCard ? data : { ...data, ...CLEAR_WITHDRAWAL } })
+        )
         if (updated.count === 0) throw new Error("口座が見つかりません")
         await linkAssetCategories(tx, userId, accountId, assetCategoryIds)
+        if (data.importProvider === NO_PROVIDER && current.importProvider !== NO_PROVIDER) await confirmPendingEntries(tx, userId, accountId)
         // 取り込む明細が変わるので、次の定期実行が304で見送らないようにする
         const sourceChanged =
             data.importProvider !== undefined &&
@@ -1689,6 +1699,8 @@ async function deleteAccountLocked(userId: string, accountId: number): Promise<v
             // 残高の記録（#2077）も消す
             await tx.ledgerBalanceRecord.deleteMany({ where: { userId, accountId } })
             await tx.ledgerFetchedBalance.deleteMany({ where: { userId, accountId } })
+            // Zaimから移したポイント（#2195）は未移行へ戻す（Zaimにまだあれば、また移せる）
+            await tx.ledgerPointSetting.updateMany({ where: { userId, accountId }, data: { accountId: null } })
             // クレジットカードの紐付けは外す（カード自体は残る。外部キーを張っていないため。#1586）
             await tx.creditCard.updateMany({ where: { userId, accountId }, data: { accountId: null } })
             // 口座を消す前に、この口座を指す取引が1件も残っていないことを確かめる（残っていたら全体を取り消す）
@@ -1865,6 +1877,7 @@ async function mergeAccountLocked(userId: string, sourceId: number, targetId: nu
             if (Number(remaining) > 0) throw new Error("結合元を指す取引が残っているため結合を取り消しました。もう一度お試しください")
             // 結合元の取得した残高（#2194）は消す。結合先のぶんは次の取得で置き換わる
             await tx.ledgerFetchedBalance.deleteMany({ where: { userId, accountId: sourceId } })
+            await tx.ledgerPointSetting.updateMany({ where: { userId, accountId: sourceId }, data: { accountId: targetId } })
             await tx.ledgerAccount.deleteMany({ where: { id: sourceId, userId } })
             return toMergeImpact(source, target, plan)
         },
@@ -1950,6 +1963,8 @@ export async function reconcileAccountBalances(
 ): Promise<{ adjusted: number[]; skipped: { accountId: number; reason: string }[] }> {
     const adjusted: number[] = []
     const skipped: { accountId: number; reason: string }[] = []
+    const pointAccounts = await prisma.ledgerAccount.findMany({ where: { userId, kind: "POINT", id: { in: targets.map((t) => t.accountId) } } })
+    const granted = await loadPointAccruals(userId, pointAccounts, getCalendarDayKey(new Date()))
     for (const { accountId, target, zaimName, provider } of targets) {
         const done = await prisma.$transaction(async (tx) => {
             await lockAccountsForWrite(tx, userId, [accountId])
@@ -1958,7 +1973,8 @@ export async function reconcileAccountBalances(
             const [account] = await withBalanceRecords(userId, [row], tx)
             if (isExcludedFromReconcile(account)) return "証券・投資の口座は残高を合わせる対象外です"
             const entries = await loadBalanceRows(userId, accountEntryWhere(userId, accountId), tx)
-            const current = computeBalance(account, entries)
+            // ポイントの口座は、付与済みのポイントを足した残高が取得元の残高に合うようにする（足さないと付与済みのぶんを二重に数える。#2195）
+            const current = computeBalance(account, entries) + (granted.get(accountId)?.granted ?? 0)
             if (current === target) return "差がありません"
             if (account.balanceRecords.length > 0) {
                 if (account.openingDate && date < account.openingDate) return "初期残高の基準日が今日より後です"
@@ -2189,6 +2205,7 @@ export async function deleteAllLedgerData(userId: string): Promise<void> {
         prisma.ledgerAccount.updateMany({ where: { userId, withdrawalAccountId: { not: null } }, data: CLEAR_WITHDRAWAL }),
         prisma.ledgerBalanceRecord.deleteMany({ where: { userId } }),
         prisma.ledgerFetchedBalance.deleteMany({ where: { userId } }),
+        prisma.ledgerPointSetting.updateMany({ where: { userId }, data: { accountId: null } }),
         prisma.ledgerAccount.deleteMany({ where: { userId } }),
         prisma.ledgerSourceAccountMapping.deleteMany({ where: { userId } }),
         prisma.ledgerSourceCategoryMapping.deleteMany({ where: { userId } }),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { findAccountMapping } from "@/lib/ledger-sources/mapping"
-import { parseMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-sources/mf/balances"
+import { parseMfInstitutionBalances, pickMfBalanceSources, withoutPointMappings } from "@/lib/ledger-sources/mf/balances"
 import { isSameAccountDetailChange } from "@/lib/ledger-sources/sync-plan"
 import { parseMfTransactions } from "@/lib/ledger-sources/mf/adapter"
 import { matchMfOnlineAccounts } from "@/lib/ledger-sources/mf/online-accounts"
@@ -197,4 +197,23 @@ test("「取らない」の口座の新しい明細は取り込まず、Zaimの�
     assert.equal(acceptsRecord("zaim", { kind: "EXPENSE", date, fromName: "架空の財布", toName: null }, accountIdOf, accounts), false)
     assert.equal(acceptsRecord("zaim", { kind: "TRANSFER", date, fromName: "架空銀行", toName: "架空の財布" }, accountIdOf, accounts), true)
     assert.equal(acceptsRecord("zaim", { kind: "EXPENSE", date, fromName: "未対応の名前", toName: null }, accountIdOf, accounts), true)
+})
+
+test("MEのポイントは数量で読み、対応付けてもカードの合計を分けない（#2195）", () => {
+    const parsed = parseMfInstitutionBalances({
+        balances: [{ name: "カードA", account: "カード会社", amount: -5000, kind: "liability", lastUpdatedAt: null }],
+        points: [
+            { name: "Aポイント", account: "カード会社", amount: 1200, unit: "point", value: 600, lastUpdatedAt: null },
+            { name: "壊れた行", account: "カード会社", amount: null },
+        ],
+    })
+    assert.deepEqual(parsed.pointRows, [{ name: "カード会社／Aポイント", amount: 1200, lastUpdatedAt: null }])
+    const mappings = [
+        { externalName: "カード会社", accountId: 1 },
+        { externalName: "カード会社／Aポイント", accountId: 2 },
+    ]
+    const picked = (rows: typeof mappings) => pickMfBalanceSources(parsed.liabilities, parsed.liabilityRows, rows).map((b) => b.name)
+    assert.deepEqual(picked(withoutPointMappings(mappings, new Set([2]), parsed)), ["カード会社"])
+    // その回MEがポイントを返さなくても、カードの合計は使える
+    assert.deepEqual(picked(withoutPointMappings(mappings, new Set([2]), { ...parsed, pointRows: [] })), ["カード会社"])
 })

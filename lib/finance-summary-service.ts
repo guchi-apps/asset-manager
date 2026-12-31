@@ -62,6 +62,7 @@ export async function loadFinanceAccounts(userId: string, purpose?: AccountPurpo
             balance: computeBalance(a, balanceRows),
             holdings: holdings.get(a.id) ?? null,
             pointAccrual: points.get(a.id) ?? null,
+            pointUnit: a.pointUnit,
         })),
         purpose
     )

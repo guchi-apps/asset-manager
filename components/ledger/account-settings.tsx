@@ -86,10 +86,22 @@ import {
     prefersBalanceRecord,
 } from "@/lib/ledger-external-balance"
 import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import {
     defaultImportProvider,
+    FOLLOW_STATEMENT,
     isSourceChoice,
     MF_PROVIDER,
     NO_PROVIDER,
+    pendingConfirmNote,
     SOURCE_CHOICE_LABELS,
     ZAIM_PROVIDER,
     type SourceChoice,
@@ -104,6 +116,7 @@ import {
     sortPointItems,
     hasPointExpirations,
     pointDisplayName,
+    pointUnitLabel,
     DEFAULT_ZAIM_POINT_COLOR,
     type PointSettingView,
     splitPointAccounts,
@@ -118,6 +131,7 @@ import { BalanceRecordDialog } from "@/components/ledger/balance-record-dialog"
 import { useExternalBalances } from "@/components/ledger/use-external-balances"
 import { cn } from "@/lib/utils"
 import { PointExpirationsDialog } from "@/components/ledger/point-expirations-dialog"
+import { PointMigrationDialog } from "@/components/ledger/point-migration-dialog"
 import { PointSettingDialog } from "@/components/ledger/point-setting-dialog"
 import { HelpTip } from "@/components/ui/help-tip"
 
@@ -222,6 +236,8 @@ export function AccountSettings({
     const [expiryPoint, setExpiryPoint] = React.useState<ZaimPoint | null>(null)
     // Zaim由来のポイントの編集ダイアログ（#1603）
     const [pointTarget, setPointTarget] = React.useState<{ itemKey: string; name: string; setting: PointSettingView | undefined } | null>(null)
+    // Zaimのポイントを口座へ移すダイアログ（#2195）
+    const [migrationOpen, setMigrationOpen] = React.useState(false)
     React.useEffect(() => {
         setOrderOverride(null)
     }, [accounts])
@@ -456,6 +472,7 @@ export function AccountSettings({
                 </span>
                 <span className="py-1 text-center text-lg font-semibold tabular-nums">{formatPointAmount(p)}</span>
                 {p.filled && <span className="text-center text-xs text-muted-foreground">Zaimの一覧に出ていません（0ptとして表示）</span>}
+                {p.saved && <span className="text-center text-xs text-muted-foreground">Zaimを読んでいないため、最後に取れた残高です</span>}
                 {isExternalBalanceStale(p.lastUpdatedAt, now) && (
                     <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
                         Zaimの残高が古い{p.lastUpdatedAt ? `（${formatFetchedAt(p.lastUpdatedAt)}）` : ""}
@@ -478,7 +495,11 @@ export function AccountSettings({
         const ext = zaimBalanceOf(account)
         // 残高の記録（#2077）から計算した残高を出しているか。Zaimの残高を出している間は、古い記録があっても出さない
         const recordedOn = !ext && canRecordBalance(account) ? account.latestRecord?.date : undefined
-        const diff = ext ? ext.amount - account.balance : 0
+        // ポイントの口座は、付与済みのポイントを足したものが家計簿の計算の残高。取得元の残高には足さない（二重に数えないため。#2195）
+        const isPoint = isPointAccount(account)
+        const computed = isPoint ? pointBalanceOf(account) : account.balance
+        const formatBalance = (value: number) => (isPoint ? formatLedgerPointBalance(value, account.pointUnit) : formatYen(value))
+        const diff = ext ? ext.amount - computed : 0
         // 取得元を読めなかった口座の、最後に取れた残高（#2194）。参考として並べるだけで、上の金額・合計には使わない
         const last = external.balances.has(account.id) ? undefined : external.saved.get(account.id)
         const valuation = valuationOf(account)
@@ -497,9 +518,9 @@ export function AccountSettings({
                 </span>
                 <span className={cn("py-1 text-center text-lg font-semibold tabular-nums", balance < 0 && "text-destructive")}>
                     {valuation.investment && <span className="mr-1 hidden text-xs font-normal text-muted-foreground sm:inline">評価額</span>}
-                    {isPointAccount(account) ? formatLedgerPointBalance(pointBalanceOf(account)) : formatYen(balance)}
+                    {formatBalance(isPoint ? (ext?.amount ?? computed) : balance)}
                 </span>
-                {isPointAccount(account) && <PointPendingLine accrual={account.pointAccrual} />}
+                {isPoint && <PointPendingLine accrual={account.pointAccrual} unit={account.pointUnit} />}
                 {valuation.investment && <InvestmentBookLine investment={valuation.investment} />}
             </>
         )
@@ -533,17 +554,17 @@ export function AccountSettings({
                 )}
                 {unmatchedReason && (
                     <span className="text-xs break-words text-amber-700 dark:text-amber-400">
-                        {unmatchedReason}。明細から計算した残高を出しています
+                        {unmatchedReason}。{isPoint ? "手入力の残高" : "明細から計算した残高"}を出しています
                     </span>
                 )}
                 {last && !valuation.investment && (
                     <span className="text-xs text-muted-foreground">
                         {externalSourceLabel(last.provider)}の前回の残高{" "}
-                        <span className="tabular-nums">{formatYen(last.amount)}</span>（{formatFetchedAt(last.asOf)} 時点）
-                        {!excluded && last.amount !== account.balance && (
+                        <span className="tabular-nums">{formatBalance(last.amount)}</span>（{formatFetchedAt(last.asOf)} 時点）
+                        {!excluded && last.amount !== computed && (
                             <>
                                 {" "}
-                                差 <span className="tabular-nums">{formatYen(last.amount - account.balance)}</span>
+                                差 <span className="tabular-nums">{formatBalance(last.amount - computed)}</span>
                             </>
                         )}
                     </span>
@@ -551,8 +572,8 @@ export function AccountSettings({
                 {recordedOn && <span className="text-xs text-muted-foreground">{formatMonthDay(recordedOn)}に記録</span>}
                 {ext && diff !== 0 && !excluded && (
                     <span className="text-xs text-muted-foreground">
-                        家計簿の計算 <span className="tabular-nums">{formatYen(account.balance)}</span>（差{" "}
-                        <span className="tabular-nums">{formatYen(diff)}</span>）
+                        家計簿の計算 <span className="tabular-nums">{formatBalance(computed)}</span>（差{" "}
+                        <span className="tabular-nums">{formatBalance(diff)}</span>）
                     </span>
                 )}
                 {valuation.needsLink && <span className="text-xs text-amber-700 dark:text-amber-400">投資資産と連携すると評価額で数えます</span>}
@@ -793,6 +814,16 @@ export function AccountSettings({
                             <h3 className="text-sm font-semibold">ポイント</h3>
                             <span className="text-xs text-muted-foreground">円の合計には含めません</span>
                         </div>
+                        {external.points.length > 0 && !sorting && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2">
+                                <span className="text-xs text-muted-foreground">
+                                    Zaimから出しているポイントが{external.points.length}件あります。口座へ移すと、Zaimを止めても残ります。
+                                </span>
+                                <Button type="button" size="sm" variant="outline" onClick={() => setMigrationOpen(true)}>
+                                    口座へ移す
+                                </Button>
+                            </div>
+                        )}
                         {sorting && <p className="text-xs text-muted-foreground">ドラッグして並び替えます</p>}
                         {sorting ? (
                             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handlePointDragEnd}>
@@ -856,6 +887,17 @@ export function AccountSettings({
             )}
 
             <PointSettingDialog target={pointTarget} onClose={() => setPointTarget(null)} onSaved={external.reload} />
+            <PointMigrationDialog
+                open={migrationOpen}
+                points={external.points}
+                settings={external.pointSettings}
+                accounts={accounts.filter(isPointAccount)}
+                onClose={() => setMigrationOpen(false)}
+                onSaved={() => {
+                    external.reload()
+                    onChanged()
+                }}
+            />
             <PointExpirationsDialog point={expiryPoint} onOpenChange={(open) => !open && setExpiryPoint(null)} />
 
             <AccountFormDialog
@@ -1183,8 +1225,10 @@ function AccountFormDialog({
     const [pointRatePercent, setPointRatePercent] = React.useState(String(POINT_DEFAULT_RATE_BP / 100))
     const [pointBaseLag, setPointBaseLag] = React.useState(String(POINT_DEFAULT_BASE_LAG_DAYS))
     const [pointBonusLag, setPointBonusLag] = React.useState(String(POINT_DEFAULT_BONUS_LAG_DAYS))
+    const [pointUnit, setPointUnit] = React.useState<"point" | "mile">("point")
     const [mileageEnabled, setMileageEnabled] = React.useState(false)
     const [saving, setSaving] = React.useState(false)
+    const [confirmPending, setConfirmPending] = React.useState(false)
     const [suggesting, setSuggesting] = React.useState(false)
     const [suggestNote, setSuggestNote] = React.useState<string | null>(null)
 
@@ -1212,6 +1256,7 @@ function AccountFormDialog({
         setPointRatePercent(String((account?.pointRateBp ?? POINT_DEFAULT_RATE_BP) / 100))
         setPointBaseLag(String(account?.pointBaseLagDays ?? POINT_DEFAULT_BASE_LAG_DAYS))
         setPointBonusLag(String(account?.pointBonusLagDays ?? POINT_DEFAULT_BONUS_LAG_DAYS))
+        setPointUnit(account?.pointUnit === "mile" ? "mile" : "point")
         setMileageEnabled(account?.mileageEnabled ?? false)
         setSuggestNote(null)
     }, [open, account, defaultOpeningDate])
@@ -1247,9 +1292,13 @@ function AccountFormDialog({
         statement ?? (defaultImportProvider(kind, isAccountPurpose(purpose) ? purpose : null) ?? ZAIM_PROVIDER)
     const feedShown = statementSource !== NO_PROVIDER && feed
     // 残高の指定が無ければ、明細が届く口座は明細の取得元、届かない口座は取らない（`balanceSourceAt` と同じ）
-    const balanceShown: SourceChoice =
-        balanceSource ??
-        (!feedShown ? NO_PROVIDER : statementSource === MF_PROVIDER && switchDate > getCalendarDayKey(new Date()) ? ZAIM_PROVIDER : statementSource)
+    const followedBalance: SourceChoice = !feedShown
+        ? NO_PROVIDER
+        : statementSource === MF_PROVIDER && switchDate > getCalendarDayKey(new Date())
+          ? ZAIM_PROVIDER
+          : statementSource
+
+    const pendingToConfirm = account && account.importProvider !== NO_PROVIDER && statementSource === NO_PROVIDER ? account.pendingCount : 0
 
     const changeStatement = (next: SourceChoice) => {
         // 明細を取らない口座は明細が届かない。取り始めるときは届く口座にする
@@ -1261,6 +1310,12 @@ function AccountFormDialog({
     const handleSubmit = async (event: React.FormEvent) => {
         event.preventDefault()
         if (purposeError) return
+        // 明細を取らなくすると反映待ちが確定になる。元に戻せないので、件数を示して確認してから保存する（#2208）
+        if (pendingToConfirm > 0) setConfirmPending(true)
+        else void save()
+    }
+
+    const save = async () => {
         const input = {
             name,
             shortName,
@@ -1284,6 +1339,7 @@ function AccountFormDialog({
             pointRatePercent,
             pointBaseLagDays: pointBaseLag,
             pointBonusLagDays: pointBonusLag,
+            pointUnit,
             mileageEnabled: kind === "OTHER" && mileageEnabled,
         }
         setSaving(true)
@@ -1415,8 +1471,8 @@ function AccountFormDialog({
                         onStatement={changeStatement}
                         switchDate={switchDate}
                         onSwitchDate={setSwitchDate}
-                        balance={balanceShown}
-                        following={balanceSource === null}
+                        balance={balanceSource}
+                        followedBalance={followedBalance}
                         onBalance={setBalanceSource}
                         leavingMf={account?.importProvider === MF_PROVIDER && statementSource !== MF_PROVIDER}
                         point={kind === "POINT"}
@@ -1434,6 +1490,20 @@ function AccountFormDialog({
                             onTarget={setRewardTarget}
                             onBenefit={setRewardBenefit}
                         />
+                    )}
+                    {kind === "POINT" && (
+                        <div className="flex flex-col gap-1.5">
+                            <Label htmlFor="account-point-unit">単位</Label>
+                            <Select value={pointUnit} onValueChange={(v) => setPointUnit(v === "mile" ? "mile" : "point")}>
+                                <SelectTrigger id="account-point-unit" className="w-full">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="point">pt</SelectItem>
+                                    <SelectItem value="mile">マイル</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
                     )}
                     {kind === "POINT" && (
                         <PointAccrualFields
@@ -1462,14 +1532,14 @@ function AccountFormDialog({
                             if (!account && kind === "SECURITIES" && purpose === NONE && next.length > 0) setPurpose("INVESTMENT")
                         }}
                     />
-                    <FormAccordion title="初期残高の基準日" summary={openingDate ? <><span className="mr-2">{openingDate}</span>{formatYen(Number(openingBalance) || 0)}</> : undefined}>
+                    <FormAccordion title="初期残高の基準日" summary={openingDate ? <><span className="mr-2">{openingDate}</span>{kind === "POINT" ? formatLedgerPointBalance(Number(openingBalance) || 0, pointUnit) : formatYen(Number(openingBalance) || 0)}</> : undefined}>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div className="flex min-w-0 flex-col gap-1.5">
                                 <Label htmlFor="account-opening-date">初期残高の基準日</Label>
                                 <DateField id="account-opening-date" value={openingDate} onChange={setOpeningDate} />
                             </div>
                             <div className="flex min-w-0 flex-col gap-1.5">
-                                <Label htmlFor="account-opening-balance">初期残高（円）</Label>
+                                <Label htmlFor="account-opening-balance">初期残高（{kind === "POINT" ? pointUnitLabel(pointUnit) : "円"}）</Label>
                                 <CurrencyInput
                                     id="account-opening-balance"
                                     allowNegative
@@ -1521,6 +1591,20 @@ function AccountFormDialog({
                         </Button>
                     </DialogFooter>
                 </form>
+                <AlertDialog open={confirmPending} onOpenChange={setConfirmPending}>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>明細を取らないようにしますか</AlertDialogTitle>
+                            <AlertDialogDescription>{pendingConfirmNote(pendingToConfirm)}</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>やめる</AlertDialogCancel>
+                            <AlertDialogAction className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={() => void save()}>
+                                保存
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             </DialogContent>
         </Dialog>
     )
@@ -1533,7 +1617,7 @@ function AccountSourceFields({
     switchDate,
     onSwitchDate,
     balance,
-    following,
+    followedBalance,
     onBalance,
     leavingMf,
     point,
@@ -1542,10 +1626,10 @@ function AccountSourceFields({
     onStatement: (value: SourceChoice) => void
     switchDate: string
     onSwitchDate: (value: string) => void
-    balance: SourceChoice
-    /** 残高の取得元を指定しておらず、明細の取得元に合わせている */
-    following: boolean
-    onBalance: (value: SourceChoice) => void
+    /** null は指定せず、明細の取得元に合わせる */
+    balance: SourceChoice | null
+    followedBalance: SourceChoice
+    onBalance: (value: SourceChoice | null) => void
     leavingMf: boolean
     point: boolean
 }) {
@@ -1573,16 +1657,18 @@ function AccountSourceFields({
                     <Label htmlFor="account-balance-source">残高の取得元</Label>
                     <HelpTip>
                         「取らない」の口座は、手入力の残高と取引だけで残高が決まります。
-                        {point && "ポイントの口座は、取得元を選んでもMEのポイントはまだ読めません。"}
+                        {point && "MEのポイントを使うときは、データ取得の「口座の対応」でMEのポイント名もこの口座に対応付けます。"}
                     </HelpTip>
                 </div>
-                <Select value={balance} onValueChange={(v) => onBalance(v as SourceChoice)}>
+                <Select value={balance ?? FOLLOW_STATEMENT} onValueChange={(v) => onBalance(v === FOLLOW_STATEMENT ? null : (v as SourceChoice))}>
                     <SelectTrigger id="account-balance-source" className="w-full">
                         <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>{options}</SelectContent>
+                    <SelectContent>
+                        <SelectItem value={FOLLOW_STATEMENT}>明細に合わせる（{SOURCE_CHOICE_LABELS[followedBalance]}）</SelectItem>
+                        {options}
+                    </SelectContent>
                 </Select>
-                {following && <span className="text-xs text-muted-foreground">明細の取得元に合わせています</span>}
             </div>
             {statement === MF_PROVIDER && (
                 <div className="flex min-w-0 flex-col gap-1.5">

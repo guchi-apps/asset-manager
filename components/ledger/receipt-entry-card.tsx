@@ -11,6 +11,8 @@ const IMPORT_ROUTES: Array<{ name: string; auto: boolean; description: string }>
     { name: "写真", auto: false, description: "撮影すると（スマホは下の「＋」）AIが読み取ります。「確認する」で口座を選んで登録します" },
     { name: "Gmail・外部アプリ", auto: true, description: "届いた時点で反映待ちとして登録します。カード明細が届くと紐付け待ちに出ます" },
     { name: "スマートレシート・Amazon", auto: true, description: "家計簿の取り込みと一緒に読み込みます" },
+    { name: "Amazon・楽天市場の注文メール", auto: true, description: "注文確認メールを1日2回読み、注文ごとに商品の内訳を付けます" },
+    { name: "スマートレシートのTSV", auto: false, description: "アプリの「レシートデータ出力」のファイルを、一覧の「TSVを読み込む」から取り込みます" },
 ]
 
 /**

@@ -22,6 +22,27 @@ export interface MfInstitutionBalances {
     /** `金融機関／名称` ごとの残高 */
     depositRows: ExternalBalanceSource[]
     liabilityRows: ExternalBalanceSource[]
+    /** ポイント・マイルの `金融機関／名称` ごとの数量（円ではない。#2195）。ポイントの口座だけに当てる */
+    pointRows: ExternalBalanceSource[]
+}
+
+/** `points`（ポイント・マイル）を `金融機関／名称` ごとに読む。金額は `amount`（数量）で、`value`（円の価値）は使わない（#2195） */
+export function parseMfPoints(value: unknown): ExternalBalanceSource[] {
+    const rows = new Map<string, ExternalBalanceSource>()
+    for (const item of Array.isArray(value) ? (value as Record<string, unknown>[]) : []) {
+        const name = normalizeExternalName(item?.name)
+        if (name === null || typeof item.amount !== "number" || !Number.isFinite(item.amount)) continue
+        const account = normalizeExternalName(item.account)
+        const key = account ? composeAccountName(account, name) : name
+        const lastUpdatedAt = typeof item.lastUpdatedAt === "string" ? item.lastUpdatedAt : null
+        const current = rows.get(key)
+        if (!current) rows.set(key, { name: key, amount: item.amount, lastUpdatedAt })
+        else {
+            current.amount += item.amount
+            current.lastUpdatedAt = oldestTimestamp(current.lastUpdatedAt, lastUpdatedAt)
+        }
+    }
+    return [...rows.values()]
 }
 
 export function parseMfInstitutionBalances(payload: unknown): MfInstitutionBalances {
@@ -57,7 +78,27 @@ export function parseMfInstitutionBalances(payload: unknown): MfInstitutionBalan
         liabilities: [...totals.liability.values()],
         depositRows: [...rows.deposit.values()],
         liabilityRows: [...rows.liability.values()],
+        pointRows: parseMfPoints(body.points),
     }
+}
+
+/**
+ * 預金・負債の照合に使う対応だけを残す（#2195）。ポイントの行の対応は預金・負債の内訳ではないので、混ぜると
+ * 「内訳を分けた金融機関」とみなされ、カードや銀行の合計が使われなくなる。MEがその回ポイントを返さなくても外せるよう、
+ * 行の名前だけでなく、対応先がポイントの口座かでも見る
+ */
+export function withoutPointMappings<T extends { externalName: string; accountId: number | null }>(
+    mappings: readonly T[],
+    pointAccountIds: ReadonlySet<number>,
+    balances: Pick<MfInstitutionBalances, "depositRows" | "liabilityRows" | "pointRows">
+): T[] {
+    const yen = new Set([...balances.depositRows, ...balances.liabilityRows].map((r) => r.name))
+    const point = new Set(balances.pointRows.map((r) => r.name))
+    return mappings.filter((m) => {
+        const name = m.externalName.trim()
+        if (!hasAccountDetail(MF_PROVIDER, name) || yen.has(name)) return true
+        return !point.has(name) && !(m.accountId !== null && pointAccountIds.has(m.accountId))
+    })
 }
 
 /**

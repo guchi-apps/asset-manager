@@ -1,6 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { canEarnPoints, countedManualPoints, countsManualPoints, earnedPoints, isRemovedPointEarning, removedPointBaseAdjustments } from "@/lib/ledger-point-service"
+import { canEarnPoints, countedManualPoints, countsManualPoints, earnedPoints, isFeedSynced, isRemovedPointEarning, removedPointBaseAdjustments } from "@/lib/ledger-point-service"
 
 describe("Zaimとの対応を外した後に、取引の種類を変える・取引を消す（#1977）", () => {
     const account = { id: 1, kind: "POINT", pointSourceAccountId: null, openingDate: "2026-03-01", pointZaimUnlinkedAt: new Date("2026-03-10T03:00:00Z") }
@@ -50,6 +50,28 @@ describe("ポイント還元で選べる口座・残高に足す口座（#1583�
 
     it("ポイント以外の口座は数えない", () => {
         assert.equal(countsManualPoints({ id: 4, kind: "CARD", pointSourceAccountId: null }, zaimLinked), false)
+    })
+})
+
+describe("明細の同期で残高が動く口座か（#2195）", () => {
+    const today = "2026-12-31"
+    const zaim = { id: 1, importProvider: null, importSwitchDate: null }
+    const mf = { id: 1, importProvider: "mf", importSwitchDate: "2026-12-01" }
+
+    it("明細を取らない口座は、対応が残っていても動かない", () => {
+        assert.equal(isFeedSynced({ ...zaim, importProvider: "none" }, new Set(["zaim", "mf"]), today), false)
+    })
+
+    it("Zaimの口座は、Zaimの対応があるときだけ動く", () => {
+        assert.equal(isFeedSynced(zaim, new Set(["zaim"]), today), true)
+        assert.equal(isFeedSynced(zaim, new Set(["mf"]), today), false)
+        assert.equal(isFeedSynced(zaim, new Set(), today), false)
+    })
+
+    it("MEへ切り替えた口座は、MEの対応で動く。切り替え日より前はZaimとして見る", () => {
+        assert.equal(isFeedSynced(mf, new Set(["mf"]), today), true)
+        assert.equal(isFeedSynced(mf, new Set(["zaim"]), today), true)
+        assert.equal(isFeedSynced({ ...mf, importSwitchDate: "2027-01-10" }, new Set(["mf"]), today), false)
     })
 })
 

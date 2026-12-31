@@ -81,9 +81,9 @@ export function AccountHistoryContent({ data }: { data: LedgerAccountHistoryData
                 </div>
                 <span className={cn("text-2xl font-semibold tabular-nums", valuation.shown < 0 && "text-destructive")}>
                     {investment && <span className="mr-1.5 text-xs font-normal text-muted-foreground">評価額</span>}
-                    {isPoint ? formatLedgerPointBalance(pointBalanceOf(account)) : formatYen(valuation.shown)}
+                    {isPoint ? formatLedgerPointBalance(pointBalanceOf(account), account.pointUnit) : formatYen(valuation.shown)}
                 </span>
-                {isPoint && <PointPendingLine accrual={account.pointAccrual} />}
+                {isPoint && <PointPendingLine accrual={account.pointAccrual} unit={account.pointUnit} />}
                 {isPoint && (
                     <Button type="button" variant="outline" size="sm" className="mt-1 self-start" onClick={() => setBalanceOpen(true)}>
                         <Scale />
