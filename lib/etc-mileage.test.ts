@@ -18,6 +18,19 @@ describe("buildMileageProgress（還元額とポイント数）", () => {
         assert.deepEqual(p.snapshots.map((s) => s.id), [3, 2, 1])
     })
 
+    it("還元額を削除した行は、ポイント数だけを使う", () => {
+        const p = buildMileageProgress(
+            [
+                { id: 1, date: "2026-11-01", amount: 8000, points: 100 },
+                { id: 2, date: "2026-11-20", amount: null, points: 1230, source: "mf" },
+            ],
+            "2026-11-23"
+        )
+        assert.equal(p.credit?.amount, 8000)
+        assert.deepEqual(p.points, { date: "2026-11-20", value: 1230 })
+        assert.deepEqual(p.snapshots.map((s) => s.id), [1])
+    })
+
     it("値が無ければ両方とも null", () => {
         const p = buildMileageProgress([], "2026-11-23")
         assert.deepEqual([p.credit, p.points], [null, null])

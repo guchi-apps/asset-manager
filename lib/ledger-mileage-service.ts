@@ -76,8 +76,16 @@ export async function saveMfMileage(userId: string, accountIds: readonly number[
     return changed
 }
 
-/** 還元額を削除する。消えた行が無ければ false */
+/**
+ * 還元額を削除する。ポイント数を持つ行は、ポイント数を残して還元額だけを空にする（#2245）。
+ * 残した行は `mf` にするので、MEが同じ日付の値を返せば還元額が入り直す。消す還元額が無ければ false
+ */
 export async function deleteMileageSnapshot(userId: string, id: number): Promise<boolean> {
-    const { count } = await prisma.ledgerMileageSnapshot.deleteMany({ where: { id, userId } })
+    const cleared = await prisma.ledgerMileageSnapshot.updateMany({
+        where: { id, userId, amount: { not: null }, points: { not: null } },
+        data: { amount: null, source: "mf" },
+    })
+    if (cleared.count > 0) return true
+    const { count } = await prisma.ledgerMileageSnapshot.deleteMany({ where: { id, userId, points: null } })
     return count > 0
 }
