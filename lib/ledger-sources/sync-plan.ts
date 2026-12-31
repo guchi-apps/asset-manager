@@ -666,6 +666,21 @@ export function preSwitchFloor(switchDate: string): string {
     return `${d.toISOString().slice(0, 7)}-01`
 }
 
+/**
+ * 突き合わせの相手を先に引き当てる明細を選ぶ。引き当ててよいのは、取り込みの記録がまだ無い明細と、
+ * もう一方の取り込み元の取引と1件にまとめた・確認待ちの明細だけ。自分の取引を持つ（持っていた）明細の取引は
+ * 相手の一覧に入らないので、引き当てさせると別の明細の相手を奪い、次の実行で二重に取り込む
+ */
+export function pickCoverageRivals<T extends { externalId: string }>(
+    records: readonly T[],
+    existing: ReadonlyMap<string, { duplicateOfEntryId: number | null }>
+): T[] {
+    return records.filter((r) => {
+        const row = existing.get(r.externalId)
+        return !row || row.duplicateOfEntryId != null
+    })
+}
+
 /** 明細を、突き合わせに使う形にする。取引にならない明細（情報源の口座・振替の受け側）は null */
 export function coverageFacetOf(record: SourceRecordInput, resolver: SourceResolver): CoverageFacet | null {
     if (isInfoSourceRecord(record, resolver) || isTransferInRecord(record, resolver)) return null

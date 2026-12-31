@@ -21,6 +21,7 @@ import {
     readEditedFields,
     pickEntryUpdate,
     pickRoundedIdRekeys,
+    pickCoverageRivals,
     pickUncoveredRecords,
     preSwitchFloor,
     splitChanges,
@@ -674,6 +675,21 @@ describe("pickUncoveredRecords（MEへの切り替え日より前の明細。#22
     it("口座が違う取引は相手にしない", () => {
         const picked = pickUncoveredRecords([expense("1", "2026-03-10", 500)], [], [entry("2026-03-10", 500, 2)], resolver)
         assert.deepEqual(ids(picked), ["1"])
+    })
+
+    it("自分の取引を持つ明細は、相手を引き当てない（2回目の実行で二重にしない）", () => {
+        const a = expense("1", "2026-03-10", 500)
+        const b = expense("2", "2026-03-10", 500)
+        const coverage = [entry("2026-03-10", 500)]
+        const [imported] = pickUncoveredRecords([a, b], [], coverage, resolver)
+        const rest = [a, b].filter((r) => r !== imported)
+        const rivals = pickCoverageRivals([imported], new Map([[imported.externalId, { duplicateOfEntryId: null }]]))
+        assert.deepEqual(pickUncoveredRecords(rest, rivals, coverage, resolver), [])
+    })
+
+    it("もう一方の取引とまとめた明細は、引き当てを続ける", () => {
+        const merged = expense("1", "2026-03-10", 500)
+        assert.equal(pickCoverageRivals([merged], new Map([["1", { duplicateOfEntryId: 7 }]])).length, 1)
     })
 
     it("さかのぼる下限は、切り替え日の7日前の月の1日", () => {
