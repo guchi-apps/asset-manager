@@ -10,13 +10,12 @@
 | `ASSET_MANAGER_AIDE_READ_SECRET` | AIDE | `read` |
 | `ASSET_MANAGER_AIDE_WRITE_SECRET` | AIDE | `write`・`receipt-import` |
 | `ASSET_MANAGER_CAR_CARE_IMPORT_SECRET` | car-care | `receipt-import`（`POST /api/receipts/import`）だけ |
-| `ASSET_MANAGER_ZAIM_SYNC_SECRET`（env `ZAIM_SYNC_SECRET`） | 切り替え前の呼び出し元 | すべて。切り替え後に受け付けを止める |
 
-- 上3つは共有トークンだけを読み、環境変数へは倒さない。未登録なら何も通らない
-- 従来の値で通った呼び出しは `[automation-auth] 従来の値で認証しました: <口>` をログへ残す。
-  受け付けを止めるのは、呼び出し元を切り替えてこのログが出なくなったことを確かめてから
-- ローカルで口を叩くときは `ZAIM_SYNC_SECRET` を使う（`docs/finance-api.md` の手順）
-- issue-deckの利用元ごとの鍵で共有トークンを読む場合は、読める名前に上の4つを登録する
+- 共有トークンだけを読み、環境変数へは倒さない。未登録なら何も通らない
+- 従来の値（`ASSET_MANAGER_ZAIM_SYNC_SECRET`・環境変数 `ZAIM_SYNC_SECRET`）は受け付けない（#2163）
+- ローカルで口を叩くときは、環境変数 `AUTOMATION_DEV_SECRET` に任意の値を入れて開発サーバーを起動する
+  （`docs/finance-api.md` の手順）。全操作で通るが、`NODE_ENV=development` 以外では読まない
+- issue-deckの利用元ごとの鍵で共有トークンを読む場合は、読める名前に上の3つを登録する
 
 口を足したら `lib/automation-auth-routes.test.ts` の表へ足す（載っていないと失敗する）。
 

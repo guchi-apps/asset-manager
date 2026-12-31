@@ -8,7 +8,7 @@ import { CARD_SPENDING_DEFAULT_DAYS, CARD_SPENDING_MAX_DAYS, loadFinanceCreditCa
  * 利用額は `?days=`（既定30・最大366。今日を含む）日ぶん。カード番号は下4桁だけを返す。詳細は `docs/finance-api.md`。
  */
 export async function GET(request: NextRequest) {
-    const auth = await authorizeFinanceApi(request.headers.get("authorization"), "GET /api/finance/credit-cards")
+    const auth = await authorizeFinanceApi(request.headers.get("authorization"))
     if (auth.error) return auth.error
 
     const daysParam = request.nextUrl.searchParams.get("days")

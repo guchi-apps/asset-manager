@@ -49,14 +49,25 @@ const ROUTES: Array<[method: string, url: string, handler: unknown, scope: Scope
 ]
 
 const ALLOWED: Record<string, readonly Scope[]> = {
-    "legacy-value": ["read", "write", "receipt-import"],
+    // 受け付けを止めた従来の値（Issue #2163）。共有トークンに残っていても通らない
+    "legacy-value": [],
+    "legacy-env-value": [],
     "read-value": ["read"],
     "write-value": ["write", "receipt-import"],
     "import-value": ["receipt-import"],
     "unknown-value": [],
 }
 
-const ENV_KEYS = ["ISSUE_DECK_URL", "SHARED_TOKEN_API_SECRET", "ZAIM_SYNC_SECRET", "ZAIM_SYNC_USER_EMAIL"] as const
+const ENV_KEYS = [
+    "ISSUE_DECK_URL",
+    "SHARED_TOKEN_API_SECRET",
+    "ZAIM_SYNC_SECRET",
+    "ZAIM_SYNC_USER_EMAIL",
+    "AUTOMATION_DEV_SECRET",
+    "NODE_ENV",
+] as const
+// Next.js の型では NODE_ENV が読み取り専用になるため、書き換えはこちらを通す
+const env = process.env as Record<string, string | undefined>
 const originalEnv = ENV_KEYS.map((key) => [key, process.env[key]] as const)
 const originalFetch = globalThis.fetch
 const originalWarn = console.warn
@@ -75,7 +86,8 @@ describe("自動実行APIの認証（口ごと）", () => {
     before(() => {
         process.env.ISSUE_DECK_URL = "http://issue-deck.test"
         process.env.SHARED_TOKEN_API_SECRET = "shared-api-secret"
-        delete process.env.ZAIM_SYNC_SECRET
+        process.env.ZAIM_SYNC_SECRET = "legacy-env-value"
+        delete process.env.AUTOMATION_DEV_SECRET
         process.env.ZAIM_SYNC_USER_EMAIL = ""
         console.warn = () => {}
         clearSharedTokenCacheForTests()
@@ -89,8 +101,8 @@ describe("自動実行APIの認証（口ごと）", () => {
         globalThis.fetch = originalFetch
         console.warn = originalWarn
         for (const [key, value] of originalEnv) {
-            if (value === undefined) delete process.env[key]
-            else process.env[key] = value
+            if (value === undefined) delete env[key]
+            else env[key] = value
         }
         clearSharedTokenCacheForTests()
     })
@@ -105,6 +117,20 @@ describe("自動実行APIの認証（口ごと）", () => {
             }
         })
     }
+
+    it("ローカル用の値は開発サーバーだけで通る", async () => {
+        env.AUTOMATION_DEV_SECRET = "dev-value"
+        try {
+            for (const [mode, unauthorized] of [["development", false], ["production", true], ["test", true]] as const) {
+                env.NODE_ENV = mode
+                const result = await status("GET", "/api/subscriptions", subscriptions.GET, "dev-value")
+                assert.equal(result === 401, unauthorized, mode)
+            }
+        } finally {
+            delete env.AUTOMATION_DEV_SECRET
+            delete env.NODE_ENV
+        }
+    })
 
     it("この判定を使う口はすべて上の表に載っている", () => {
         const apiDir = path.join(process.cwd(), "app/api")

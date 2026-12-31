@@ -96,7 +96,7 @@ Zaimが止まったままなら、切り替え日は**Zaimで最後に取り込�
 
 - `asset-manager-zaim-sync` のジョブ（MEの評価額）と `scripts/ledger-sync.ts`（MEの明細・AI分類・レシート画像の削除）
 - `lib/zaim-aide.ts`・`lib/zaim-match.ts`・`lib/zaim-freshness.ts`・`lib/ledger-sources/zaim/adapter.ts`
-- `ZAIM_SYNC_USER_EMAIL`・`AIDE_READ_SECRET`。`ZAIM_SYNC_SECRET` はAIDEが持つ値と対なので、改名は両側で行う
+- `ZAIM_SYNC_USER_EMAIL`・`AIDE_READ_SECRET`
 
 ## 分けたIssue
 

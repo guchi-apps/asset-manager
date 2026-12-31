@@ -4,14 +4,13 @@ import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
 import { findZaimSyncUser } from "@/lib/zaim-sync"
 
 /**
- * `/api/finance/*`（Issue #1960）の認証と対象ユーザー。`/api/subscriptions` と同じ `ZAIM_SYNC_SECRET` のBearerで、
+ * `/api/finance/*`（Issue #1960）の認証と対象ユーザー。`/api/subscriptions` と同じ `lib/automation-auth.ts` のBearerで、
  * 対象は `ZAIM_SYNC_USER_EMAIL` の1人に固定する。これらの口は `lib/public-paths.ts` でセッション検証を外しているため、守りはここだけ。
  */
 export async function authorizeFinanceApi(
-    authorization: string | null,
-    route: string
+    authorization: string | null
 ): Promise<{ userId: string; error?: undefined } | { userId?: undefined; error: NextResponse }> {
-    if (!(await isAutomationAuthorizedShared(authorization, "read", route))) {
+    if (!(await isAutomationAuthorizedShared(authorization, "read"))) {
         return { error: NextResponse.json({ status: "error", reason: "Unauthorized" }, { status: 401 }) }
     }
     const user = await findZaimSyncUser()

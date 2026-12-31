@@ -77,7 +77,6 @@ jobs:
       DB_NAME: ${{ secrets.DB_NAME }}
       DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
       AIDE_READ_SECRET: ${{ secrets.AIDE_READ_SECRET }}
-      ZAIM_SYNC_SECRET: ${{ secrets.AIDE_ASSET_MANAGER_ZAIM_SYNC_SECRET }}
       SALARY_AGENT_SECRET: ${{ secrets.SALARY_AGENT_SECRET }}
       SALARY_AGENT_USER_EMAIL: ${{ secrets.SALARY_AGENT_USER_EMAIL }}
       NATIVE_AUTH_HANDOFF_KEY: ${{ secrets.NATIVE_AUTH_HANDOFF_KEY }}
@@ -151,7 +150,6 @@ jobs:
       DB_NAME: ${{ secrets.DB_NAME }}
       DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
       AIDE_READ_SECRET: ${{ secrets.AIDE_READ_SECRET }}
-      ZAIM_SYNC_SECRET: ${{ secrets.AIDE_ASSET_MANAGER_ZAIM_SYNC_SECRET }}
       SALARY_AGENT_SECRET: ${{ secrets.SALARY_AGENT_SECRET }}
       SALARY_AGENT_USER_EMAIL: ${{ secrets.SALARY_AGENT_USER_EMAIL }}
       NATIVE_AUTH_HANDOFF_KEY: ${{ secrets.NATIVE_AUTH_HANDOFF_KEY }}
@@ -210,7 +208,6 @@ jobs:
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
           DISCORD_ALERT_WEBHOOK_URL: ${{ env.DISCORD_ALERT_WEBHOOK_URL }}
           AIDE_READ_SECRET: ${{ env.AIDE_READ_SECRET }}
-          ZAIM_SYNC_SECRET: ${{ env.ZAIM_SYNC_SECRET }}
           SALARY_AGENT_SECRET: ${{ env.SALARY_AGENT_SECRET }}
           SALARY_AGENT_USER_EMAIL: ${{ env.SALARY_AGENT_USER_EMAIL }}
           NATIVE_AUTH_HANDOFF_KEY: ${{ env.NATIVE_AUTH_HANDOFF_KEY }}
@@ -222,7 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           # gateは標準入力を1行1変数（KEY=VALUE）で受けるため、改行を含む値は送れない。
-          for name in APP_COMMIT_SHA MIGRATE_DATABASE_URL DATABASE_URL NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY DISCORD_ALERT_WEBHOOK_URL AIDE_READ_SECRET ZAIM_SYNC_SECRET SALARY_AGENT_SECRET SALARY_AGENT_USER_EMAIL NATIVE_AUTH_HANDOFF_KEY OPS_API_TOKEN TYPESAFE_API_KEY SHARED_TOKEN_API_SECRET ISSUE_DECK_URL MEISAI_LAB_CUTOVER; do
+          for name in APP_COMMIT_SHA MIGRATE_DATABASE_URL DATABASE_URL NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY DISCORD_ALERT_WEBHOOK_URL AIDE_READ_SECRET SALARY_AGENT_SECRET SALARY_AGENT_USER_EMAIL NATIVE_AUTH_HANDOFF_KEY OPS_API_TOKEN TYPESAFE_API_KEY SHARED_TOKEN_API_SECRET ISSUE_DECK_URL MEISAI_LAB_CUTOVER; do
             case "${!name:-}" in
               *$'\n'*) echo "::error::${name} が改行を含むためgateへ送れません"; exit 1 ;;
             esac
@@ -239,9 +236,9 @@ jobs:
             printf '%s\n' "DISCORD_ALERT_WEBHOOK_URL=${DISCORD_ALERT_WEBHOOK_URL:-}"
             # Zaimの残高はAIDEの読み取りAPIから受け取る（#191）。
             printf '%s\n' "AIDE_READ_SECRET=${AIDE_READ_SECRET:-}"
-            # 請求情報取込はAIDE側と同じBearer認証用シークレットを使う（#295）。
-            printf '%s\n' "ZAIM_SYNC_SECRET=${ZAIM_SYNC_SECRET:-}"
-            # 給与明細の代理登録API（#791）のBearer認証と、登録先ユーザーのメール。ZAIM_SYNC_SECRETとは別の値。
+            # 使わなくなった値（#2163）。gateは.envのキーを消せないため、空で上書きする。
+            printf '%s\n' "ZAIM_SYNC_SECRET="
+            # 給与明細の代理登録API（#791）のBearer認証と、登録先ユーザーのメール。ほかの自動実行APIとは別の値。
             printf '%s\n' "SALARY_AGENT_SECRET=${SALARY_AGENT_SECRET:-}"
             printf '%s\n' "SALARY_AGENT_USER_EMAIL=${SALARY_AGENT_USER_EMAIL:-}"
             # iOSアプリのログイン引き継ぎで、DBへ一時的に置くセッションを暗号化する鍵（#1106）。

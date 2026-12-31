@@ -1363,7 +1363,7 @@ AIDE側を直したのに症状が変わらないときは、まずサブPCで
   内訳が決まっていればレシートは確定済み（`CONFIRMED`）で止める
 
 ChatGPTスケジュールはZaim APIを直接呼ばず、`POST /api/receipts/import`へ請求情報を送る。
-認証は既存の自動実行APIと同じ`Authorization: Bearer <ZAIM_SYNC_SECRET>`で、対象ユーザーは
+認証は既存の自動実行APIと同じ`Authorization: Bearer`（値は`docs/automation-auth.md`）で、対象ユーザーは
 `ZAIM_SYNC_USER_EMAIL`から解決する。入力例は次のとおり。
 
 ```json

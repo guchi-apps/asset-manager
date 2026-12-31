@@ -60,7 +60,7 @@
 ## 確定額で見込みを上書きする（#1446）
 推計はカード会社の請求額と食い違う（例: 推計 ¥193,731 に対しメールの確定額 ¥184,591）。メールの額を正とするため、
 確定額を `LedgerCardWithdrawalConfirmation`（1カード・1引き落とし日につき1行）に持ち、推計の代わりに使う。
-AIDEの道具が `/api/card-withdrawals` を呼ぶ（認証・対象ユーザーは `/api/subscriptions` と同じ `ZAIM_SYNC_SECRET` のBearer）。
+AIDEの道具が `/api/card-withdrawals` を呼ぶ（認証・対象ユーザーは `/api/subscriptions` と同じ。`docs/automation-auth.md`）。
 
 - `GET /api/card-withdrawals?days=30`（1〜62）: 画面（家計簿の口座タブ・不足時のホーム）と同じ引き落とし予定。各予定に `amountJpy`（表示している額）・
   `estimatedAmountJpy`（推計）・`source`（`estimate` / `confirmed`）・`confirmation` を返す。`cards` は設定がそろったカードの一覧
