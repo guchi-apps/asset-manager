@@ -638,7 +638,7 @@ export function AccountSettings({
                                 )}
                                 {staleSources.has("ME") && external.mf?.fetchedAt && (
                                     <span className="block text-xs">
-                                        アプリがMEを読んだ時刻: {formatFetchedAt(external.mf.fetchedAt)}。MEに新しい残高が出ているなら、次の読み取り（毎日8:10・20:10ごろ）で反映されます
+                                        アプリがMEを読んだ時刻: {formatFetchedAt(external.mf.fetchedAt)}。MEに新しい残高が出ているなら、次の読み取り（毎日10:10・22:10ごろ）で反映されます
                                     </span>
                                 )}
                             </span>

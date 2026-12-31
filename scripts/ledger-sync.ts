@@ -2,12 +2,14 @@ import { prisma } from "../lib/prisma"
 import { findZaimSyncUser } from "../lib/zaim-sync"
 import { isZaimAideConfigured } from "../lib/zaim-aide"
 import { postDiscordAlert } from "../lib/discord-alert"
-import { syncZaimLedger } from "../lib/ledger-sources/zaim/fetch"
+import { syncZaimLedger, type ZaimLedgerSyncResult } from "../lib/ledger-sources/zaim/fetch"
 import { syncMfLedger } from "../lib/ledger-sources/mf/fetch"
 import { saveLedgerEtag } from "../lib/ledger-sources/etag"
 import { classifyUnclassifiedWithAi } from "../lib/ledger-ai-classify-service"
 import { describeLinkedReceiptSync, syncLinkedReceipts } from "../lib/linked-receipt-sync"
 import { deleteExpiredReceiptImages } from "../lib/receipt-image-expiry"
+import { loadUsesZaimForLedger } from "../lib/zaim-usage"
+import { loadPreviousRunMessage } from "../lib/data-fetch-stop"
 
 /**
  * 家計簿の明細の取り込み（Issue #817）。PM2のcronから 11:02・23:02 に呼ぶ。
@@ -18,6 +20,51 @@ import { deleteExpiredReceiptImages } from "../lib/receipt-image-expiry"
  * 通知は失敗したときだけ。口座名・金額は載せない（通知先は共有のチャンネルのため）。
  * 結果は画面（`/data-fetch` と家計簿の「取り込み」タブ）で見る。
  */
+
+/**
+ * Zaimの明細を取り込む。失敗は記録・通知・終了コードに残して null を返し、呼び出し元の残り
+ * （MEの取り込み・AI分類）は止めない。同じ理由の失敗が続く間は、通知は最初の1回だけ
+ */
+async function syncZaimSafely(userId: string): Promise<ZaimLedgerSyncResult | null> {
+    try {
+        const previous = await loadPreviousRunMessage(userId, "LEDGER_TRANSACTIONS")
+        // 前回成功したときのETagを送り、AIDEの巡回が変わっていなければ家計簿の取り込みは見送る（#1098）
+        const result = await syncZaimLedger(userId, { useEtag: true })
+        console.log(`[${result.status}] ${result.message}`)
+        if (result.status !== "FAILED") return result
+        if (previous !== result.message) await postDiscordAlert("⚠️ 家計簿の明細の取り込みに失敗しました", [result.message])
+    } catch (error) {
+        console.error("Zaimの明細の取り込みに失敗しました", error)
+        await postDiscordAlert("⚠️ 家計簿の明細の取り込みで予期しないエラーが起きました", [])
+    }
+    process.exitCode = 1
+    return null
+}
+
+/**
+ * スマートレシート・Amazonの明細をレシート一覧へ取り込み、自動確定したものを家計簿へ登録する（#1005）。
+ * 失敗しても家計簿の取り込みは成功のまま（通知だけ出す）
+ */
+async function syncLinkedSafely(userId: string, zaim: ZaimLedgerSyncResult) {
+    let linkedSucceeded = false
+    try {
+        // 家計簿の取り込みで読んだAIDEの明細一覧を使い回し、同じ一覧を2回取りに行かない（#1090）。
+        // 304で読んでいないときは、読む日数ぶんだけを期間指定で取る（#1098）
+        console.log(describeLinkedReceiptSync(await syncLinkedReceipts(userId, { aidePayload: zaim.aidePayload ?? undefined })))
+        linkedSucceeded = true
+    } catch (error) {
+        console.error("スマートレシート・Amazonの取り込みに失敗しました", error)
+        await postDiscordAlert("⚠️ スマートレシート・Amazonの明細の取り込みに失敗しました", [
+            error instanceof Error ? error.message : String(error),
+        ])
+    }
+    // ETagを覚えるのは、家計簿の取り込みもスマートレシート・Amazonの取り込みも全部成功したときだけ。
+    // 一部失敗（PARTIAL）や見送り・リンク側の失敗で覚えると、次回が304で見送られて再試行されない
+    if (zaim.etag && zaim.status === "SUCCESS" && linkedSucceeded) {
+        await saveLedgerEtag(userId, zaim.etag)
+    }
+}
+
 async function main() {
     // 取り込みから1ヶ月が過ぎたレシート画像を削除する（#1118）。取り込みの成否・未設定とは無関係なので、
     // 下の早期 return より前で必ず通す。失敗してもログだけで、取り込みの終了コードには影響させない
@@ -40,10 +87,9 @@ async function main() {
         return
     }
 
-    // 前回成功したときのETagを送り、AIDEの巡回が変わっていなければ家計簿の取り込みは見送る（#1098）
-    const result = await syncZaimLedger(user.id, { useEtag: true })
-    console.log(`[${result.status}] ${result.message}`)
-    // MEの明細はZaimのあとに取り込む（同じ振替はZaim側を残すため。#2130）。どちらかの失敗でもう一方は止めない
+    // Zaimを使う口座が無ければ読まない（#2192）。Zaimを読めなくても、MEの取り込みとAI分類は続ける
+    const zaim = (await loadUsesZaimForLedger(user.id)) ? await syncZaimSafely(user.id) : null
+    // MEの明細はZaimのあとに取り込む（同じ振替はZaim側を残すため。#2130）
     try {
         const mf = await syncMfLedger(user.id)
         if (mf) console.log(`[ME ${mf.status}] ${mf.message}`)
@@ -56,30 +102,8 @@ async function main() {
         await postDiscordAlert("⚠️ 家計簿の明細（マネーフォワード ME）の取り込みで予期しないエラーが起きました", [])
         process.exitCode = 1
     }
-    if (result.status === "FAILED") {
-        await postDiscordAlert("⚠️ 家計簿の明細の取り込みに失敗しました", [result.message])
-        process.exitCode = 1
-        return
-    }
-    // スマートレシート・Amazonの明細をレシート一覧へ取り込み、自動確定したものを家計簿へ登録する（#1005）。
-    // 失敗しても家計簿の取り込みは成功のまま（通知だけ出す）
-    let linkedSucceeded = false
-    try {
-        // 家計簿の取り込みで読んだAIDEの明細一覧を使い回し、同じ一覧を2回取りに行かない（#1090）。
-        // 304で読んでいないときは、読む日数ぶんだけを期間指定で取る（#1098）
-        console.log(describeLinkedReceiptSync(await syncLinkedReceipts(user.id, { aidePayload: result.aidePayload ?? undefined })))
-        linkedSucceeded = true
-    } catch (error) {
-        console.error("スマートレシート・Amazonの取り込みに失敗しました", error)
-        await postDiscordAlert("⚠️ スマートレシート・Amazonの明細の取り込みに失敗しました", [
-            error instanceof Error ? error.message : String(error),
-        ])
-    }
-    // ETagを覚えるのは、家計簿の取り込みもスマートレシート・Amazonの取り込みも全部成功したときだけ。
-    // 一部失敗（PARTIAL）や見送り・リンク側の失敗で覚えると、次回が304で見送られて再試行されない
-    if (result.etag && result.status === "SUCCESS" && linkedSucceeded) {
-        await saveLedgerEtag(user.id, result.etag)
-    }
+    // スマートレシート・Amazonの明細はZaimの一覧にしか無いので、Zaimの明細を読めたときだけ取り込む
+    if (zaim) await syncLinkedSafely(user.id, zaim)
     // ルール・同じお店の分類で決まらなかった品目を、AI（Jev）で分類する（#841）。失敗しても取り込みは成功のまま
     try {
         const ai = await classifyUnclassifiedWithAi(user.id)

@@ -10,6 +10,7 @@
  */
 
 import { prisma } from "@/lib/prisma"
+import { hasZaimValuationTargets } from "@/lib/zaim-usage"
 import {
     applySettledSkips,
     isAlreadyRecordedItem,
@@ -262,13 +263,14 @@ function toRunDetail(run: RunRow & { items: Parameters<typeof toItemView>[0][] }
  * 画面はそのとき `trigger` のバッジで理由を出す。
  */
 export async function getLatestDataFetchRuns(userId: string): Promise<DataFetchRunDetail[]> {
-    // MEを使う資産が無くなったら、残っている過去の実行は出さない（ホームの警告も消す）
+    // 使う資産が無くなった取得元は、残っている過去の実行を出さない（ホームの警告も消す）
+    const usesZaim = await hasZaimValuationTargets(userId)
     const usesMoneyForward =
         (await prisma.category.count({
             where: { userId, isValuationTarget: true, valuationSource: "MONEYFORWARD" },
         })) > 0
     const jobs: DataFetchJobKey[] = [
-        "ZAIM_VALUATION",
+        ...(usesZaim ? (["ZAIM_VALUATION"] as const) : []),
         ...(usesMoneyForward ? (["MF_VALUATION"] as const) : []),
         "RECURRING_DEPOSIT",
     ]

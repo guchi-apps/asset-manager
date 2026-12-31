@@ -10,6 +10,7 @@ import { hasAccountDetail, MF_PROVIDER, ZAIM_PROVIDER } from "@/lib/ledger-sourc
 import { fetchMfInstitutionBalances, pickMfBalanceSources } from "@/lib/ledger-sources/mf/balances"
 import { isMfAccountAt } from "@/lib/ledger-sources/routing"
 import { getCalendarDayKey } from "@/lib/valuation-day"
+import { loadUsesZaimForLedger } from "@/lib/zaim-usage"
 import { matchExternalBalances, type ExternalBalance } from "@/lib/ledger-external-balance"
 import { fillMissingPoints, pointsToRecord, type PointSettingView } from "@/lib/ledger-points"
 
@@ -23,7 +24,7 @@ export interface MfReadStatus {
 export interface ExternalBalancesView {
     /** AIDEがZaimを巡回した時刻（ISO8601） */
     fetchedAt: string | null
-    /** Zaimの残高を読めなかった理由。`includePoints` を付けたときだけ入り、付けなければ例外にする（#2159） */
+    /** Zaimの残高を読めなかった理由。読めなくてもMEの残高は返す（#2159・#2192） */
     zaimError: string | null
     /** MEの残高を使う口座が無ければ null */
     mf: MfReadStatus | null
@@ -36,6 +37,7 @@ export interface ExternalBalancesView {
 
 /**
  * `includePoints` は口座タブの表示だけが付ける。付けると明細が届く口座が無くてもAIDEを読む。
+ * Zaimを使う口座が無ければZaimは読まず、Zaimのポイントも出さない（#2192）。
  * 残高合わせ（`reconcileExternalBalancesAction`）は付けないので、ポイントのためにAIDEへ依存が増えない。
  */
 export async function loadExternalBalances(userId: string, options: { includePoints?: boolean } = {}): Promise<ExternalBalancesView> {
@@ -58,13 +60,17 @@ export async function loadExternalBalances(userId: string, options: { includePoi
 
     // Zaimを読めなくてもMEの残高か理由を出せるよう、別々に読む（#2159。`loadMfBalances` は例外を投げない）
     const mfLoading = loadMfBalances(mfAccounts, mappings.filter((m) => m.provider === MF_PROVIDER))
+    // 残高合わせはZaimの残高を使う口座があるときだけ、口座タブはZaimを使っていればポイントのためにも読む
+    const readZaim = (includePoints || zaimAccounts.some((a) => a.hasStatementFeed)) && (await loadUsesZaimForLedger(userId))
+    if (!readZaim) {
+        const mf = await mfLoading
+        return { fetchedAt: null, zaimError: null, mf: mf.status, balances: [...mf.balances.values()], points: [], pointSettings: {} }
+    }
     let snapshot
     try {
         snapshot = await fetchZaimSnapshotFromAide()
     } catch (error) {
         const reason = error instanceof ZaimAideError ? new Error(describeZaimAideError(error.reason)) : error
-        // 残高合わせは、Zaimを読めなければ中止する
-        if (!includePoints) throw reason
         console.error("[ledger] Zaimの残高を読めませんでした", error)
         const mf = await mfLoading
         const zaimError = reason instanceof Error ? reason.message : "AIDEから読めませんでした"

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { findZaimSyncUser, hasMoneyForwardTargets, syncZaimValuations } from "@/lib/zaim-sync"
 import { isAutomationAuthorizedShared } from "@/lib/automation-auth"
+import { hasZaimValuationTargets } from "@/lib/zaim-usage"
 
 async function isAuthorized(request: NextRequest): Promise<boolean> {
     return isAutomationAuthorizedShared(request.headers.get("authorization"), "write", "POST /api/zaim/sync")
@@ -41,13 +42,15 @@ export async function POST(request: NextRequest) {
         }
     }
 
-    // 取得元は独立して反映し、片方が失敗してももう片方は続ける（#2129）
-    const result = await run("ZAIM")
+    // 取得元は独立して反映し、片方が失敗してももう片方は続ける（#2129）。使う資産が無い取得元は読まない（#2192）。
+    // dryRunは対応付けの初期設定用なので、資産が無くてもZaimを読む
+    const usesZaim = dryRun || (await hasZaimValuationTargets(user.id))
     const usesMoneyForward = await hasMoneyForwardTargets(user.id)
+    const result = usesZaim ? await run("ZAIM") : null
     const moneyForward = usesMoneyForward ? await run("MONEYFORWARD") : null
-    const failed = !result || (usesMoneyForward && !moneyForward)
+    const failed = (usesZaim && !result) || (usesMoneyForward && !moneyForward)
 
-    if (!result && !moneyForward) {
+    if (failed && !result && !moneyForward) {
         return NextResponse.json({ error: "Zaim sync failed" }, { status: 502 })
     }
     return NextResponse.json(
