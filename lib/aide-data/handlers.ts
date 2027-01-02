@@ -1,3 +1,4 @@
+import type { SharedTokenName } from "@/lib/shared-token"
 import { checkBearerToken } from "@/lib/aide-data/auth"
 import { CATALOG } from "@/lib/aide-data/catalog"
 import { parseQuery, runQuery, type AideData } from "@/lib/aide-data/query"
@@ -7,7 +8,7 @@ import { parseQuery, runQuery, type AideData } from "@/lib/aide-data/query"
  * （テストが Prisma を読み込まずに済むようにする）。
  */
 export type AideDataDeps = {
-    loadToken: (name: string) => Promise<string | null>
+    loadToken: (name: SharedTokenName) => Promise<string | null>
     /** 対象の利用者がいなければ null */
     loadData: () => Promise<AideData | null>
 }

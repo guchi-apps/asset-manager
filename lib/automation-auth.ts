@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto"
-import { getSharedToken } from "./shared-token"
+import { getSharedToken, type SharedTokenName } from "./shared-token"
 
 /**
  * cron・AIDEなどから呼ぶ自動実行用APIの `Authorization: Bearer` を検証する（Issue #578・#2151）。
@@ -31,7 +31,7 @@ export type AutomationScope = "read" | "write" | "receipt-import"
  * 利用元・操作ごとの共有トークン（issue-deck）と、それぞれで通る操作。
  * 共有トークンだけを正にし、環境変数へは倒さない。
  */
-export const SCOPED_AUTOMATION_TOKENS: ReadonlyArray<{ name: string; scopes: readonly AutomationScope[] }> = [
+export const SCOPED_AUTOMATION_TOKENS: ReadonlyArray<{ name: SharedTokenName; scopes: readonly AutomationScope[] }> = [
     { name: "ASSET_MANAGER_AIDE_READ_SECRET", scopes: ["read"] },
     { name: "ASSET_MANAGER_AIDE_WRITE_SECRET", scopes: ["write", "receipt-import"] },
     { name: "ASSET_MANAGER_CAR_CARE_IMPORT_SECRET", scopes: ["receipt-import"] },

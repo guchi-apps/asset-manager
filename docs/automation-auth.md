@@ -15,7 +15,8 @@
 - 従来の値（`ASSET_MANAGER_ZAIM_SYNC_SECRET`・環境変数 `ZAIM_SYNC_SECRET`）は受け付けない（#2163）
 - ローカルで口を叩くときは、環境変数 `AUTOMATION_DEV_SECRET` に任意の値を入れて開発サーバーを起動する
   （`docs/finance-api.md` の手順）。全操作で通るが、`NODE_ENV=development` 以外では読まない
-- issue-deckの利用元ごとの鍵で共有トークンを読む場合は、読める名前に上の3つを登録する
+- issue-deckの利用元ごとの鍵には、上の3つだけでなく、このアプリが読む共有トークン名をすべて登録する。
+  一覧は `.github/secrets-manifest.tsv` の `SHARED_TOKEN_API_SECRET` のコメント（正は `lib/shared-token.ts` の `SHARED_TOKEN_NAMES`）
 
 口を足したら `lib/automation-auth-routes.test.ts` の表へ足す（載っていないと失敗する）。
 
