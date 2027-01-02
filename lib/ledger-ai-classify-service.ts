@@ -23,6 +23,8 @@ import {
     type AiSuggestionGroup,
 } from "@/lib/ledger-ai-classify"
 import { readEditedFields } from "@/lib/ledger-sources/sync-plan"
+import { loadClassificationRules, loadPlaceHistory } from "@/lib/ledger-sources/mapping-service"
+import { classify } from "@/lib/ledger-rules"
 
 /** 1回に試す品目の上限（1日2回の取り込みのあとに動かす） */
 export const AI_CLASSIFY_BATCH = 100
@@ -179,6 +181,32 @@ export async function suggestCategoryForDraft(userId: string, subject: DraftSubj
         question: buildCategoryQuestion(choices, subject.kind),
     })
     return pickSuggestedCategory(answer, choices)
+}
+
+/** 「自動分類」で一度に送れる品目の数 */
+export const DRAFT_CLASSIFY_MAX = 20
+
+/**
+ * 手入力の「自動分類」（#2248）。品目ごとに、分類ルール → 同じお店の手での分類（1品目の取引だけ） → Jev の順で決める。DBへは書かない。
+ * 返り値は `subjects` と同じ順で、どれでも決まらなければ null
+ */
+export async function classifyDraftLines(userId: string, subjects: readonly (DraftSubject & { singleLine: boolean })[]): Promise<(number | null)[]> {
+    const [rules, history, categories] = await Promise.all([
+        loadClassificationRules(userId),
+        loadPlaceHistory(userId),
+        prisma.ledgerCategory.findMany({ where: { userId }, select: { id: true, kind: true } }),
+    ])
+    return Promise.all(
+        subjects.map(async (subject) => {
+            const { categoryId } = classify(
+                { rules, history, sourceCategory: null },
+                { kind: subject.kind, place: subject.place, memo: subject.memo, name: subject.name, category: null, genre: null, singleLine: subject.singleLine }
+            )
+            // 履歴には、消したカテゴリや種別を変えたカテゴリが残りうる
+            if (categoryId != null && categories.some((c) => c.id === categoryId && c.kind === subject.kind)) return categoryId
+            return (await suggestCategoryForDraft(userId, subject))?.id ?? null
+        })
+    )
 }
 
 /** まだ分類されていない品目に付いたAIの候補。`lineIds` を渡すとその品目だけを見る */

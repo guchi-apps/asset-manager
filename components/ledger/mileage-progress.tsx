@@ -14,7 +14,7 @@ import { CurrencyInput } from "@/components/ui/currency-input"
 import { DateField } from "@/components/ui/date-field"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
-import type { MileageProgress, MileageSnapshot } from "@/lib/etc-mileage"
+import type { MileageCreditSnapshot, MileageProgress } from "@/lib/etc-mileage"
 import { jstTodayKey } from "@/lib/date-field"
 
 /** `YYYY-MM-DD` を「11/20」にする */
@@ -94,13 +94,13 @@ function MileageSnapshotDialog({
     open: boolean
     onClose: () => void
     accountId: number
-    snapshots: MileageSnapshot[]
+    snapshots: MileageCreditSnapshot[]
 }) {
     const router = useRouter()
     const [date, setDate] = React.useState("")
     const [amount, setAmount] = React.useState("")
     const [saving, setSaving] = React.useState(false)
-    const [deleting, setDeleting] = React.useState<MileageSnapshot | null>(null)
+    const [deleting, setDeleting] = React.useState<MileageCreditSnapshot | null>(null)
     const today = jstTodayKey()
 
     React.useEffect(() => {

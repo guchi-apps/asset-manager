@@ -237,6 +237,8 @@ import {
     listAiClassifyTargets,
     type AiClassifyTarget,
     suggestCategoryForDraft,
+    classifyDraftLines,
+    DRAFT_CLASSIFY_MAX,
     type AiClassifyResult,
     type DraftSubject,
 } from "@/lib/ledger-ai-classify-service"
@@ -1052,6 +1054,36 @@ export async function suggestCategoryAction(
     } catch (error) {
         console.error("[ledger:suggestCategory]", error)
         return { success: false, error: error instanceof Error ? error.message : "候補の取得に失敗しました" }
+    }
+}
+
+/** 手入力の「自動分類」ボタン（#2248）。ルール → 履歴 → Jev で品目ごとに決める。保存はしない */
+export async function classifyDraftLinesAction(
+    inputs: (DraftSubject & { singleLine: boolean })[]
+): Promise<{ success: true; data: (number | null)[] } | { success: false; error: string }> {
+    try {
+        const userId = await getCurrentUserId()
+        if (!userId) return { success: false, error: "ログインが必要です" }
+        if (!Array.isArray(inputs) || inputs.length === 0 || inputs.length > DRAFT_CLASSIFY_MAX) return { success: false, error: "品目の指定が正しくありません" }
+        const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 191) : null)
+        if (!inputs.every((i) => i?.kind === "EXPENSE" || i?.kind === "INCOME")) return { success: false, error: "種別が正しくありません" }
+        if (!inputs.every((i) => Number.isFinite(i.amount))) return { success: false, error: "金額が正しくありません" }
+        const data = await classifyDraftLines(
+            userId,
+            inputs.map((input) => ({
+                kind: input.kind,
+                place: text(input.place),
+                name: text(input.name),
+                memo: text(input.memo),
+                amount: Math.trunc(input.amount),
+                accountId: Number.isInteger(input.accountId) ? input.accountId : null,
+                singleLine: input.singleLine === true,
+            }))
+        )
+        return { success: true, data }
+    } catch (error) {
+        console.error("[ledger:classifyDraftLines]", error)
+        return { success: false, error: error instanceof Error ? error.message : "自動分類に失敗しました" }
     }
 }
 
