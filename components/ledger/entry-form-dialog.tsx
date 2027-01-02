@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Ban, CalendarDays, Camera, Check, ChevronDown, ChevronRight, Clock, Folder, Landmark, Loader2, Map, NotebookPen, Plus, Scale, Split, Star, Tag, Trash2, UserRound, Users, type LucideIcon } from "lucide-react"
+import { Ban, CalendarDays, Camera, Check, ChevronDown, ChevronRight, Clock, Folder, Landmark, Loader2, Map, NotebookPen, Plus, Scale, Sparkles, Split, Star, Tag, Trash2, UserRound, Users, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -41,7 +41,7 @@ import { getSubscriptionsPageData, type SubscriptionsPageData } from "@/app/acti
 import { prefillFromLedgerEntry } from "@/lib/subscription-prefill"
 import { SubscriptionFormDialog } from "@/components/subscriptions/subscription-form-dialog"
 import { StatementReceiptPanel } from "@/components/ledger/statement-receipt-candidates"
-import { createEntryAction, deleteEntryAction, suggestCategoryAction, updateEntryAction } from "@/app/actions/ledger"
+import { classifyDraftLinesAction, createEntryAction, deleteEntryAction, suggestCategoryAction, updateEntryAction } from "@/app/actions/ledger"
 import { canUseReceiptsAction } from "@/app/actions/receipts"
 import { useReceiptCapture } from "@/components/receipts/receipt-import-provider"
 import { LEDGER_ENTRY_KIND_LABELS, MANUAL_ENTRY_KINDS, parseYen, type ManualEntryKind } from "@/lib/ledger-input"
@@ -64,6 +64,8 @@ interface LineDraft {
     /** AI（Jev）の候補（#841） */
     suggestedId?: string
     suggestedLabel?: string | null
+    /** 「自動分類」で入れたカテゴリ（#2248）。この値のままなら「元に戻す」を出す */
+    autoCategoryId?: string
 }
 
 interface AdvanceDraft {
@@ -104,6 +106,36 @@ function SuggestionHint({ line, loading = false, onUse }: { line: LineDraft; loa
         </button>
     )
 }
+/** カテゴリ行の「自動分類」ボタン（#2248） */
+function AutoClassifyButton({ busy, disabled, onClick }: { busy: boolean; disabled: boolean; onClick: () => void }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            disabled={busy || disabled}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary px-2.5 py-1 text-xs font-semibold text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring/50 active:bg-primary/10 disabled:opacity-40">
+            {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Sparkles className="size-3.5" aria-hidden />}
+            {busy ? "分類中" : "自動分類"}
+        </button>
+    )
+}
+
+/** 自動分類の結果と「元に戻す」、押せない理由（#2248） */
+function AutoClassifyNote({ line, hasClue, onUndo }: { line: LineDraft; hasClue: boolean; onUndo: () => void }) {
+    if (line.categoryId === NONE) {
+        return hasClue ? null : <p className="text-xs text-muted-foreground">お店・品目・メモのどれかを入れると自動分類できます</p>
+    }
+    if (line.categoryId !== line.autoCategoryId) return null
+    return (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+            自動で選びました
+            <button type="button" onClick={onUndo} className="py-1 font-semibold text-primary">
+                元に戻す
+            </button>
+        </p>
+    )
+}
+
 let lineKey = 0
 const newAdvance = (partial: Partial<AdvanceDraft> = {}): AdvanceDraft => ({ key: ++lineKey, counterparty: "", amount: "", ...partial })
 const newPayment = (partial: Partial<PaymentDraft> = {}): PaymentDraft => ({ key: ++lineKey, accountId: NONE, amount: "", ...partial })
@@ -441,6 +473,57 @@ export function EntryFormDialog({
             setSuggesting(false)
         }
     }, [open, entry, kind])
+
+    /** 「自動分類」の実行中の品目（#2248） */
+    const [classifying, setClassifying] = React.useState<number[]>([])
+    // 応答を待つ間に種別や品目が変わっていないかを見るため
+    const latest = React.useRef({ kind, lines })
+    latest.current = { kind, lines }
+    const lineHasClue = (line: LineDraft) => !!(place.trim() || memo.trim() || line.name.trim())
+    const classifyLines = async (targets: LineDraft[]) => {
+        if (kind === "TRANSFER" || targets.length === 0) return
+        const askKind = kind
+        const keys = targets.map((l) => l.key)
+        setClassifying((prev) => [...prev, ...keys])
+        try {
+            const result = await classifyDraftLinesAction(
+                targets.map((line) => ({
+                    kind: askKind,
+                    place,
+                    name: line.name,
+                    memo,
+                    amount: parseYen(split ? line.amount : amount) ?? 0,
+                    accountId: Number(askKind === "INCOME" ? toAccountId : fromAccountId) || null,
+                    singleLine: !split,
+                }))
+            )
+            if (!result.success) {
+                toast.error(result.error)
+                return
+            }
+            // 待つ間に種別を変えたら当てない。開き直した取引は品目の key が変わるので、当たらない
+            if (latest.current.kind !== askKind) return
+            const picked = new globalThis.Map(keys.map((key, i) => [key, result.data[i]]))
+            // 待つ間に手で選んだカテゴリは上書きしない
+            setLines((prev) =>
+                prev.map((l) => {
+                    const id = picked.get(l.key)
+                    return id != null && l.categoryId === NONE ? { ...l, categoryId: String(id), autoCategoryId: String(id) } : l
+                })
+            )
+            const skipped = result.data.filter((id) => id === null).length
+            if (skipped > 0 && latest.current.lines.some((l) => keys.includes(l.key))) {
+                toast.info(targets.length === 1 ? "カテゴリを選べませんでした" : `${skipped}件はカテゴリを選べませんでした`)
+            }
+        } catch {
+            toast.error("自動分類に失敗しました")
+        } finally {
+            setClassifying((prev) => prev.filter((k) => !keys.includes(k)))
+        }
+    }
+    const undoClassify = (key: number) => updateLine(key, { categoryId: NONE, autoCategoryId: undefined })
+    /** 品目を分けたときの「未分類を自動分類」の対象（一度に20件まで） */
+    const bulkClassifyTargets = lines.filter((l) => l.categoryId === NONE && lineHasClue(l) && !classifying.includes(l.key)).slice(0, 20)
 
     const selectableAccounts = (current: string) => accounts.filter((a) => !a.hidden || String(a.id) === current)
     const selectedCategories = new Set(lines.map((l) => l.categoryId))
@@ -1164,17 +1247,30 @@ export function EntryFormDialog({
                                             className={bare}
                                         />
                                     </FieldRow>
-                                    <CategoryRow
-                                        id={categoryTriggerId(false)}
-                                        label="カテゴリ"
-                                        display={categoryDisplay(lines[0]?.categoryId ?? NONE)}
-                                        onOpen={() => openCategory(0)}
-                                    />
-                                    {lines[0] && (
-                                        <div className="pl-11">
-                                            <SuggestionHint line={lines[0]} loading={suggesting} onUse={(v) => setLines([{ ...lines[0], categoryId: v }])} />
-                                        </div>
-                                    )}
+                                    {/* 行と下の案内の間に区切り線を入れないよう1つにまとめる */}
+                                    <div>
+                                        <CategoryRow
+                                            id={categoryTriggerId(false)}
+                                            label="カテゴリ"
+                                            display={categoryDisplay(lines[0]?.categoryId ?? NONE)}
+                                            onOpen={() => openCategory(0)}
+                                            trailing={
+                                                lines[0]?.categoryId === NONE && (
+                                                    <AutoClassifyButton
+                                                        busy={classifying.includes(lines[0].key)}
+                                                        disabled={!lineHasClue(lines[0])}
+                                                        onClick={() => void classifyLines([lines[0]])}
+                                                    />
+                                                )
+                                            }
+                                        />
+                                        {lines[0] && (
+                                            <div className="flex flex-col gap-1 pr-4 pb-2 pl-11 empty:hidden">
+                                                <AutoClassifyNote line={lines[0]} hasClue={lineHasClue(lines[0])} onUndo={() => undoClassify(lines[0].key)} />
+                                                <SuggestionHint line={lines[0]} loading={suggesting} onUse={(v) => setLines([{ ...lines[0], categoryId: v }])} />
+                                            </div>
+                                        )}
+                                    </div>
                                 </>
                             )}
                             <FieldRow icon={NotebookPen} htmlFor="ledger-memo" label="メモ" top>
@@ -1293,7 +1389,7 @@ export function EntryFormDialog({
                                                     </Button>
                                                 </div>
                                             ) : (
-                                                <div className="flex items-center justify-between gap-2">
+                                                <div className="flex flex-wrap items-center justify-between gap-x-2">
                                                     <Button
                                                         type="button"
                                                         variant="ghost"
@@ -1306,6 +1402,17 @@ export function EntryFormDialog({
                                                         }}
                                                     >
                                                         まとめて変更
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="font-semibold text-primary"
+                                                        disabled={bulkClassifyTargets.length === 0}
+                                                        onClick={() => void classifyLines(bulkClassifyTargets)}
+                                                    >
+                                                        {classifying.length > 0 ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                                                        未分類を自動分類
                                                     </Button>
                                                     <Button
                                                         type="button"
@@ -1810,8 +1917,18 @@ export function EntryFormDialog({
                                                 label="カテゴリ"
                                                 display={categoryDisplay(sheetLine.categoryId)}
                                                 onOpen={() => setSheetCategory(true)}
+                                                trailing={
+                                                    sheetLine.categoryId === NONE && (
+                                                        <AutoClassifyButton
+                                                            busy={classifying.includes(sheetLine.key)}
+                                                            disabled={!lineHasClue(sheetLine)}
+                                                            onClick={() => void classifyLines([sheetLine])}
+                                                        />
+                                                    )
+                                                }
                                             />
                                         </RowGroup>
+                                        <AutoClassifyNote line={sheetLine} hasClue={lineHasClue(sheetLine)} onUndo={() => undoClassify(sheetLine.key)} />
                                         <SuggestionHint line={sheetLine} loading={suggesting} onUse={(v) => updateLine(sheetLine.key, { categoryId: v })} />
                                     </div>
                                     <div className="flex shrink-0 flex-row gap-2 border-t bg-background px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5">
@@ -2048,7 +2165,7 @@ function categoryTriggerId(split: boolean, key?: number) {
 }
 
 /** label があれば行（アイコン付き）、無ければ品目行の中に置く枠付きのボタン。押すとカテゴリ選択ページへ切り替わる */
-function CategoryRow({ id, label, display, onOpen }: { id: string; label?: string; display: string; onOpen: () => void }) {
+function CategoryRow({ id, label, display, onOpen, trailing }: { id: string; label?: string; display: string; onOpen: () => void; trailing?: React.ReactNode }) {
     const muted = display === "未分類"
     if (!label) {
         return (
@@ -2063,16 +2180,27 @@ function CategoryRow({ id, label, display, onOpen }: { id: string; label?: strin
             </button>
         )
     }
-    return (
+    const row = (
         <button
             type="button"
             id={id}
             onClick={onOpen}
-            className="flex min-h-12 w-full items-center gap-3 px-4 py-1.5 text-left outline-none focus-visible:bg-accent sm:px-3.5">
+            className={cn("flex min-h-12 w-full min-w-0 items-center gap-3 px-4 py-1.5 text-left outline-none focus-visible:bg-accent sm:px-3.5", trailing && "pr-2 sm:pr-2")}>
             <Folder className="size-5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="w-[5.5em] shrink-0 text-xs text-muted-foreground">{label}</span>
             <span className={cn("min-w-0 flex-1 truncate text-sm", muted && "text-muted-foreground")}>{display}</span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            {!trailing && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
         </button>
+    )
+    if (!trailing) return row
+    // ボタンは入れ子にできないので、行の右に並べる。右端の「>」も行と同じく選択ページを開く
+    return (
+        <div className="flex min-w-0 items-center">
+            {row}
+            {trailing}
+            <button type="button" tabIndex={-1} aria-hidden onClick={onOpen} className="flex min-h-12 shrink-0 items-center pr-4 pl-2 sm:pr-3.5">
+                <ChevronRight className="size-4 text-muted-foreground" />
+            </button>
+        </div>
     )
 }
