@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { getSharedTokenOrEnv, resolveSharedToken, SHARED_TOKEN_CONSUMER } from "./shared-token"
+import { readFileSync } from "node:fs"
+import { getSharedTokenOrEnv, resolveSharedToken, SHARED_TOKEN_CONSUMER, SHARED_TOKEN_NAMES } from "./shared-token"
 
 const originalFetch = globalThis.fetch
 const originalError = console.error
@@ -113,12 +114,20 @@ describe("resolveSharedToken", () => {
 describe("getSharedTokenOrEnv", () => {
     it("共有トークンが取れなければ環境変数の値を返す", async () => {
         delete process.env.SHARED_TOKEN_API_SECRET
-        assert.equal(await getSharedTokenOrEnv("FALLBACK_CASE", "from-env"), "from-env")
-        assert.equal(await getSharedTokenOrEnv("FALLBACK_CASE", ""), undefined)
+        assert.equal(await getSharedTokenOrEnv("AIDE_READ_SECRET", "from-env"), "from-env")
+        assert.equal(await getSharedTokenOrEnv("AIDE_READ_SECRET", ""), undefined)
     })
 
     it("共有トークンが取れればそちらを優先する", async () => {
         stubFetch(() => Response.json({ value: "from-shared" }))
-        assert.equal(await getSharedTokenOrEnv("PRIORITY_CASE", "from-env"), "from-shared")
+        assert.equal(await getSharedTokenOrEnv("OPS_API_TOKEN", "from-env"), "from-shared")
+    })
+})
+
+describe("SHARED_TOKEN_NAMES", () => {
+    it("secrets-manifest.tsv のコメントの一覧と一致する", () => {
+        const manifest = readFileSync(new URL("../.github/secrets-manifest.tsv", import.meta.url), "utf8")
+        const listed = [...manifest.matchAll(/^#   - ([A-Z0-9_]+)\r?$/gm)].map((match) => match[1])
+        assert.deepEqual(listed, [...SHARED_TOKEN_NAMES])
     })
 })

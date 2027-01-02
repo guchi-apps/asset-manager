@@ -17,6 +17,26 @@ const TIMEOUT_MS = 5_000
 /** issue-deck の設定画面に「利用元」として表示される名前。 */
 export const SHARED_TOKEN_CONSUMER = "asset-manager"
 
+/**
+ * このアプリが読む共有トークン名の全部。利用元ごとの鍵（`SHARED_TOKEN_API_SECRET`）には、
+ * ここの名前をすべて読み取り対象として登録する（登録していない名前は403になる）。
+ * 名前を足し引きしたら `.github/secrets-manifest.tsv` のコメントの一覧も直す（テストが照合する）。
+ */
+export const SHARED_TOKEN_NAMES = [
+    "AIDE_ORDER_MAIL_TOKEN",
+    "AIDE_READ_SECRET",
+    "AIDE_ZAIM_WRITE_SECRET",
+    "ASSET_MANAGER_ACCESS_APP_TOKEN",
+    "ASSET_MANAGER_AIDE_DATA_TOKEN",
+    "ASSET_MANAGER_AIDE_READ_SECRET",
+    "ASSET_MANAGER_AIDE_WRITE_SECRET",
+    "ASSET_MANAGER_CAR_CARE_IMPORT_SECRET",
+    "ASSET_MANAGER_SALARY_AGENT_SECRET",
+    "OPS_API_TOKEN",
+] as const
+
+export type SharedTokenName = (typeof SHARED_TOKEN_NAMES)[number]
+
 export interface SharedTokenCacheEntry {
     /** 失敗のネガティブキャッシュでは、直前に取れていた値（無ければ null）。 */
     value: string | null
@@ -95,19 +115,19 @@ export async function resolveSharedToken(
 const caches = new Map<string, SharedTokenCacheEntry>()
 
 /** キャッシュ付きで共有トークンを取得する。取得できなければ null。 */
-export async function getSharedToken(name: string): Promise<string | null> {
+export async function getSharedToken(name: SharedTokenName): Promise<string | null> {
     const result = await resolveSharedToken(name, caches.get(name) ?? null)
     if (result.cache) caches.set(name, result.cache)
     return result.value
 }
 
 /** キャッシュを捨てる。再発行で古い値が失効したとき、次の取得で読み直させる。 */
-export function forgetSharedToken(name: string): void {
+export function forgetSharedToken(name: SharedTokenName): void {
     caches.delete(name)
 }
 
 /** 共有トークンを優先し、取れなければ環境変数の値を返す。どちらも無ければ undefined。 */
-export async function getSharedTokenOrEnv(name: string, envValue: string | undefined): Promise<string | undefined> {
+export async function getSharedTokenOrEnv(name: SharedTokenName, envValue: string | undefined): Promise<string | undefined> {
     return (await getSharedToken(name)) ?? (envValue || undefined)
 }
 

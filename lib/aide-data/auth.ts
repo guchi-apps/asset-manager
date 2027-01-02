@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto"
+import type { SharedTokenName } from "@/lib/shared-token"
 
 /**
  * `/api/aide-data/*`（AIDEの汎用の読み取り道具が中継する口。Issue #1968）のサーバー間認証。
@@ -16,7 +17,7 @@ function digest(value: string): Buffer {
 
 export async function checkBearerToken(
     authorization: string | null,
-    loadToken: (name: string) => Promise<string | null>
+    loadToken: (name: SharedTokenName) => Promise<string | null>
 ): Promise<TokenCheck> {
     const presented = authorization?.match(/^Bearer\s+(\S+)\s*$/i)?.[1]
     // 認証の無い呼び出しで共有トークン API を叩かない
